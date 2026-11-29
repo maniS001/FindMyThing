@@ -200,13 +200,15 @@ export default function ClaimItem() {
         setShowPaymentModal(false);
         setIsPaid(true);
 
-        // Navigate to success page with contact info
+        // Navigate to success page with founder contact & in-app chat/call details
         router.push({
             pathname: '/success',
             params: {
-                type: 'payment',
-                contactInfo: item?.contactInfo,
-                itemId: item?.id // Pass item ID for status update
+                type: CONFIG.ENABLE_PAYMENT ? 'payment' : 'verification',
+                contactInfo: item?.contactInfo || '',
+                itemId: item?.id || '',
+                founderUserId: item?.userId || '',
+                founderName: (item as any)?.user?.name || 'Founder',
             }
         });
     };

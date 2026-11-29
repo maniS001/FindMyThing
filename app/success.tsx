@@ -1,25 +1,32 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { CheckCircle } from 'lucide-react-native';
+import { CheckCircle, MessageCircle, Phone } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { BackHandler, Linking, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Button from '../components/Button';
+import { API_URL } from '../constants/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
-import { claimItem, Complaint, getComplaints, updateComplaintStatus, updateItemStatus } from '../store';
+import { claimItem, Complaint, getComplaints, getItemById, updateComplaintStatus, updateItemStatus } from '../store';
 import { showAlert } from '../utils/alert';
 
 export default function Success() {
     const router = useRouter();
     const { colors } = useTheme();
-    const { user } = useAuth();
+    const { user, token } = useAuth();
     const params = useLocalSearchParams<{
         type: string;
         message: string;
         contactInfo?: string;
         itemId?: string;
+        founderUserId?: string;
+        founderName?: string;
     }>();
     const [updating, setUpdating] = useState(false);
+    const [contactLoading, setContactLoading] = useState<'chat' | 'call' | null>(null);
+    const [resolvedFounderId, setResolvedFounderId] = useState<string>(params.founderUserId || '');
+    const [resolvedFounderName, setResolvedFounderName] = useState<string>(params.founderName || 'Founder');
+    const [resolvedPhone, setResolvedPhone] = useState<string>(params.contactInfo || '');
 
     // Complaint Closure State
     const [showComplaintModal, setShowComplaintModal] = useState(false);
@@ -29,6 +36,13 @@ export default function Success() {
     useEffect(() => {
         if (params.itemId && user) {
             fetchUserComplaints();
+        }
+        if (params.itemId && !params.founderUserId) {
+            getItemById(params.itemId).then((fetched) => {
+                if (fetched?.userId) setResolvedFounderId(fetched.userId);
+                if ((fetched as any)?.user?.name) setResolvedFounderName((fetched as any).user.name);
+                if (fetched?.contactInfo && !params.contactInfo) setResolvedPhone(fetched.contactInfo);
+            }).catch(() => {});
         }
 
         // Handle Android hardware back button
@@ -40,7 +54,7 @@ export default function Success() {
         const backHandler = BackHandler.addEventListener('hardwareBackPress', onBackPress);
 
         // Auto-close requirement: If we showed contact info, show popup on exit
-        const hasContactInfo = !!params.contactInfo;
+        const hasContactInfo = Boolean(params.contactInfo || params.type === 'payment' || params.type === 'verification');
         return () => {
             backHandler.remove();
             if (hasContactInfo) {
@@ -99,6 +113,39 @@ export default function Success() {
                 return 'We have securely notified the victim. They will review your report and contact you if it matches.';
             default:
                 return 'Your request has been completed successfully.';
+        }
+    };
+
+    const startFounderContact = async (mode: 'chat' | 'call') => {
+        const targetId = resolvedFounderId || params.founderUserId;
+        if (!targetId || !token) {
+            showAlert('Unavailable', 'Please sign in to contact the founder in-app.');
+            return;
+        }
+        setContactLoading(mode);
+        try {
+            const res = await fetch(`${API_URL}/conversations`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                body: JSON.stringify({ recipientId: targetId }),
+            });
+            const conv = await res.json();
+            if (!res.ok || !conv?.id) throw new Error(conv?.error || 'Could not start conversation');
+            if (mode === 'call') {
+                (router as any).push({
+                    pathname: '/call/[conversationId]',
+                    params: { conversationId: conv.id, otherName: resolvedFounderName, isInitiator: 'true' },
+                });
+            } else {
+                (router as any).push({
+                    pathname: '/chat/[conversationId]',
+                    params: { conversationId: conv.id, otherName: resolvedFounderName },
+                });
+            }
+        } catch (e: any) {
+            showAlert('Error', e?.message || `Failed to start ${mode}`);
+        } finally {
+            setContactLoading(null);
         }
     };
 
@@ -207,23 +254,55 @@ export default function Success() {
                 <Text style={[styles.title, { color: colors.text }]}>{getTitle()}</Text>
                 <Text style={[styles.message, { color: colors.textSecondary }]}>{getMessage()}</Text>
 
-                {params.contactInfo && (
+                {(params.type === 'payment' || params.type === 'verification' || Boolean(resolvedPhone)) && (
                     <View style={[styles.contactCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                        <Text style={[styles.contactLabel, { color: colors.textSecondary }]}>Founder Contact:</Text>
-                        <Text style={[styles.contactInfo, { color: colors.primary }]}>📞 {params.contactInfo}</Text>
-                        <Button
-                            title="Call Owner"
-                            onPress={() => {
-                                const phone = params.contactInfo?.replace(/[^0-9+]/g, '') || '';
-                                Linking.openURL(`tel:${phone}`);
-                            }}
-                            style={{ marginTop: 16 }}
-                        />
+                        <Text style={[styles.contactLabel, { color: colors.textSecondary }]}>Contact Founder ({resolvedFounderName}):</Text>
+                        {resolvedPhone ? (
+                            <>
+                                <Text style={[styles.contactInfo, { color: colors.primary }]}>📞 {resolvedPhone}</Text>
+                                <Button
+                                    title="Call Phone Number"
+                                    onPress={() => {
+                                        const phone = resolvedPhone.replace(/[^0-9+]/g, '');
+                                        Linking.openURL(`tel:${phone}`);
+                                    }}
+                                    style={{ marginTop: 12 }}
+                                />
+                            </>
+                        ) : (
+                            <Text style={{ color: colors.textSecondary, fontSize: 13, textAlign: 'center', marginBottom: 4 }}>
+                                No phone number shared. Reach the founder securely via in-app message or call.
+                            </Text>
+                        )}
+                        {(resolvedFounderId || params.founderUserId) ? (
+                            <View style={{ flexDirection: 'row', gap: 10, marginTop: 14, width: '100%' }}>
+                                <TouchableOpacity
+                                    style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary, paddingVertical: 12, borderRadius: 12, gap: 6 }}
+                                    onPress={() => startFounderContact('chat')}
+                                    disabled={contactLoading !== null}
+                                >
+                                    <MessageCircle size={18} color="#FFF" />
+                                    <Text style={{ color: '#FFF', fontWeight: '700', fontSize: 14 }}>
+                                        {contactLoading === 'chat' ? 'Opening...' : 'Message'}
+                                    </Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                    style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#10B981', paddingVertical: 12, borderRadius: 12, gap: 6 }}
+                                    onPress={() => startFounderContact('call')}
+                                    disabled={contactLoading !== null}
+                                >
+                                    <Phone size={18} color="#FFF" />
+                                    <Text style={{ color: '#FFF', fontWeight: '700', fontSize: 14 }}>
+                                        {contactLoading === 'call' ? 'Calling...' : 'In-App Call'}
+                                    </Text>
+                                </TouchableOpacity>
+                            </View>
+                        ) : null}
                     </View>
                 )}
 
                 {/* Recovery Confirmation Section */}
-                {params.contactInfo && params.itemId && (
+                {(params.type === 'payment' || params.type === 'verification' || Boolean(resolvedPhone)) && params.itemId && (
                     <View style={[styles.recoverySection, { backgroundColor: colors.surface, borderColor: colors.border }]}>
                         <Text style={[styles.recoveryTitle, { color: colors.text }]}>Did you recover your item?</Text>
                         <Text style={[styles.recoveryText, { color: colors.textSecondary }]}>
