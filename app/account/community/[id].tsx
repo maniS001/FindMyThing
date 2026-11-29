@@ -4,7 +4,7 @@ import {
     View, Text, StyleSheet, FlatList, TouchableOpacity,
     ActivityIndicator, Alert, RefreshControl
 } from 'react-native';
-import { ArrowLeft, Crown, UserMinus, LogOut, Users, Globe, Lock, Shield } from 'lucide-react-native';
+import { ArrowLeft, Crown, UserMinus, LogOut, Users, Globe, Lock, Shield, MessageCircle, Phone } from 'lucide-react-native';
 import { useTheme } from '../../../contexts/ThemeContext';
 import { useAuth } from '../../../contexts/AuthContext';
 import { API_URL } from '../../../constants/api';
@@ -91,6 +91,35 @@ export default function CommunityDetailScreen() {
         ]);
     };
 
+    const startMemberContact = async (memberUserId: string, memberName: string, mode: 'chat' | 'call') => {
+        if (!token || !memberUserId) return;
+        setActionLoadingId(memberUserId);
+        try {
+            const res = await fetch(`${API_URL}/conversations`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                body: JSON.stringify({ recipientId: memberUserId }),
+            });
+            const conv = await res.json();
+            if (!res.ok || !conv?.id) throw new Error(conv?.error || 'Could not start conversation');
+            if (mode === 'call') {
+                (router as any).push({
+                    pathname: '/call/[conversationId]',
+                    params: { conversationId: conv.id, otherName: memberName || 'Member', isInitiator: 'true' },
+                });
+            } else {
+                (router as any).push({
+                    pathname: '/chat/[conversationId]',
+                    params: { conversationId: conv.id, otherName: memberName || 'Member' },
+                });
+            }
+        } catch (e: any) {
+            showAlert('Error', e?.message || `Failed to start ${mode}`);
+        } finally {
+            setActionLoadingId(null);
+        }
+    };
+
     const renderMember = ({ item }: { item: any }) => {
         const isSelf = item.userId === myUserId;
         const isThisAdmin = item.role === 'ADMIN';
@@ -126,30 +155,66 @@ export default function CommunityDetailScreen() {
                     </Text>
                 </View>
 
-                {/* Action button */}
-                {canRemove && (
-                    isLoading ? (
-                        <ActivityIndicator size="small" color={colors.error} />
-                    ) : isSelf ? (
-                        // "Leave" button for self
-                        <TouchableOpacity
-                            style={[styles.actionBtn, { backgroundColor: colors.error + '15', borderColor: colors.error }]}
-                            onPress={() => handleRemoveMember(item.userId, item.user?.name || 'yourself')}
-                        >
-                            <LogOut size={14} color={colors.error} />
-                            <Text style={{ color: colors.error, fontSize: 12, fontWeight: '600', marginLeft: 4 }}>Leave</Text>
-                        </TouchableOpacity>
-                    ) : isAdmin && !isThisAdmin ? (
-                        // "Remove" button for admin (only on non-admin members)
-                        <TouchableOpacity
-                            style={[styles.actionBtn, { backgroundColor: colors.error + '15', borderColor: colors.error }]}
-                            onPress={() => handleRemoveMember(item.userId, item.user?.name || item.user?.email)}
-                        >
-                            <UserMinus size={14} color={colors.error} />
-                            <Text style={{ color: colors.error, fontSize: 12, fontWeight: '600', marginLeft: 4 }}>Remove</Text>
-                        </TouchableOpacity>
-                    ) : null
-                )}
+                {/* Action buttons */}
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    {!isSelf && (
+                        <>
+                            <TouchableOpacity
+                                style={{
+                                    width: 34,
+                                    height: 34,
+                                    borderRadius: 17,
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    backgroundColor: colors.primary + '15',
+                                    borderWidth: 1,
+                                    borderColor: colors.primary + '40',
+                                }}
+                                onPress={() => startMemberContact(item.userId, item.user?.name || item.user?.email, 'chat')}
+                                disabled={isLoading}
+                            >
+                                <MessageCircle size={16} color={colors.primary} />
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={{
+                                    width: 34,
+                                    height: 34,
+                                    borderRadius: 17,
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    backgroundColor: '#10B98115',
+                                    borderWidth: 1,
+                                    borderColor: '#10B98140',
+                                }}
+                                onPress={() => startMemberContact(item.userId, item.user?.name || item.user?.email, 'call')}
+                                disabled={isLoading}
+                            >
+                                <Phone size={16} color="#10B981" />
+                            </TouchableOpacity>
+                        </>
+                    )}
+                    {canRemove && (
+                        isLoading ? (
+                            <ActivityIndicator size="small" color={colors.error} />
+                        ) : isSelf ? (
+                            <TouchableOpacity
+                                style={[styles.actionBtn, { backgroundColor: colors.error + '15', borderColor: colors.error }]}
+                                onPress={() => handleRemoveMember(item.userId, item.user?.name || 'yourself')}
+                            >
+                                <LogOut size={14} color={colors.error} />
+                                <Text style={{ color: colors.error, fontSize: 12, fontWeight: '600', marginLeft: 4 }}>Leave</Text>
+                            </TouchableOpacity>
+                        ) : isAdmin && !isThisAdmin ? (
+                            <TouchableOpacity
+                                style={[styles.actionBtn, { backgroundColor: colors.error + '15', borderColor: colors.error }]}
+                                onPress={() => handleRemoveMember(item.userId, item.user?.name || item.user?.email)}
+                            >
+                                <UserMinus size={14} color={colors.error} />
+                                <Text style={{ color: colors.error, fontSize: 12, fontWeight: '600', marginLeft: 4 }}>Remove</Text>
+                            </TouchableOpacity>
+                        ) : null
+                    )}
+                </View>
             </View>
         );
     };

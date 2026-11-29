@@ -2907,19 +2907,51 @@ app.patch('/api/communities/:id/members/:userId', authenticateToken, async (req:
 });
 
 
-// Add Community to Organization
+// Add Community to Organization (enforces single-organization membership)
 app.patch('/api/orgs/:orgId/communities/:commId', authenticateToken, async (req: any, res: any) => {
     try {
         const { orgId, commId } = req.params;
-        // Check requester is org admin
         const isAdmin = await prisma.organizationAdmin.findFirst({
             where: { organizationId: orgId, userId: req.user.id }
         });
         if (!isAdmin) return res.status(403).json({ error: 'Only org admins can add communities' });
 
+        const existingComm = await prisma.community.findUnique({ where: { id: commId } });
+        if (!existingComm) return res.status(404).json({ error: 'Community not found' });
+        if (existingComm.organizationId && existingComm.organizationId !== orgId) {
+            return res.status(409).json({
+                error: 'This community is already linked to another organization. Remove it from that organization first.'
+            });
+        }
+
         const comm = await prisma.community.update({
             where: { id: commId },
             data: { organizationId: orgId }
+        });
+        res.json(comm);
+    } catch (e: any) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+// Remove Community from Organization
+app.delete('/api/orgs/:orgId/communities/:commId', authenticateToken, async (req: any, res: any) => {
+    try {
+        const { orgId, commId } = req.params;
+        const isAdmin = await prisma.organizationAdmin.findFirst({
+            where: { organizationId: orgId, userId: req.user.id }
+        });
+        if (!isAdmin) return res.status(403).json({ error: 'Only org admins can remove communities' });
+
+        const existingComm = await prisma.community.findUnique({ where: { id: commId } });
+        if (!existingComm) return res.status(404).json({ error: 'Community not found' });
+        if (existingComm.organizationId !== orgId) {
+            return res.status(400).json({ error: 'Community is not in this organization' });
+        }
+
+        const comm = await prisma.community.update({
+            where: { id: commId },
+            data: { organizationId: null }
         });
         res.json(comm);
     } catch (e: any) {

@@ -1,11 +1,11 @@
 import { useState, useCallback } from 'react';
 import {
     View, Text, StyleSheet, FlatList, TouchableOpacity,
-    ActivityIndicator, TextInput, Modal, KeyboardAvoidingView, Platform
+    ActivityIndicator, TextInput, Modal, KeyboardAvoidingView, Platform, Alert
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Plus, FileText, X, Users } from 'lucide-react-native';
-import { useFocusEffect } from 'expo-router';
+import { Plus, FileText, X, Users, ChevronRight } from 'lucide-react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL } from '../../constants/api';
@@ -14,6 +14,7 @@ import { showAlert } from '../../utils/alert';
 export default function OrganizationsScreen() {
     const { colors } = useTheme();
     const { token } = useAuth();
+    const router = useRouter();
 
     const [orgs, setOrgs] = useState<any[]>([]);
     const [myComms, setMyComms] = useState<any[]>([]);
@@ -109,6 +110,39 @@ export default function OrganizationsScreen() {
         }
     };
 
+    const performRemoveCommunity = async (orgId: string, commId: string) => {
+        try {
+            const res = await fetch(`${API_URL}/orgs/${orgId}/communities/${commId}`, {
+                method: 'DELETE',
+                headers: { Authorization: `Bearer ${token}` }
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Failed to remove community');
+            fetchOrgs();
+            fetchMyComms();
+            showAlert('Removed', 'Community removed from organization.');
+        } catch (e: any) {
+            showAlert('Error', e.message);
+        }
+    };
+
+    const handleRemoveCommunity = (orgId: string, commId: string, commName: string) => {
+        if (Platform.OS === 'web') {
+            if (typeof window !== 'undefined' && window.confirm(`Remove "${commName}" from this organization?`)) {
+                performRemoveCommunity(orgId, commId);
+            }
+            return;
+        }
+        Alert.alert(
+            'Remove Community',
+            `Remove "${commName}" from this organization?`,
+            [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Remove', style: 'destructive', onPress: () => performRemoveCommunity(orgId, commId) }
+            ]
+        );
+    };
+
     // Communities not yet in any org (or in this specific org)
     const eligibleComms = myComms.filter(c => !c.organizationId);
 
@@ -133,8 +167,21 @@ export default function OrganizationsScreen() {
                 <View style={{ marginTop: 10, gap: 6 }}>
                     {item.communities.map((c: any) => (
                         <View key={c.id} style={[styles.commChip, { backgroundColor: colors.background, borderColor: colors.border }]}>
-                            <Users size={12} color={colors.textSecondary} />
-                            <Text style={{ color: colors.textSecondary, fontSize: 13, marginLeft: 6 }}>{c.name}</Text>
+                            <TouchableOpacity
+                                style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}
+                                onPress={() => router.push(`/account/community/${c.id}` as any)}
+                            >
+                                <Users size={12} color={colors.primary} />
+                                <Text style={{ color: colors.text, fontSize: 13, fontWeight: '500', marginLeft: 6, flex: 1 }}>{c.name}</Text>
+                                <ChevronRight size={14} color={colors.textSecondary} />
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                onPress={() => handleRemoveCommunity(item.id, c.id, c.name)}
+                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                style={{ paddingLeft: 10, marginLeft: 6, borderLeftWidth: 1, borderLeftColor: colors.border }}
+                            >
+                                <X size={14} color={colors.error || '#EF4444'} />
+                            </TouchableOpacity>
                         </View>
                     ))}
                 </View>
