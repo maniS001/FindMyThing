@@ -125,7 +125,8 @@ export default function CallScreenWeb() {
         const pc = await setupPC();
         await pc.setRemoteDescription(new RTCSessionDescription(offerToUse));
 
-        const iceList = bufferedIce.length > 0 ? bufferedIce : pendingIceRef.current;
+        const earlyWsIce = chatService.consumeBufferedIce(conversationId);
+        const iceList = [...(bufferedIce.length > 0 ? bufferedIce : pendingIceRef.current), ...earlyWsIce];
         for (const cand of iceList) {
             try { await pc.addIceCandidate(new RTCIceCandidate(cand)); } catch {}
         }

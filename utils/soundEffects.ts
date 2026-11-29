@@ -69,21 +69,28 @@ class SoundEffectsService {
         } catch {}
     }
 
-    async setSpeaker(enabled: boolean) {
-        this.speakerOn = enabled;
+    /**
+     * Restores duplex voice-call audio mode so WebRTC mic & remote audio playback are never blocked.
+     */
+    async restoreCallAudioMode(speakerEnabled = this.speakerOn) {
         if (Platform.OS !== 'web' && expoAudioModule?.setAudioModeAsync) {
             try {
                 await expoAudioModule.setAudioModeAsync({
                     playsInSilentMode: true,
-                    allowsRecording: false,
-                    interruptionMode: 'doNotMix',
+                    allowsRecording: true,
+                    interruptionMode: 'mixWithOthers',
                     shouldPlayInBackground: true,
-                    shouldRouteThroughEarpiece: !enabled,
+                    shouldRouteThroughEarpiece: !speakerEnabled,
                 });
             } catch (err) {
-                console.warn('[SoundEffects] setSpeaker audio mode error:', err);
+                console.warn('[SoundEffects] restoreCallAudioMode error:', err);
             }
         }
+    }
+
+    async setSpeaker(enabled: boolean) {
+        this.speakerOn = enabled;
+        await this.restoreCallAudioMode(enabled);
     }
 
     private getAudioContext(): AudioContext | null {
@@ -352,6 +359,7 @@ class SoundEffectsService {
     stopAll() {
         this.stopRingback();
         this.stopRingtone();
+        this.restoreCallAudioMode(this.speakerOn);
     }
 }
 

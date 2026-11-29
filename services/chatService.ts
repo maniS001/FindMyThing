@@ -48,6 +48,7 @@ class ChatService {
     private ws: WebSocket | null = null;
     private listeners: Map<string, MessageHandler[]> = new Map();
     private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    private iceBuffer = new Map<string, any[]>();
     private pingTimer: ReturnType<typeof setInterval> | null = null;
     private isConnected = false;
     private pendingQueue: WSPayload[] = [];
@@ -106,6 +107,14 @@ class ChatService {
                 try {
                     const payload: WSPayload = JSON.parse(e.data);
                     if (payload.type === 'PONG') return;
+                    if (payload.type === 'ICE_CANDIDATE' && payload.conversationId && payload.candidate) {
+                        const buf = this.iceBuffer.get(payload.conversationId) || [];
+                        buf.push(payload.candidate);
+                        if (buf.length > 40) buf.shift();
+                        this.iceBuffer.set(payload.conversationId, buf);
+                    } else if ((payload.type === 'CALL_ENDED' || payload.type === 'CALL_REJECTED') && payload.conversationId) {
+                        this.iceBuffer.delete(payload.conversationId);
+                    }
                     this.dispatch(payload.type, payload);
                 } catch (err) {
                     console.error('[ChatService] parse error', err);
@@ -169,6 +178,12 @@ class ChatService {
 
     sendCallAnswer = (conversationId: string, sdp: any) => {
         this.send({ type: 'CALL_ANSWER', conversationId, sdp });
+    };
+
+    consumeBufferedIce = (conversationId: string): any[] => {
+        const list = this.iceBuffer.get(conversationId) || [];
+        this.iceBuffer.delete(conversationId);
+        return list;
     };
 
     sendIceCandidate = (conversationId: string, candidate: any) => {

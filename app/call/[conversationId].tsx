@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Platform, PermissionsAndroid } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -60,6 +60,12 @@ export default function CallScreen() {
     };
 
     const setupPC = useCallback(async () => {
+        await soundEffects.restoreCallAudioMode(speakerOn);
+        if (Platform.OS === 'android') {
+            try {
+                await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
+            } catch {}
+        }
         const pc = new RTCPeerConnection(ICE_SERVERS as any);
         pcRef.current = pc;
 
@@ -71,6 +77,18 @@ export default function CallScreen() {
             console.warn('[WebRTC Native] Mic error:', err);
         }
 
+        (pc as any).ontrack = (e: any) => {
+            const remoteStream = e?.streams?.[0];
+            if (remoteStream?.getAudioTracks) {
+                remoteStream.getAudioTracks().forEach((t: any) => {
+                    t.enabled = true;
+                });
+            }
+            if (e?.track) {
+                e.track.enabled = true;
+            }
+        };
+
         pc.onicecandidate = (e: any) => {
             if (e.candidate) {
                 chatService.sendIceCandidate(conversationId, e.candidate.toJSON());
@@ -81,6 +99,7 @@ export default function CallScreen() {
             const state = (pc as any).connectionState;
             if (state === 'connected') {
                 stopRinging();
+                soundEffects.restoreCallAudioMode(speakerOn);
                 setCallState('active');
                 updateCall({ status: 'active' });
                 if (!timerRef.current) {
@@ -109,7 +128,8 @@ export default function CallScreen() {
         const pc = await setupPC();
         await pc.setRemoteDescription(new RTCSessionDescription(offerToUse) as any);
 
-        const iceList = bufferedIce.length > 0 ? bufferedIce : pendingIceRef.current;
+        const earlyWsIce = chatService.consumeBufferedIce(conversationId);
+        const iceList = [...(bufferedIce.length > 0 ? bufferedIce : pendingIceRef.current), ...earlyWsIce];
         for (const cand of iceList) {
             try {
                 await pc.addIceCandidate(new RTCIceCandidate(cand) as any);
