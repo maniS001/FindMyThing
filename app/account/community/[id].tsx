@@ -4,11 +4,12 @@ import {
     View, Text, StyleSheet, FlatList, TouchableOpacity,
     ActivityIndicator, Alert, RefreshControl
 } from 'react-native';
-import { ArrowLeft, Crown, UserMinus, LogOut, Users, Globe, Lock, Shield, MessageCircle, Phone } from 'lucide-react-native';
+import { ArrowLeft, Crown, UserMinus, LogOut, Users, Globe, Lock, Shield, MessageCircle, Phone, UserPlus } from 'lucide-react-native';
 import { useTheme } from '../../../contexts/ThemeContext';
 import { useAuth } from '../../../contexts/AuthContext';
 import { API_URL } from '../../../constants/api';
 import { showAlert } from '../../../utils/alert';
+import AddMemberModal from '../../../components/AddMemberModal';
 
 export default function CommunityDetailScreen() {
     const { id } = useLocalSearchParams<{ id: string }>();
@@ -20,6 +21,7 @@ export default function CommunityDetailScreen() {
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
+    const [addModalVisible, setAddModalVisible] = useState(false);
 
     const fetchCommunity = useCallback(async () => {
         try {
@@ -261,10 +263,19 @@ export default function CommunityDetailScreen() {
                 </View>
             )}
 
-            {/* Member count label */}
+            {/* Member count label & Add Members action */}
             <View style={[styles.sectionHeader, { borderBottomColor: colors.border }]}>
-                <Users size={16} color={colors.textSecondary} />
-                <Text style={[styles.sectionTitle, { color: colors.text }]}>Members ({memberCount})</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
+                    <Users size={16} color={colors.textSecondary} />
+                    <Text style={[styles.sectionTitle, { color: colors.text }]}>Members ({memberCount})</Text>
+                </View>
+                <TouchableOpacity
+                    style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: colors.primary, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, gap: 6 }}
+                    onPress={() => setAddModalVisible(true)}
+                >
+                    <UserPlus size={14} color="#FFFFFF" />
+                    <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>Add Members</Text>
+                </TouchableOpacity>
             </View>
 
             {/* Member list */}
@@ -280,6 +291,14 @@ export default function CommunityDetailScreen() {
                         <Text style={{ color: colors.textSecondary, marginTop: 12, fontSize: 14 }}>No members yet</Text>
                     </View>
                 }
+            />
+
+            <AddMemberModal
+                visible={addModalVisible}
+                communityId={id || null}
+                token={token}
+                onClose={() => setAddModalVisible(false)}
+                onMembersAdded={fetchCommunity}
             />
         </View>
     );
