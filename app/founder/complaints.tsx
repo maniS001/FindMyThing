@@ -3,7 +3,6 @@ import { Calendar, MapPin, Search, SlidersHorizontal, X } from 'lucide-react-nat
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, FlatList, Image, KeyboardAvoidingView, Platform, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import Header from '../../components/Header';
 import Card from '../../components/Card';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
@@ -184,14 +183,12 @@ export default function ViewComplaints() {
 
     return (
         <View style={[styles.container, { backgroundColor: colors.background }]}>
-            <Header forceShow />
-
             <KeyboardAvoidingView
                 behavior={Platform.OS === 'ios' ? 'padding' : undefined}
                 style={{ flex: 1, minHeight: 0 }}
             >
                 {/* Fixed Search & Filters Bar */}
-                <View style={{ width: '100%', backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border, alignItems: 'center', zIndex: 10 }}>
+                <SafeAreaView edges={['top']} style={{ width: '100%', backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border, alignItems: 'center', zIndex: 10 }}>
                     <View style={[styles.searchContainer, { width: '100%', maxWidth: 800, backgroundColor: colors.surface, borderBottomWidth: 0 }]}>
                         <View style={styles.searchRow}>
                             <TextInput
@@ -309,7 +306,7 @@ export default function ViewComplaints() {
                         </View>
                     )}
                     </View>
-                </View>
+                </SafeAreaView>
 
                 {loading ? (
                     <View style={styles.loadingContainer}>
