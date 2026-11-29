@@ -1238,7 +1238,19 @@ app.get('/api/places/geocode', async (req, res) => {
         if (geoRes.ok) {
             const gData: any = await geoRes.json();
             if (gData.status === 'OK' && gData.results?.length > 0) {
-                const formatted = gData.results[0].formatted_address;
+                // Prefer a specific street/premise/neighborhood result over a generic plus_code
+                const bestResult = gData.results.find((r: any) => !r.types?.includes('plus_code')) || gData.results[0];
+                let formatted = bestResult.formatted_address || '';
+                // Strip leading Plus Code if Google still prepended one (e.g. '464X+R8 Chennai, ...')
+                formatted = formatted.replace(/^[A-Z0-9]{4,8}\+[A-Z0-9]{2,4},?\s*/i, '').trim();
+                // Ensure fine-grained neighborhood/sublocality_level_2 is included if present
+                const comps: any[] = bestResult.address_components || [];
+                const fineLocal = comps.find((c: any) =>
+                    c.types?.includes('neighborhood') || c.types?.includes('sublocality_level_2') || c.types?.includes('sublocality_level_3')
+                )?.long_name;
+                if (fineLocal && !formatted.toLowerCase().includes(fineLocal.toLowerCase())) {
+                    formatted = `${fineLocal}, ${formatted}`;
+                }
                 const address = landmark && !formatted.toLowerCase().includes(landmark.toLowerCase())
                     ? `${landmark}, ${formatted}`
                     : formatted;
@@ -1260,13 +1272,16 @@ app.get('/api/places/geocode', async (req, res) => {
                 const parts = [
                     data.name || a.amenity || a.building || a.shop || a.place,
                     a.road || a.street,
-                    a.suburb || a.village || a.neighbourhood,
+                    a.neighbourhood || a.quarter || a.residential,
+                    a.suburb || a.village,
+                    a.city_district,
                     a.town || a.city || a.county,
-                    a.state_district || a.district,
                     a.postcode
                 ].filter(Boolean);
                 const uniq: string[] = [];
-                for (const p of parts) { if (!uniq.includes(p)) uniq.push(p); }
+                for (const p of parts) {
+                    if (!uniq.some(u => u.toLowerCase() === String(p).toLowerCase())) uniq.push(p);
+                }
                 if (uniq.length >= 2) return res.json({ address: uniq.join(', '), provider: 'osm' });
                 if (data.display_name) return res.json({ address: data.display_name, provider: 'osm' });
             }

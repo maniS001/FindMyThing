@@ -124,12 +124,29 @@ export default function LocationPicker({
                 Alert.alert('Permission Denied', 'Please allow Location permission in phone settings to get your exact location.');
                 return;
             }
-            const location = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Highest });
+            const location = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.BestForNavigation });
             const coords = { lat: location.coords.latitude, lon: location.coords.longitude };
             setUserCoords(coords);
             fetchNearbyPlaces(coords.lat, coords.lon).then(setNearbyResults);
 
-            const address = await fetchAddressForCoords(location.coords.latitude, location.coords.longitude);
+            let address = await fetchAddressForCoords(location.coords.latitude, location.coords.longitude);
+            if (address.startsWith('Location (')) {
+                try {
+                    const nativeGeo = await Location.reverseGeocodeAsync({
+                        latitude: location.coords.latitude,
+                        longitude: location.coords.longitude,
+                    });
+                    if (nativeGeo?.[0]) {
+                        const g = nativeGeo[0];
+                        const parts = [g.name, g.street, g.district, g.subregion, g.city, g.postalCode].filter(Boolean);
+                        const uniq: string[] = [];
+                        for (const p of parts) {
+                            if (p && !uniq.some(u => u.toLowerCase() === p.toLowerCase())) uniq.push(p);
+                        }
+                        if (uniq.length > 0) address = uniq.join(', ');
+                    }
+                } catch {}
+            }
             onChange(address, { latitude: location.coords.latitude, longitude: location.coords.longitude });
             setModalVisible(false);
         } catch {

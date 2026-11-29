@@ -56,9 +56,10 @@ export async function fetchAddressForCoords(lat: number, lon: number): Promise<s
                 const parts = [
                     data.name || a.amenity || a.building || a.shop || a.place,
                     a.road || a.street,
-                    a.suburb || a.village || a.neighbourhood,
+                    a.neighbourhood || a.quarter || a.residential,
+                    a.suburb || a.village,
+                    a.city_district,
                     a.town || a.city || a.county,
-                    a.state_district || a.district,
                     a.postcode,
                 ].filter(Boolean);
                 const uniq: string[] = [];

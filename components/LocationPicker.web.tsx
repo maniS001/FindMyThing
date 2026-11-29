@@ -61,7 +61,7 @@ function getWebHighAccuracyGPS(timeoutMs = 12000): Promise<{ lat: number; lon: n
                 if (!bestPos || pos.coords.accuracy < bestPos.coords.accuracy) {
                     bestPos = pos;
                 }
-                if (pos.coords.accuracy <= 100) {
+                if (pos.coords.accuracy <= 35) {
                     clearTimeout(timer);
                     cleanup();
                     resolve({
@@ -225,7 +225,7 @@ export default function LocationPicker({
                         alert('Could not get GPS signal. Please allow location permissions in your browser or select on map.');
                         setLocating(false);
                     },
-                    { enableHighAccuracy: true, timeout: 10000 }
+                    { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
                 );
             } else {
                 alert('Geolocation is not supported by your browser. Please select on map.');
