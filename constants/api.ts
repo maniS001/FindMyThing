@@ -28,3 +28,5 @@ export const WS_URL = USE_PROD
   : Platform.OS === "android"
     ? `ws://${LOCAL_IP}:3000/ws`
     : "ws://localhost:3000/ws";
+
+export const APP_WEB_URL = "https://findmything.in";

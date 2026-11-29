@@ -8,7 +8,7 @@ import { Share } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
-import { API_URL } from '../../constants/api';
+import { API_URL, APP_WEB_URL } from '../../constants/api';
 import { showAlert } from '../../utils/alert';
 import * as Contacts from 'expo-contacts';
 import * as SMS from 'expo-sms';
@@ -313,7 +313,7 @@ export default function CommunitiesScreen() {
     const handleSendInviteSMS = async () => {
         const isAvailable = await SMS.isAvailableAsync();
         if (isAvailable && missingUsers.length > 0) {
-            const link = `https://findmything.vercel.app/join/${selectedCommId}`;
+            const link = `${APP_WEB_URL}/join/${selectedCommId}`;
             await SMS.sendSMSAsync(
                 missingUsers,
                 `Hey! Join my community on FindMyThing to stay updated. Download the app here: ${link}`
@@ -327,13 +327,13 @@ export default function CommunitiesScreen() {
     };
 
     const handleCopyLink = async () => {
-        const link = `https://findmything.vercel.app/join/${selectedCommId}`;
+        const link = `${APP_WEB_URL}/join/${selectedCommId}`;
         await Clipboard.setStringAsync(link);
         showAlert('Copied!', 'Community invite link copied to clipboard.');
     };
 
     const handleShareLink = async () => {
-        const link = `https://findmything.vercel.app/join/${selectedCommId}`;
+        const link = `${APP_WEB_URL}/join/${selectedCommId}`;
         try {
             await Share.share({
                 message: `Join my community on FindMyThing: ${link}`,
