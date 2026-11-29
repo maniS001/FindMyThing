@@ -310,6 +310,30 @@ export default function CommunitiesScreen() {
         }
     };
 
+    const handleSendInviteWhatsApp = async () => {
+        if (missingUsers.length === 0) return;
+        const link = `${APP_WEB_URL}/join/${selectedCommId}`;
+        const message = `Hey! Join my community on FindMyThing to stay updated: ${link}`;
+        let waUrl = `https://wa.me/?text=${encodeURIComponent(message)}`;
+        if (missingUsers.length === 1) {
+            let digits = missingUsers[0].replace(/[^0-9]/g, '');
+            if (digits.length === 10) {
+                digits = selectedCountry.code.replace(/[^0-9]/g, '') + digits;
+            }
+            if (digits) {
+                waUrl = `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+            }
+        }
+        try {
+            await Linking.openURL(waUrl);
+            setMissingUsers([]);
+            setMemberModalVisible(false);
+            setMemberIdentifier('');
+        } catch {
+            showAlert('Error', 'Could not open WhatsApp on this device.');
+        }
+    };
+
     const handleSendInviteSMS = async () => {
         const isAvailable = await SMS.isAvailableAsync();
         if (isAvailable && missingUsers.length > 0) {
@@ -599,6 +623,9 @@ export default function CommunitiesScreen() {
                                     <Text style={{ color: colors.textSecondary, marginBottom: 20, lineHeight: 22 }}>
                                         Send them an invite link so they can download the app and join the community automatically.
                                     </Text>
+                                    <TouchableOpacity style={[styles.btn, { backgroundColor: '#25D366', marginBottom: 10 }]} onPress={handleSendInviteWhatsApp}>
+                                        <Text style={{ color: 'white', textAlign: 'center', fontWeight: '600', fontSize: 16 }}>Send Invite via WhatsApp</Text>
+                                    </TouchableOpacity>
                                     <TouchableOpacity style={[styles.btn, { backgroundColor: colors.primary, marginBottom: 10 }]} onPress={handleSendInviteSMS}>
                                         <Text style={{ color: 'white', textAlign: 'center', fontWeight: '600', fontSize: 16 }}>Send Invite via SMS</Text>
                                     </TouchableOpacity>
