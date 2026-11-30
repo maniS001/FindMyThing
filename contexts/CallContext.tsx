@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import chatService from '../services/chatService';
+import webrtcSession from '../services/webrtcSession';
+import soundEffects from '../utils/soundEffects';
 import { useRouter } from 'expo-router';
 
 export interface ActiveCall {
@@ -54,12 +56,16 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     useEffect(() => {
         const handleEnded = (payload: any) => {
             if (activeCall && payload.conversationId === activeCall.conversationId) {
+                soundEffects.stopAll();
+                webrtcSession.endSession(payload.conversationId);
                 setActiveCall(prev => prev ? { ...prev, status: 'ended' } : null);
                 setTimeout(() => setActiveCall(null), 1500);
             }
         };
         const handleRejected = (payload: any) => {
             if (activeCall && payload.conversationId === activeCall.conversationId) {
+                soundEffects.stopAll();
+                webrtcSession.endSession(payload.conversationId);
                 setActiveCall(prev => prev ? { ...prev, status: 'rejected' } : null);
                 setTimeout(() => setActiveCall(null), 1500);
             }
@@ -80,6 +86,8 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     const endActiveCall = () => {
         if (activeCall) {
             chatService.endCall(activeCall.conversationId);
+            soundEffects.stopAll();
+            webrtcSession.endSession(activeCall.conversationId);
             setActiveCall(prev => prev ? { ...prev, status: 'ended' } : null);
             setTimeout(() => setActiveCall(null), 1000);
         }

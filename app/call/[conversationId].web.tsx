@@ -8,6 +8,7 @@ import { API_URL } from '../../constants/api';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useCall } from '../../contexts/CallContext';
 import chatService, { WSPayload } from '../../services/chatService';
+import webrtcSession from '../../services/webrtcSession';
 import soundEffects from '../../utils/soundEffects';
 
 const ICE_SERVERS = {
@@ -38,11 +39,9 @@ export default function CallScreenWeb() {
     const [callState, setCallState] = useState<CallState>(initiator ? 'connecting' : 'ringing');
     const [muted, setMuted] = useState(false);
     const [speakerOn, setSpeakerOn] = useState(true);
-    const [duration, setDuration] = useState(0);
 
     const pcRef = useRef<RTCPeerConnection | null>(null);
     const localStreamRef = useRef<MediaStream | null>(null);
-    const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
     const isExplicitlyEnded = useRef(false);
     const pendingOfferRef = useRef<any>(null);
     const pendingIceRef = useRef<any[]>([]);
@@ -50,27 +49,20 @@ export default function CallScreenWeb() {
 
     const cleanupWebRTC = () => {
         soundEffects.stopAll();
-        if (timerRef.current) clearInterval(timerRef.current);
-        localStreamRef.current?.getTracks().forEach(t => t.stop());
-        pcRef.current?.close();
+        webrtcSession.endSession(conversationId);
+        localStreamRef.current = null;
         pcRef.current = null;
-
-        if (typeof document !== 'undefined') {
-            const player = document.getElementById('findmything-call-audio') as HTMLAudioElement;
-            if (player) {
-                player.srcObject = null;
-                player.remove();
-            }
-        }
     };
 
     const setupPC = useCallback(async () => {
         const pc = new RTCPeerConnection(ICE_SERVERS);
         pcRef.current = pc;
+        webrtcSession.setSession(conversationId, { pc, localStream: null, callRequestId: activeCallReqIdRef.current });
 
         try {
             const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
             localStreamRef.current = stream;
+            webrtcSession.updateLocalStream(conversationId, stream);
             stream.getTracks().forEach(track => pc.addTrack(track, stream));
         } catch (micErr) {
             console.warn('[WebRTC] Microphone access denied or unavailable:', micErr);
@@ -87,9 +79,6 @@ export default function CallScreenWeb() {
                 soundEffects.stopRingback();
                 setCallState('active');
                 updateCall({ status: 'active' });
-                if (!timerRef.current) {
-                    timerRef.current = setInterval(() => setDuration(d => d + 1), 1000);
-                }
             } else if (['disconnected', 'failed', 'closed'].includes(pc.connectionState)) {
                 if (isExplicitlyEnded.current) {
                     cleanupWebRTC();
@@ -136,12 +125,18 @@ export default function CallScreenWeb() {
         chatService.sendCallAnswer(conversationId, answer);
         setCallState('active');
         updateCall({ status: 'active' });
-        if (!timerRef.current) {
-            timerRef.current = setInterval(() => setDuration(d => d + 1), 1000);
-        }
     }, [conversationId, setupPC, updateCall]);
 
     useEffect(() => {
+        const existingSession = webrtcSession.getSession(conversationId);
+        if (existingSession && activeCall?.conversationId === conversationId && (activeCall.status === 'active' || activeCall.status === 'connecting')) {
+            pcRef.current = existingSession.pc;
+            localStreamRef.current = existingSession.localStream;
+            setCallState(activeCall.status);
+            setMuted(activeCall.muted);
+            return;
+        }
+
         setActiveCall({
             conversationId,
             otherName: displayName,
@@ -226,9 +221,6 @@ export default function CallScreenWeb() {
                 await pcRef.current?.setRemoteDescription(new RTCSessionDescription(payload.sdp));
                 setCallState('active');
                 updateCall({ status: 'active' });
-                if (!timerRef.current) {
-                    timerRef.current = setInterval(() => setDuration(d => d + 1), 1000);
-                }
             } catch (err) {
                 console.error('[WebRTC] setRemoteDescription error:', err);
             }
@@ -363,7 +355,7 @@ export default function CallScreenWeb() {
     const stateLabels: Record<CallState, string> = {
         connecting: 'Calling...',
         ringing: 'Incoming call...',
-        active: formatDuration(duration),
+        active: formatDuration(activeCall?.duration ?? 0),
         ended: 'Call ended',
         rejected: 'Call declined',
     };

@@ -76,8 +76,8 @@ export default function LocationPicker({
                 const { status } = await Location.getForegroundPermissionsAsync();
                 if (status === 'granted') {
                     const loc =
-                        (await Location.getLastKnownPositionAsync()) ||
-                        (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Highest }));
+                        (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }).catch(() => null)) ||
+                        (await Location.getLastKnownPositionAsync());
                     if (loc) {
                         const c = { lat: loc.coords.latitude, lon: loc.coords.longitude };
                         setUserCoords(c);

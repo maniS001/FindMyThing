@@ -7,7 +7,7 @@ export async function registerForPushNotificationsAsync() {
     let token;
 
     if (Platform.OS === 'android') {
-        await Notifications.setNotificationChannelAsync('default', {
+        await Notifications.setNotificationChannelAsync('default_v2', {
             name: 'Default Alerts',
             importance: Notifications.AndroidImportance.MAX,
             vibrationPattern: [0, 250, 250, 250],
@@ -16,7 +16,7 @@ export async function registerForPushNotificationsAsync() {
             lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
         });
 
-        await Notifications.setNotificationChannelAsync('calls', {
+        await Notifications.setNotificationChannelAsync('calls_v2', {
             name: 'Incoming In-App Calls',
             description: 'High-priority incoming voice call alerts with common ringtone',
             importance: Notifications.AndroidImportance.MAX,

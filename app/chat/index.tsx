@@ -58,9 +58,6 @@ export default function ChatInbox() {
                             {new Date(item.updatedAt).toLocaleDateString()}
                         </Text>
                     </View>
-                    {item.complaint && (
-                        <Text style={[styles.context, { color: colors.primary }]}>Re: {item.complaint.name}</Text>
-                    )}
                     <Text style={[styles.preview, { color: colors.textSecondary }]} numberOfLines={1}>
                         {lastMsg ? lastMsg.content : 'Start the conversation'}
                     </Text>

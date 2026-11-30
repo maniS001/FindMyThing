@@ -57,6 +57,9 @@ export default function IncomingCallModal() {
     useEffect(() => {
         const handleIncoming = (payload: WSPayload) => {
             if (pathnameRef.current.startsWith(`/call/${payload.conversationId}`)) return;
+            if (activeCallRef.current && (activeCallRef.current.status === 'active' || activeCallRef.current.status === 'connecting')) {
+                return;
+            }
             setIncoming(payload);
             soundEffects.startRingtone();
         };

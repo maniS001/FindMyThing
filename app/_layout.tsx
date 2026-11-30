@@ -135,14 +135,11 @@ function RootLayoutContent() {
   // Sync push token & current GPS whenever authToken changes or app resumes foreground
   const syncPushTokenAndLocation = useCallback(async (tokenStr: string) => {
     try {
-      let pushToken = expoPushToken || (await AsyncStorage.getItem('expoPushToken')) || '';
-      if (!pushToken) {
-        const freshToken = await registerForPushNotificationsAsync();
-        if (freshToken) {
-          pushToken = freshToken;
-          setExpoPushToken(freshToken);
-          await AsyncStorage.setItem('expoPushToken', freshToken);
-        }
+      const freshToken = await registerForPushNotificationsAsync();
+      let pushToken = freshToken || expoPushToken || (await AsyncStorage.getItem('expoPushToken')) || '';
+      if (freshToken && freshToken !== expoPushToken) {
+        setExpoPushToken(freshToken);
+        await AsyncStorage.setItem('expoPushToken', freshToken);
       }
 
       const { latitude, longitude } = await fetchCurrentCoords();

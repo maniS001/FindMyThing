@@ -240,8 +240,29 @@ wss.on('connection', (ws) => {
                                 callRequestId: callReq.id,
                                 senderName: callerName,
                             },
-                            { channelId: 'calls', sound: 'ringtone.wav', categoryId: 'incoming_call' }
+                            { channelId: 'calls_v2', sound: 'ringtone.wav', categoryId: 'incoming_call' }
                         );
+                        // Follow-up ring pulse after 10s if receiver still hasn't answered/rejected (helps wake closed phones)
+                        setTimeout(async () => {
+                            try {
+                                const latest = await prisma.callRequest.findUnique({ where: { id: callReq.id } });
+                                if (latest && latest.status === 'PENDING') {
+                                    await sendPushToUser(
+                                        recipient,
+                                        `📞 Incoming call from ${callerName}`,
+                                        'Ringing... Tap to answer',
+                                        {
+                                            url: callUrl,
+                                            type: 'INCOMING_CALL',
+                                            conversationId,
+                                            callRequestId: callReq.id,
+                                            senderName: callerName,
+                                        },
+                                        { channelId: 'calls_v2', sound: 'ringtone.wav', categoryId: 'incoming_call' }
+                                    );
+                                }
+                            } catch {}
+                        }, 10000);
                     }
                 } catch (callPushErr) {
                     console.error('[Call push notification error]', callPushErr);
@@ -351,7 +372,7 @@ async function sendPushNotification(pushToken: string, title: string, body: stri
         body,
         data: data || {},
         priority: 'high',
-        channelId: options?.channelId || 'default',
+        channelId: options?.channelId || 'default_v2',
         _displayInForeground: true,
     };
     if (options?.categoryId) {
@@ -1225,6 +1246,7 @@ app.get('/api/places/geocode', async (req, res) => {
             fetch(`https://maps.googleapis.com/maps/api/place/nearbysearch/json?location=${lat},${lng}&rankby=distance&key=${encodeURIComponent(key)}`)
         ]);
         let landmark = '';
+        let landmarkVicinity = '';
         if (nearbyRes.ok) {
             const nData: any = await nearbyRes.json();
             if (nData.status === 'OK' && nData.results?.length > 0) {
@@ -1232,24 +1254,36 @@ app.get('/api/places/geocode', async (req, res) => {
                 const dKm = calculateDistance(lat, lng, top.geometry.location.lat, top.geometry.location.lng);
                 if (dKm <= 0.15 && top.name) {
                     landmark = top.name;
+                    landmarkVicinity = top.vicinity || '';
                 }
             }
         }
         if (geoRes.ok) {
             const gData: any = await geoRes.json();
             if (gData.status === 'OK' && gData.results?.length > 0) {
-                // Prefer a specific street/premise/neighborhood result over a generic plus_code
-                const bestResult = gData.results.find((r: any) => !r.types?.includes('plus_code')) || gData.results[0];
-                let formatted = bestResult.formatted_address || '';
-                // Strip leading Plus Code if Google still prepended one (e.g. '464X+R8 Chennai, ...')
-                formatted = formatted.replace(/^[A-Z0-9]{4,8}\+[A-Z0-9]{2,4},?\s*/i, '').trim();
-                // Ensure fine-grained neighborhood/sublocality_level_2 is included if present
+                const preferredTypes = ['street_address', 'premise', 'subpremise', 'route', 'neighborhood', 'sublocality_level_2', 'sublocality_level_1'];
+                const bestResult =
+                    preferredTypes.map(t => gData.results.find((r: any) => r.types?.includes(t))).find(Boolean) ||
+                    gData.results.find((r: any) => !r.types?.includes('plus_code')) ||
+                    gData.results[0];
+                let formatted = (bestResult.formatted_address || '').replace(/^[A-Z0-9]{4,8}\+[A-Z0-9]{2,4},?\s*/i, '').trim();
                 const comps: any[] = bestResult.address_components || [];
                 const fineLocal = comps.find((c: any) =>
                     c.types?.includes('neighborhood') || c.types?.includes('sublocality_level_2') || c.types?.includes('sublocality_level_3')
                 )?.long_name;
                 if (fineLocal && !formatted.toLowerCase().includes(fineLocal.toLowerCase())) {
                     formatted = `${fineLocal}, ${formatted}`;
+                }
+                // If nearby landmark has a specific street/locality vicinity, prefer it when geocode formatted_address disagrees
+                if (landmark && landmarkVicinity) {
+                    const vicinityArea = landmarkVicinity.split(',').map((s: string) => s.trim()).filter(Boolean).slice(-2)[0];
+                    if (vicinityArea && !formatted.toLowerCase().includes(vicinityArea.toLowerCase())) {
+                        const cityComp = comps.find((c: any) => c.types?.includes('locality'))?.long_name;
+                        const postalComp = comps.find((c: any) => c.types?.includes('postal_code'))?.long_name;
+                        const tail = [cityComp, postalComp].filter(p => p && !landmarkVicinity.toLowerCase().includes(p.toLowerCase()));
+                        const combined = [landmark, landmarkVicinity, ...tail].filter(Boolean).join(', ');
+                        return res.json({ address: combined, provider: 'google' });
+                    }
                 }
                 const address = landmark && !formatted.toLowerCase().includes(landmark.toLowerCase())
                     ? `${landmark}, ${formatted}`
@@ -2986,15 +3020,15 @@ app.post('/api/conversations', authenticateToken, async (req: any, res: any) => 
 
         if (initiatorId === recipientId) return res.status(400).json({ error: 'Cannot chat with yourself' });
 
-        // Find existing conversation between these two users about this complaint
+        // Always group conversations by user pair (not by item/complaint)
         let conversation = await prisma.conversation.findFirst({
             where: {
-                complaintId: complaintId || undefined,
                 OR: [
                     { initiatorId, recipientId },
                     { initiatorId: recipientId, recipientId: initiatorId }
                 ]
             },
+            orderBy: { updatedAt: 'desc' },
             include: { initiator: { select: { id: true, name: true } }, recipient: { select: { id: true, name: true } }, messages: { orderBy: { createdAt: 'asc' }, take: 1 } }
         });
 
@@ -3009,7 +3043,7 @@ app.post('/api/conversations', authenticateToken, async (req: any, res: any) => 
     } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
 
-// Get all conversations for me
+// Get all conversations for me (grouped 1-per-user)
 app.get('/api/conversations', authenticateToken, async (req: any, res: any) => {
     try {
         const userId = req.user.id;
@@ -3019,30 +3053,48 @@ app.get('/api/conversations', authenticateToken, async (req: any, res: any) => {
                 initiator: { select: { id: true, name: true } },
                 recipient: { select: { id: true, name: true } },
                 messages: { orderBy: { createdAt: 'desc' }, take: 1 },
-                complaint: { select: { id: true, name: true } }
             },
             orderBy: { updatedAt: 'desc' }
         });
-        res.json(conversations);
+        const byOtherUser = new Map<string, any>();
+        for (const c of conversations) {
+            const otherId = c.initiatorId === userId ? c.recipientId : c.initiatorId;
+            const existing = byOtherUser.get(otherId);
+            if (!existing) {
+                byOtherUser.set(otherId, c);
+            } else if ((!existing.messages || existing.messages.length === 0) && c.messages?.length > 0) {
+                existing.messages = c.messages;
+            }
+        }
+        res.json(Array.from(byOtherUser.values()));
     } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
 
-// Get messages in a conversation
+// Get all messages between the two users in a conversation (merges any older item-split threads)
 app.get('/api/conversations/:id/messages', authenticateToken, async (req: any, res: any) => {
     try {
         const userId = req.user.id;
         const { id } = req.params;
-        // Verify membership
         const conv = await prisma.conversation.findFirst({ where: { id, OR: [{ initiatorId: userId }, { recipientId: userId }] } });
         if (!conv) return res.status(403).json({ error: 'Not in this conversation' });
 
-        // Mark all as read
-        await prisma.message.updateMany({ where: { conversationId: id, senderId: { not: userId }, read: false }, data: { read: true } });
         const otherUserId = conv.initiatorId === userId ? conv.recipientId : conv.initiatorId;
+        const siblingConvs = await prisma.conversation.findMany({
+            where: {
+                OR: [
+                    { initiatorId: userId, recipientId: otherUserId },
+                    { initiatorId: otherUserId, recipientId: userId }
+                ]
+            },
+            select: { id: true }
+        });
+        const convIds = siblingConvs.map(c => c.id);
+
+        await prisma.message.updateMany({ where: { conversationId: { in: convIds }, senderId: { not: userId }, read: false }, data: { read: true } });
         wsBroadcastToUser(otherUserId, { type: 'MESSAGES_READ', conversationId: id, readBy: userId });
 
         const messages = await prisma.message.findMany({
-            where: { conversationId: id },
+            where: { conversationId: { in: convIds } },
             orderBy: { createdAt: 'asc' },
             include: { sender: { select: { id: true, name: true } } }
         });
