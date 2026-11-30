@@ -232,7 +232,6 @@ export default function AddMemberModal({
         try {
             await Share.share({
                 message: `Join my community on FindMyThing: ${link}`,
-                url: link,
                 title: 'Share Community Invite Link',
             });
         } catch (e) {

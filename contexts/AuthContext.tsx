@@ -73,8 +73,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             // Redirect to login if not authenticated and not in auth group
             router.replace('/auth/login');
         } else if (user && inAuthGroup) {
-            // Redirect to home if authenticated and trying to access auth pages
-            router.replace('/');
+            // If user logged in after opening a community invite link, resume that join flow
+            AsyncStorage.getItem('pendingJoinCommunityId').then((pendingId) => {
+                if (pendingId) {
+                    AsyncStorage.removeItem('pendingJoinCommunityId');
+                    router.replace(`/join/${pendingId}` as any);
+                } else {
+                    router.replace('/');
+                }
+            }).catch(() => {
+                router.replace('/');
+            });
         }
     }, [user, segments, isLoading]);
 

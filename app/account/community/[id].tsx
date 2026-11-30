@@ -1,8 +1,8 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import {
     View, Text, StyleSheet, FlatList, TouchableOpacity,
-    ActivityIndicator, Alert, RefreshControl
+    ActivityIndicator, Alert, RefreshControl, Animated
 } from 'react-native';
 import { ArrowLeft, Crown, UserMinus, LogOut, Users, Globe, Lock, Shield, MessageCircle, Phone, UserPlus } from 'lucide-react-native';
 import { useTheme } from '../../../contexts/ThemeContext';
@@ -12,7 +12,7 @@ import { showAlert } from '../../../utils/alert';
 import AddMemberModal from '../../../components/AddMemberModal';
 
 export default function CommunityDetailScreen() {
-    const { id } = useLocalSearchParams<{ id: string }>();
+    const { id, joined } = useLocalSearchParams<{ id: string; joined?: string }>();
     const router = useRouter();
     const { colors } = useTheme();
     const { token, user } = useAuth();
@@ -22,6 +22,22 @@ export default function CommunityDetailScreen() {
     const [refreshing, setRefreshing] = useState(false);
     const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
     const [addModalVisible, setAddModalVisible] = useState(false);
+    const [showJoinedToast, setShowJoinedToast] = useState(false);
+    const toastOpacity = useRef(new Animated.Value(0)).current;
+
+    useEffect(() => {
+        if (joined === '1') {
+            setShowJoinedToast(true);
+            toastOpacity.setValue(0);
+            Animated.sequence([
+                Animated.timing(toastOpacity, { toValue: 1, duration: 250, useNativeDriver: true }),
+                Animated.delay(2500),
+                Animated.timing(toastOpacity, { toValue: 0, duration: 500, useNativeDriver: true }),
+            ]).start(() => {
+                setShowJoinedToast(false);
+            });
+        }
+    }, [joined, toastOpacity]);
 
     const fetchCommunity = useCallback(async () => {
         try {
@@ -300,6 +316,12 @@ export default function CommunityDetailScreen() {
                 onClose={() => setAddModalVisible(false)}
                 onMembersAdded={fetchCommunity}
             />
+
+            {showJoinedToast && (
+                <Animated.View style={[styles.toastBanner, { opacity: toastOpacity }]} pointerEvents="none">
+                    <Text style={styles.toastText}>You are added to community successfully</Text>
+                </Animated.View>
+            )}
         </View>
     );
 }
@@ -372,4 +394,26 @@ const styles = StyleSheet.create({
         borderWidth: 1,
     },
     empty: { alignItems: 'center', paddingTop: 50 },
+    toastBanner: {
+        position: 'absolute',
+        bottom: 28,
+        left: 20,
+        right: 20,
+        backgroundColor: '#10B981',
+        paddingVertical: 12,
+        paddingHorizontal: 16,
+        borderRadius: 12,
+        alignItems: 'center',
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.2,
+        shadowRadius: 6,
+        elevation: 5,
+    },
+    toastText: {
+        color: '#FFFFFF',
+        fontSize: 14,
+        fontWeight: '700',
+        textAlign: 'center',
+    },
 });

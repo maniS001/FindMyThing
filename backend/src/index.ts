@@ -2978,6 +2978,38 @@ app.post('/api/communities/:id/join-request', authenticateToken, async (req: any
     }
 });
 
+// Join Community via Invite Link (auto-adds as MEMBER and returns community info)
+app.post('/api/communities/:id/join-invite', authenticateToken, async (req: any, res: any) => {
+    try {
+        const { id } = req.params;
+        const comm = await prisma.community.findUnique({ where: { id } });
+        if (!comm) return res.status(404).json({ error: 'Community not found' });
+
+        const existing = await prisma.communityMember.findFirst({
+            where: { communityId: id, userId: req.user.id }
+        });
+
+        if (existing) {
+            if (existing.role === 'PENDING') {
+                await prisma.communityMember.update({
+                    where: { id: existing.id },
+                    data: { role: 'MEMBER' }
+                });
+                return res.json({ joined: true, alreadyMember: false, community: { id: comm.id, name: comm.name } });
+            }
+            return res.json({ joined: false, alreadyMember: true, community: { id: comm.id, name: comm.name } });
+        }
+
+        await prisma.communityMember.create({
+            data: { communityId: id, userId: req.user.id, role: 'MEMBER' }
+        });
+
+        res.json({ joined: true, alreadyMember: false, community: { id: comm.id, name: comm.name } });
+    } catch (e: any) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
 // Accept/Reject Join Request
 app.patch('/api/communities/:id/members/:userId', authenticateToken, async (req: any, res: any) => {
     try {

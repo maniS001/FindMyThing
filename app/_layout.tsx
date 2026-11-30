@@ -212,7 +212,7 @@ function RootLayoutContent() {
             sound: 'default',
             priority: Notifications.AndroidNotificationPriority.HIGH,
           },
-          trigger: Platform.OS === 'android' ? { channelId: 'default' } : null,
+          trigger: Platform.OS === 'android' ? { channelId: 'default_v2' } : null,
         });
       } catch (err) {
         console.warn('Failed to display local notification:', err);
@@ -310,6 +310,7 @@ function RootLayoutContent() {
               <Stack.Screen name="founder/complaint-detail" />
               <Stack.Screen name="success" options={{ headerShown: false }} />
               <Stack.Screen name="account" options={{ headerShown: false }} />
+              <Stack.Screen name="join/[id]" options={{ headerShown: false }} />
               <Stack.Screen name="settings" options={{ headerShown: false }} />
               <Stack.Screen name="about" options={{ headerShown: false }} />
               <Stack.Screen name="help" options={{ headerShown: false }} />

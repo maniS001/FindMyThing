@@ -1,103 +1,85 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { View, Text, ActivityIndicator, StyleSheet, TouchableOpacity } from 'react-native';
-import { useAuth } from '../../contexts/AuthContext';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { API_URL } from '../../constants/api';
+import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
-import { showAlert } from '../../utils/alert';
 
 export default function JoinCommunityScreen() {
     const { id } = useLocalSearchParams();
+    const communityId = Array.isArray(id) ? id[0] : id;
     const router = useRouter();
-    const { token, user } = useAuth();
+    const { token, isLoading: authLoading } = useAuth();
     const { colors } = useTheme();
-    const [loading, setLoading] = useState(true);
-    const [community, setCommunity] = useState<any>(null);
+    const [statusText, setStatusText] = useState('Joining community...');
     const [error, setError] = useState<string | null>(null);
+    const startedRef = useRef(false);
 
     useEffect(() => {
-        if (!token) {
-            router.replace('/auth/login');
+        if (authLoading) return;
+        if (!communityId) {
+            setError('Invalid community invite link.');
             return;
         }
 
-        fetchCommunityDetails();
-    }, [id, token]);
+        if (!token) {
+            AsyncStorage.setItem('pendingJoinCommunityId', String(communityId))
+                .catch(() => {})
+                .finally(() => {
+                    router.replace('/auth/login');
+                });
+            return;
+        }
 
-    const fetchCommunityDetails = async () => {
-        try {
-            const myRes = await fetch(`${API_URL}/users/me/communities`, {
-                headers: { Authorization: `Bearer ${token}` }
-            });
-            const myComms = await myRes.json();
-            if (Array.isArray(myComms) && myComms.some(c => c.id === id)) {
-                showAlert('Info', 'You are already a member of this community!');
-                router.replace('/account/communities');
-                return;
+        if (startedRef.current) return;
+        startedRef.current = true;
+
+        const acceptInvite = async () => {
+            try {
+                setStatusText('Adding you to the community...');
+                const res = await fetch(`${API_URL}/communities/${communityId}/join-invite`, {
+                    method: 'POST',
+                    headers: { Authorization: `Bearer ${token}` },
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    throw new Error(data?.error || 'Failed to join community.');
+                }
+
+                await AsyncStorage.removeItem('pendingJoinCommunityId').catch(() => {});
+                router.replace({
+                    pathname: '/account/community/[id]',
+                    params: {
+                        id: String(communityId),
+                        ...(data.joined ? { joined: '1' } : {}),
+                    },
+                });
+            } catch (e: any) {
+                setError(e?.message || 'Failed to join community.');
             }
+        };
 
-            setCommunity({ id });
-            setLoading(false);
-        } catch (e: any) {
-            setError('Failed to load community details.');
-            setLoading(false);
-        }
-    };
-
-    const handleJoin = async () => {
-        setLoading(true);
-        try {
-            const res = await fetch(`${API_URL}/communities/${id}/join-request`, {
-                method: 'POST',
-                headers: { Authorization: `Bearer ${token}` }
-            });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'Failed to join community');
-            
-            showAlert('Success', 'Successfully joined or requested to join the community!');
-            router.replace('/account/communities');
-        } catch (e: any) {
-            showAlert('Error', e.message);
-            setLoading(false);
-        }
-    };
-
-    if (loading) {
-        return (
-            <View style={[styles.container, { backgroundColor: colors.background, justifyContent: 'center' }]}>
-                <ActivityIndicator size="large" color={colors.primary} />
-                <Text style={{ color: colors.text, marginTop: 16, textAlign: 'center' }}>Loading Community...</Text>
-            </View>
-        );
-    }
+        acceptInvite();
+    }, [authLoading, communityId, token, router]);
 
     if (error) {
         return (
-            <View style={[styles.container, { backgroundColor: colors.background, justifyContent: 'center', alignItems: 'center' }]}>
-                <Text style={{ color: colors.error, fontSize: 16, marginBottom: 16 }}>{error}</Text>
+            <View style={[styles.container, { backgroundColor: colors.background, justifyContent: 'center', alignItems: 'center', padding: 24 }]}>
+                <Text style={{ color: colors.error, fontSize: 16, marginBottom: 16, textAlign: 'center' }}>{error}</Text>
                 <TouchableOpacity onPress={() => router.replace('/')} style={[styles.btn, { backgroundColor: colors.primary }]}>
-                    <Text style={{ color: 'white', fontWeight: 'bold' }}>Go Home</Text>
+                    <Text style={{ color: 'white', fontWeight: 'bold', textAlign: 'center' }}>Go Home</Text>
                 </TouchableOpacity>
             </View>
         );
     }
 
     return (
-        <View style={[styles.container, { backgroundColor: colors.background, justifyContent: 'center', padding: 24 }]}>
-            <Text style={{ fontSize: 24, fontWeight: 'bold', color: colors.text, textAlign: 'center', marginBottom: 8 }}>
-                You've been invited!
+        <View style={[styles.container, { backgroundColor: colors.background, justifyContent: 'center', alignItems: 'center', padding: 24 }]}>
+            <ActivityIndicator size="large" color={colors.primary} />
+            <Text style={{ color: colors.text, marginTop: 16, textAlign: 'center', fontSize: 15 }}>
+                {statusText}
             </Text>
-            <Text style={{ fontSize: 16, color: colors.textSecondary, textAlign: 'center', marginBottom: 32 }}>
-                You have been invited to join a FindMyThing community. Click below to accept the invitation.
-            </Text>
-            <TouchableOpacity onPress={handleJoin} style={[styles.btn, { backgroundColor: colors.primary }]}>
-                <Text style={{ color: 'white', fontWeight: 'bold', fontSize: 16, textAlign: 'center' }}>
-                    Join Community
-                </Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={() => router.replace('/')} style={{ marginTop: 16 }}>
-                <Text style={{ color: colors.textSecondary, textAlign: 'center' }}>Cancel</Text>
-            </TouchableOpacity>
         </View>
     );
 }
@@ -109,5 +91,5 @@ const styles = StyleSheet.create({
         paddingHorizontal: 24,
         borderRadius: 12,
         width: '100%',
-    }
+    },
 });
