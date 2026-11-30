@@ -14,6 +14,12 @@ export interface ActiveCall {
     incomingSdp?: string;
 }
 
+export interface PendingCallFeedback {
+    conversationId: string;
+    otherName: string;
+    endedAt: number;
+}
+
 interface CallContextType {
     activeCall: ActiveCall | null;
     setActiveCall: (call: ActiveCall | null) => void;
@@ -21,12 +27,15 @@ interface CallContextType {
     endActiveCall: () => void;
     toggleMute: () => void;
     formatDuration: (seconds: number) => string;
+    pendingCallFeedback: PendingCallFeedback | null;
+    clearPendingCallFeedback: () => void;
 }
 
 const CallContext = createContext<CallContextType | undefined>(undefined);
 
 export function CallProvider({ children }: { children: React.ReactNode }) {
     const [activeCall, setActiveCall] = useState<ActiveCall | null>(null);
+    const [pendingCallFeedback, setPendingCallFeedback] = useState<PendingCallFeedback | null>(null);
     const router = useRouter();
     const durationInterval = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -58,6 +67,11 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
             if (activeCall && payload.conversationId === activeCall.conversationId) {
                 soundEffects.stopAll();
                 webrtcSession.endSession(payload.conversationId);
+                setPendingCallFeedback({
+                    conversationId: activeCall.conversationId,
+                    otherName: activeCall.otherName,
+                    endedAt: Date.now(),
+                });
                 setActiveCall(prev => prev ? { ...prev, status: 'ended' } : null);
                 setTimeout(() => setActiveCall(null), 1500);
             }
@@ -66,6 +80,11 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
             if (activeCall && payload.conversationId === activeCall.conversationId) {
                 soundEffects.stopAll();
                 webrtcSession.endSession(payload.conversationId);
+                setPendingCallFeedback({
+                    conversationId: activeCall.conversationId,
+                    otherName: activeCall.otherName,
+                    endedAt: Date.now(),
+                });
                 setActiveCall(prev => prev ? { ...prev, status: 'rejected' } : null);
                 setTimeout(() => setActiveCall(null), 1500);
             }
@@ -80,7 +99,17 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     }, [activeCall?.conversationId]);
 
     const updateCall = (partial: Partial<ActiveCall>) => {
-        setActiveCall(prev => prev ? { ...prev, ...partial } : null);
+        setActiveCall(prev => {
+            if (!prev) return null;
+            if ((partial.status === 'ended' || partial.status === 'rejected') && prev.status !== 'ended' && prev.status !== 'rejected') {
+                setPendingCallFeedback({
+                    conversationId: prev.conversationId,
+                    otherName: prev.otherName,
+                    endedAt: Date.now(),
+                });
+            }
+            return { ...prev, ...partial };
+        });
     };
 
     const endActiveCall = () => {
@@ -88,10 +117,17 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
             chatService.endCall(activeCall.conversationId);
             soundEffects.stopAll();
             webrtcSession.endSession(activeCall.conversationId);
+            setPendingCallFeedback({
+                conversationId: activeCall.conversationId,
+                otherName: activeCall.otherName,
+                endedAt: Date.now(),
+            });
             setActiveCall(prev => prev ? { ...prev, status: 'ended' } : null);
             setTimeout(() => setActiveCall(null), 1000);
         }
     };
+
+    const clearPendingCallFeedback = () => setPendingCallFeedback(null);
 
     const toggleMute = () => {
         setActiveCall(prev => prev ? { ...prev, muted: !prev.muted } : null);
@@ -111,6 +147,8 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
             endActiveCall,
             toggleMute,
             formatDuration,
+            pendingCallFeedback,
+            clearPendingCallFeedback,
         }}>
             {children}
         </CallContext.Provider>

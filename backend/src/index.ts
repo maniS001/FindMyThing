@@ -1497,7 +1497,66 @@ app.get('/api/auth/me', authenticateToken, async (req: any, res) => {
                 notifications: { orderBy: { createdAt: 'desc' } },
             },
         });
-        res.json(user);
+        if (!user) return res.status(404).json({ error: 'User not found' });
+
+        // Build per-complaint Leads from MATCH_ALERT / CLAIM_REQUEST notifications
+        const leadNotifs: Array<{ notif: any; payload: any }> = [];
+        const itemIds = new Set<string>();
+        for (const n of user.notifications || []) {
+            if ((n.type === 'MATCH_ALERT' || n.type === 'CLAIM_REQUEST') && n.payload) {
+                try {
+                    const p = JSON.parse(n.payload);
+                    if (p?.complaintId && p?.itemId) {
+                        leadNotifs.push({ notif: n, payload: p });
+                        itemIds.add(String(p.itemId));
+                    }
+                } catch {}
+            }
+        }
+
+        const leadItems = itemIds.size > 0
+            ? await prisma.item.findMany({
+                where: { id: { in: Array.from(itemIds) } },
+                include: { user: { select: { id: true, name: true } } },
+            })
+            : [];
+        const itemMap = new Map<string, any>(leadItems.map((it: any) => [it.id, it]));
+
+        const enrichedComplaints = (user.complaints || []).map((c: any) => {
+            const seenItems = new Set<string>();
+            const leads: any[] = [];
+            for (const { notif, payload } of leadNotifs) {
+                if (payload.complaintId !== c.id) continue;
+                const itemIdStr = String(payload.itemId);
+                if (seenItems.has(itemIdStr)) continue;
+                seenItems.add(itemIdStr);
+                const foundItem = itemMap.get(itemIdStr);
+                if (!foundItem) continue;
+                leads.push({
+                    notificationId: notif.id,
+                    itemId: foundItem.id,
+                    complaintId: c.id,
+                    verified: Boolean(payload.verified),
+                    callFeedback: payload.callFeedback || null,
+                    callFeedbackAt: payload.callFeedbackAt || null,
+                    item: {
+                        id: foundItem.id,
+                        name: foundItem.name,
+                        category: foundItem.category,
+                        location: foundItem.location,
+                        date: foundItem.date,
+                        description: foundItem.description,
+                        contactInfo: foundItem.contactInfo,
+                        status: foundItem.status,
+                        userId: foundItem.userId,
+                        founderName: foundItem.user?.name || 'Founder',
+                    },
+                });
+            }
+            return { ...c, leads };
+        });
+
+        res.json({ ...user, complaints: enrichedComplaints });
     } catch (error) {
         res.status(500).json({ error: 'Failed to fetch profile' });
     }
@@ -1599,11 +1658,63 @@ app.delete('/api/notifications', authenticateToken, async (req: any, res) => {
 
 // Create Item (Updated to link user)
 
+async function aiMatchComplaintsWithGemini(
+    item: { name: string; category: string; location: string; date: string; description?: string },
+    complaints: any[]
+): Promise<Array<{ complaintId: string; score: number; reason?: string }>> {
+    if (!geminiClient || complaints.length === 0) {
+        throw new Error('Gemini unavailable');
+    }
+    const candidates = complaints.slice(0, 40).map((c: any) => ({
+        id: c.id,
+        name: c.name,
+        category: c.category,
+        location: c.location,
+        date: c.date,
+        description: String(c.description || '').slice(0, 140),
+    }));
+
+    const prompt = `You are a smart Lost & Found semantic matching engine.
+A founder just reported a FOUND item:
+${JSON.stringify({
+        name: item.name,
+        category: item.category,
+        location: item.location,
+        date: item.date,
+        description: item.description || '',
+    })}
+
+Compare this found item against these OPEN lost complaints:
+${JSON.stringify(candidates)}
+
+Rules:
+1. Match ONLY complaints that could realistically be the SAME type of physical object.
+2. Recognize synonyms, subtypes, and colloquial terms: e.g. "HeadPhone" / "Headphones" / "Earphones" / "Earbuds" / "Neckband" / "Headset" ARE semantically related audio wearables and SHOULD match each other.
+3. NEVER match unrelated items just because words share a substring: e.g. "HeadPhone" MUST NOT match "Phone" or "Smartphone"; "Sunglasses" MUST NOT match "Water Glass".
+4. Consider location and date proximity as supporting signals, not as a substitute for item type compatibility.
+
+Return JSON strictly:
+{
+  "matches": [
+    { "complaintId": "id", "score": 85, "reason": "short reason" }
+  ]
+}
+Include only matches with score >= 60. If none match, return { "matches": [] }.`;
+
+    const text = await callGemini(prompt, true);
+    const parsed = JSON.parse(text.replace(/```json\s*|\s*```/g, '').trim());
+    return Array.isArray(parsed?.matches) ? parsed.matches : [];
+}
+
 // Preview matches without creating an item
 app.post('/api/items/preview-matches', async (req, res) => {
     try {
-        const { name, category, location, date } = req.body;
-        const matches = await findMatchingComplaints({ name, category, location, date }, prisma);
+        const { name, category, location, date, description } = req.body;
+        const matches = await findMatchingComplaints(
+            { name, category, location, date, description },
+            prisma,
+            aiMatchComplaintsWithGemini
+        );
         res.json({ matches });
     } catch (error) {
         console.error(error);
@@ -1758,8 +1869,12 @@ app.post('/api/items', async (req, res) => {
             },
         });
 
-        // Check for matching complaints
-        const matches = await findMatchingComplaints({ name, category, location, date }, prisma);
+        // Check for matching complaints (AI semantic matching + heuristic fallback)
+        const matches = await findMatchingComplaints(
+            { name, category, location, date, description },
+            prisma,
+            aiMatchComplaintsWithGemini
+        );
         const matchedUserIds = new Set<string>();
 
         // Create notification for matching complaints
@@ -2739,6 +2854,104 @@ app.post('/api/items/:id/claim', async (req, res) => {
     } catch (error) {
         console.error(error);
         res.status(500).json({ error: 'Failed to claim item' });
+    }
+});
+
+// Mark item lead as verified (victim passed security questions)
+app.post('/api/items/:id/mark-verified', authenticateToken, async (req: any, res: any) => {
+    try {
+        const { id } = req.params;
+        const userId = req.user.id;
+        const notifs = await prisma.notification.findMany({
+            where: { userId, type: { in: ['MATCH_ALERT', 'CLAIM_REQUEST'] } },
+        });
+        let updated = 0;
+        for (const n of notifs) {
+            try {
+                const payload = n.payload ? JSON.parse(n.payload) : {};
+                if (payload.itemId === id) {
+                    await prisma.notification.update({
+                        where: { id: n.id },
+                        data: { payload: JSON.stringify({ ...payload, verified: true }) },
+                    });
+                    updated++;
+                }
+            } catch {}
+        }
+        res.json({ success: true, updated });
+    } catch (error: any) {
+        res.status(500).json({ error: error.message || 'Failed to mark lead verified' });
+    }
+});
+
+// Save post-call feedback on a claim/complaint lead
+app.post('/api/items/:id/lead-feedback', authenticateToken, async (req: any, res: any) => {
+    try {
+        const { id } = req.params;
+        const { feedback } = req.body;
+        const userId = req.user.id;
+        if (!feedback || !String(feedback).trim()) {
+            return res.status(400).json({ error: 'feedback is required' });
+        }
+
+        const cleanFeedback = String(feedback).trim();
+        const nowIso = new Date().toISOString();
+        const notifs = await prisma.notification.findMany({
+            where: { userId, type: { in: ['MATCH_ALERT', 'CLAIM_REQUEST'] } },
+        });
+
+        let updated = 0;
+        for (const n of notifs) {
+            try {
+                const payload = n.payload ? JSON.parse(n.payload) : {};
+                if (payload.itemId === id) {
+                    await prisma.notification.update({
+                        where: { id: n.id },
+                        data: {
+                            payload: JSON.stringify({
+                                ...payload,
+                                verified: true,
+                                callFeedback: cleanFeedback,
+                                callFeedbackAt: nowIso,
+                            }),
+                        },
+                    });
+                    updated++;
+                }
+            } catch {}
+        }
+
+        // If user claimed via search without an existing MATCH_ALERT notification, attach lead to their latest open complaint
+        if (updated === 0) {
+            const openComplaint = await prisma.complaint.findFirst({
+                where: { userId, status: { in: ['OPEN', 'NOTIFIED'] } },
+                orderBy: { createdAt: 'desc' },
+            });
+            const foundItem = await prisma.item.findUnique({ where: { id } });
+            if (openComplaint && foundItem) {
+                await prisma.notification.create({
+                    data: {
+                        userId,
+                        title: 'Claim Lead Update',
+                        message: `Call feedback recorded for "${foundItem.name}": ${cleanFeedback}`,
+                        type: 'MATCH_ALERT',
+                        read: true,
+                        payload: JSON.stringify({
+                            itemId: foundItem.id,
+                            complaintId: openComplaint.id,
+                            verified: true,
+                            callFeedback: cleanFeedback,
+                            callFeedbackAt: nowIso,
+                        }),
+                    },
+                });
+                updated = 1;
+            }
+        }
+
+        res.json({ success: true, updated, feedback: cleanFeedback });
+    } catch (error: any) {
+        res.status(500).json({ error: error.message || 'Failed to save lead feedback' });
     }
 });
 

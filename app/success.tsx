@@ -4,8 +4,10 @@ import { useEffect, useState } from 'react';
 import { BackHandler, Linking, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Button from '../components/Button';
+import PostCallFeedbackModal from '../components/PostCallFeedbackModal';
 import { API_URL } from '../constants/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useCall } from '../contexts/CallContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { claimItem, Complaint, getComplaints, getItemById, updateComplaintStatus, updateItemStatus } from '../store';
 import { showAlert } from '../utils/alert';
@@ -14,6 +16,9 @@ export default function Success() {
     const router = useRouter();
     const { colors } = useTheme();
     const { user, token } = useAuth();
+    const { pendingCallFeedback, clearPendingCallFeedback } = useCall();
+    const [feedbackSaving, setFeedbackSaving] = useState(false);
+    const [savedCallFeedback, setSavedCallFeedback] = useState<string | null>(null);
     const params = useLocalSearchParams<{
         type: string;
         message: string;
@@ -53,19 +58,34 @@ export default function Success() {
         };
         const backHandler = BackHandler.addEventListener('hardwareBackPress', onBackPress);
 
-        // Auto-close requirement: If we showed contact info, show popup on exit
-        const hasContactInfo = Boolean(params.contactInfo || params.type === 'payment' || params.type === 'verification');
         return () => {
             backHandler.remove();
-            if (hasContactInfo) {
-                showAlert(
-                    'Complaint Resolved',
-                    'Since you have viewed the contact details, we have marked this inquiry as resolved. If you did not recover your item, you can reopen it from your account.',
-                    [{ text: 'OK' }]
-                );
-            }
         };
-    }, [params.itemId, user, params.contactInfo, router]);
+    }, [params.itemId, user, router]);
+
+    const handleSelectCallFeedback = async (feedback: string) => {
+        if (!params.itemId || !token) {
+            clearPendingCallFeedback();
+            return;
+        }
+        setFeedbackSaving(true);
+        try {
+            await fetch(`${API_URL}/items/${params.itemId}/lead-feedback`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify({ feedback }),
+            });
+            setSavedCallFeedback(feedback);
+        } catch (err) {
+            console.warn('Failed to save call feedback:', err);
+        } finally {
+            setFeedbackSaving(false);
+            clearPendingCallFeedback();
+        }
+    };
 
     const fetchUserComplaints = async () => {
         try {
@@ -195,6 +215,14 @@ export default function Success() {
 
     return (
         <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['bottom']}>
+            <PostCallFeedbackModal
+                visible={Boolean(pendingCallFeedback && params.itemId)}
+                otherName={pendingCallFeedback?.otherName || resolvedFounderName}
+                loading={feedbackSaving}
+                onSelectFeedback={handleSelectCallFeedback}
+                onClose={clearPendingCallFeedback}
+            />
+
             {/* Complaint Closure Modal */}
             <Modal visible={showComplaintModal} transparent animationType="slide">
                 <View style={styles.modalOverlay}>
@@ -257,6 +285,13 @@ export default function Success() {
                 {(params.type === 'payment' || params.type === 'verification' || Boolean(resolvedPhone)) && (
                     <View style={[styles.contactCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
                         <Text style={[styles.contactLabel, { color: colors.textSecondary }]}>Contact Founder ({resolvedFounderName}):</Text>
+                        {savedCallFeedback && (
+                            <View style={{ backgroundColor: '#10B98115', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, marginBottom: 10, borderWidth: 1, borderColor: '#10B981' }}>
+                                <Text style={{ color: '#065F46', fontSize: 13, fontWeight: '600', textAlign: 'center' }}>
+                                    Feedback saved: {savedCallFeedback}
+                                </Text>
+                            </View>
+                        )}
                         {resolvedPhone ? (
                             <>
                                 <Text style={[styles.contactInfo, { color: colors.primary }]}>📞 {resolvedPhone}</Text>

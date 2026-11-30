@@ -11,6 +11,7 @@ import Input from '../../../components/Input';
 import PaymentModal from '../../../components/PaymentModal';
 import { CONFIG } from '../../../constants/config';
 import { API_URL } from '../../../constants/api';
+import { useAuth } from '../../../contexts/AuthContext';
 import { useTheme } from '../../../contexts/ThemeContext';
 import { getItemById, Item } from '../../../store';
 import { showAlert } from '../../../utils/alert';
@@ -19,6 +20,7 @@ import { useRef } from 'react';
 export default function ClaimItem() {
     const { id } = useLocalSearchParams<{ id: string }>();
     const { colors } = useTheme();
+    const { token } = useAuth();
     const router = useRouter();
     const { width } = useWindowDimensions();
     const IMAGE_WIDTH = Math.min(width - 80, 800);
@@ -199,6 +201,13 @@ export default function ClaimItem() {
     const handlePaymentSuccess = () => {
         setShowPaymentModal(false);
         setIsPaid(true);
+
+        if (item?.id && token) {
+            fetch(`${API_URL}/items/${item.id}/mark-verified`, {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${token}` },
+            }).catch(() => {});
+        }
 
         // Navigate to success page with founder contact & in-app chat/call details
         router.push({

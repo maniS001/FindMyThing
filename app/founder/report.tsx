@@ -174,7 +174,8 @@ export default function ReportFoundItem() {
                     name: form.name,
                     category: form.category,
                     location: form.location,
-                    date: date.toISOString().split('T')[0]
+                    date: date.toISOString().split('T')[0],
+                    description: form.description,
                 })
             });
             if (matchRes.ok) {
