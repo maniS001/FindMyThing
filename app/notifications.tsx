@@ -260,9 +260,9 @@ export default function NotificationsScreen() {
                             ) : item.type === 'AREA_ALERT' ? (
                                 <TouchableOpacity
                                     style={[styles.claimButton, { backgroundColor: colors.primary, marginTop: 8 }]}
-                                    onPress={handleViewComplaint}
+                                    onPress={payload.itemId ? handleViewItem : handleViewComplaint}
                                 >
-                                    <Text style={styles.claimButtonText}>View Complaint</Text>
+                                    <Text style={styles.claimButtonText}>{payload.itemId ? 'View Item' : 'View Complaint'}</Text>
                                 </TouchableOpacity>
                             ) : item.type === 'MATCH_ALERT' ? (
                                 <TouchableOpacity

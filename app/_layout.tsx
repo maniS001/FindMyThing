@@ -119,9 +119,12 @@ function RootLayoutContent() {
         finalStatus = req.status;
       }
       if (finalStatus === 'granted') {
-        const loc =
-          (await Location.getLastKnownPositionAsync({})) ||
-          (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }));
+        let loc = null;
+        try {
+          loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        } catch {
+          loc = await Location.getLastKnownPositionAsync({});
+        }
         if (loc) {
           return { latitude: loc.coords.latitude, longitude: loc.coords.longitude };
         }

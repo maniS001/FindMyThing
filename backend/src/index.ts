@@ -1559,12 +1559,127 @@ app.post('/api/items/preview-matches', async (req, res) => {
     }
 });
 
+// Shared helper to find nearby / community / organization users and send AREA_ALERT notifications
+async function dispatchAreaAlertNotifications(params: {
+    creatorUserId?: string | null;
+    excludeUserIds?: Set<string>;
+    location?: string | null;
+    latitude?: number | null;
+    longitude?: number | null;
+    notifyRadius?: number | null;
+    targetCommunityId?: string | null;
+    targetOrganizationId?: string | null;
+    title: string;
+    body: string;
+    url: string;
+    payloadData: Record<string, any>;
+    logLabel: string;
+}): Promise<void> {
+    const {
+        creatorUserId,
+        excludeUserIds,
+        location,
+        latitude,
+        longitude,
+        notifyRadius,
+        targetCommunityId,
+        targetOrganizationId,
+        title,
+        body,
+        url,
+        payloadData,
+        logLabel,
+    } = params;
+
+    if (!location && !targetCommunityId && !targetOrganizationId) return;
+
+    const allUsers = await prisma.user.findMany({
+        where: creatorUserId ? { NOT: { id: creatorUserId } } : undefined,
+        include: { memberships: true, orgAdmins: true },
+    });
+
+    const radius = Number(notifyRadius) || 5;
+    const locTokens = String(location || '')
+        .toLowerCase()
+        .split(/[\s,]+/)
+        .filter(w => w.length >= 4);
+
+    const hasPostCoords = latitude != null && longitude != null && !Number.isNaN(latitude) && !Number.isNaN(longitude);
+
+    const usersToNotify = allUsers.filter((u: any) => {
+        if (excludeUserIds?.has(u.id)) return false;
+
+        if (targetCommunityId) {
+            return u.memberships.some((m: any) => m.communityId === targetCommunityId && m.role !== 'PENDING');
+        }
+
+        if (targetOrganizationId) {
+            return u.orgAdmins.some((a: any) => a.organizationId === targetOrganizationId);
+        }
+
+        if (hasPostCoords) {
+            if (u.latitude != null && u.longitude != null) {
+                const distance = calculateDistance(latitude!, longitude!, u.latitude, u.longitude);
+                if (distance <= radius) return true;
+                if (u.location && locTokens.length > 0 && distance <= Math.max(radius, 15)) {
+                    const uLocLower = String(u.location).toLowerCase();
+                    if (locTokens.some(tok => uLocLower.includes(tok))) return true;
+                }
+                return false;
+            }
+            if (u.location && locTokens.length > 0) {
+                const uLocLower = String(u.location).toLowerCase();
+                if (locTokens.some(tok => uLocLower.includes(tok))) return true;
+            }
+            if (isValidExpoPushToken(u.pushToken) || (Array.isArray(u.pushTokens) && u.pushTokens.length > 0)) {
+                return true;
+            }
+            return false;
+        }
+
+        return true;
+    });
+
+    console.log(`[${logLabel} Notify] Found ${usersToNotify.length} users to notify in "${location || ''}"`);
+    if (usersToNotify.length === 0) return;
+
+    await prisma.notification.createMany({
+        data: usersToNotify.map(u => ({
+            userId: u.id,
+            title,
+            message: body,
+            type: 'AREA_ALERT',
+            payload: JSON.stringify(payloadData),
+        })),
+    });
+
+    await Promise.allSettled(
+        usersToNotify.map(async (u: any) => {
+            wsBroadcastToUser(u.id, {
+                type: 'NEW_NOTIFICATION',
+                title,
+                message: body,
+                url,
+                notificationType: 'AREA_ALERT',
+            });
+            await sendPushToUser(u, title, body, {
+                url,
+                type: 'AREA_ALERT',
+                ...payloadData,
+            });
+        })
+    );
+}
+
 app.post('/api/items', async (req, res) => {
     try {
         const { name, category, location, date, description, contactInfo, imageUri, imageUris, questions, userId, latitude, longitude, notifyRadius, targetCommunityId, targetOrganizationId, skipNotifications } = req.body;
 
         // Handle both imageUri (single) and imageUris (array)
         const images = imageUris || (imageUri ? [imageUri] : []);
+        const parsedLat = typeof latitude === 'number' ? latitude : (latitude ? parseFloat(latitude) : null);
+        const parsedLon = typeof longitude === 'number' ? longitude : (longitude ? parseFloat(longitude) : null);
+        const parsedRadius = notifyRadius ? Number(notifyRadius) : 5;
 
         // Create the item
         const item = await prisma.item.create({
@@ -1580,9 +1695,9 @@ app.post('/api/items', async (req, res) => {
                     create: questions,
                 },
                 userId: userId || null, // Link to user if provided
-                latitude: latitude || null,
-                longitude: longitude || null,
-                notifyRadius: notifyRadius || null,
+                latitude: parsedLat,
+                longitude: parsedLon,
+                notifyRadius: parsedRadius,
                 targetCommunityId: targetCommunityId || null,
                 targetOrganizationId: targetOrganizationId || null,
             },
@@ -1593,6 +1708,7 @@ app.post('/api/items', async (req, res) => {
 
         // Check for matching complaints
         const matches = await findMatchingComplaints({ name, category, location, date }, prisma);
+        const matchedUserIds = new Set<string>();
 
         // Create notification for matching complaints
         if (matches.length > 0 && !skipNotifications) {
@@ -1602,6 +1718,7 @@ app.post('/api/items', async (req, res) => {
                     const complaintUser = await prisma.user.findUnique({ where: { id: complaint.userId } });
                     
                     if (complaintUser) {
+                        matchedUserIds.add(complaintUser.id);
                         // 1. Save notification to database
                         await prisma.notification.create({
                             data: {
@@ -1630,6 +1747,30 @@ app.post('/api/items', async (req, res) => {
                 }
             }
         }
+
+        // Notify nearby / community / organization users about the newly reported found item
+        if (!skipNotifications) {
+            try {
+                await dispatchAreaAlertNotifications({
+                    creatorUserId: userId || null,
+                    excludeUserIds: matchedUserIds,
+                    location: item.location,
+                    latitude: item.latitude,
+                    longitude: item.longitude,
+                    notifyRadius: item.notifyRadius,
+                    targetCommunityId: item.targetCommunityId,
+                    targetOrganizationId: item.targetOrganizationId,
+                    title: 'New Found Item Nearby 📍',
+                    body: `Someone found a "${item.name}" near ${item.location}. Check if it's yours!`,
+                    url: `/victim/claim/${item.id}`,
+                    payloadData: { itemId: item.id, location: item.location },
+                    logLabel: 'Item',
+                });
+            } catch (notifyError) {
+                console.error('Error sending item area notifications:', notifyError);
+            }
+        }
+
         res.json({
             item,
             matches: matches.map(m => ({
@@ -1690,97 +1831,23 @@ app.post('/api/complaints', async (req, res) => {
         });
 
         // Notify relevant users BEFORE finalizing response so push delivery never gets cut off
-        if (location || targetCommunityId || targetOrganizationId) {
-            try {
-                const allUsers = await prisma.user.findMany({
-                    where: userId ? { NOT: { id: userId } } : undefined,
-                    include: { memberships: true, orgAdmins: true }
-                });
-
-                const complaintLat = complaint.latitude;
-                const complaintLon = complaint.longitude;
-                const radius = Number(notifyRadius) || 5;
-                const locTokens = String(location || '')
-                    .toLowerCase()
-                    .split(/[\s,]+/)
-                    .filter(w => w.length >= 4);
-
-                const usersToNotify = allUsers.filter((u: any) => {
-                    // 1. Community target: notify approved members
-                    if (targetCommunityId) {
-                        return u.memberships.some((m: any) => m.communityId === targetCommunityId && m.role !== 'PENDING');
-                    }
-
-                    // 2. Organization target: notify org admins/members
-                    if (targetOrganizationId) {
-                        return u.orgAdmins.some((a: any) => a.organizationId === targetOrganizationId);
-                    }
-
-                    // 3. Radius matching when complaint has coordinates
-                    if (complaintLat && complaintLon) {
-                        if (u.latitude && u.longitude) {
-                            const distance = calculateDistance(complaintLat, complaintLon, u.latitude, u.longitude);
-                            if (distance <= radius) return true;
-                            // Also match if user has a matching town/city text within generous local browser drift (e.g. web IP offset up to 15km)
-                            if (u.location && locTokens.length > 0 && distance <= Math.max(radius, 15)) {
-                                const uLocLower = String(u.location).toLowerCase();
-                                if (locTokens.some(tok => uLocLower.includes(tok))) return true;
-                            }
-                            return false;
-                        }
-                        // User does not have GPS coordinates saved yet: match city name or best-effort push if registered with app token
-                        if (u.location && locTokens.length > 0) {
-                            const uLocLower = String(u.location).toLowerCase();
-                            if (locTokens.some(tok => uLocLower.includes(tok))) return true;
-                        }
-                        if (isValidExpoPushToken(u.pushToken) || (Array.isArray(u.pushTokens) && u.pushTokens.length > 0)) {
-                            return true;
-                        }
-                        return false;
-                    }
-
-                    // 4. Complaint has no GPS coordinates → notify all users as best effort
-                    return true;
-                });
-
-                console.log(`[Complaint Notify] Found ${usersToNotify.length} users to notify for "${name}" in "${location}"`);
-
-                if (usersToNotify.length > 0) {
-                    const notifTitle = 'New Lost Item Nearby 📍';
-                    const notifBody = `Someone lost a "${name}" near ${location}. Check if you can help!`;
-                    const notifUrl = `/founder/complaint-detail?id=${complaint.id}`;
-
-                    const notifications = usersToNotify.map(u => ({
-                        userId: u.id,
-                        title: notifTitle,
-                        message: notifBody,
-                        type: 'AREA_ALERT',
-                        payload: JSON.stringify({ complaintId: complaint.id, location }),
-                    }));
-
-                    await prisma.notification.createMany({ data: notifications });
-
-                    await Promise.allSettled(
-                        usersToNotify.map(async (u: any) => {
-                            wsBroadcastToUser(u.id, {
-                                type: 'NEW_NOTIFICATION',
-                                title: notifTitle,
-                                message: notifBody,
-                                url: notifUrl,
-                                notificationType: 'AREA_ALERT',
-                            });
-                            await sendPushToUser(
-                                u,
-                                notifTitle,
-                                notifBody,
-                                { url: notifUrl, type: 'AREA_ALERT', complaintId: complaint.id }
-                            );
-                        })
-                    );
-                }
-            } catch (notifyError) {
-                console.error('Error sending complaint notifications:', notifyError);
-            }
+        try {
+            await dispatchAreaAlertNotifications({
+                creatorUserId: userId || null,
+                location,
+                latitude: complaint.latitude,
+                longitude: complaint.longitude,
+                notifyRadius: complaint.notifyRadius,
+                targetCommunityId,
+                targetOrganizationId,
+                title: 'New Lost Item Nearby 📍',
+                body: `Someone lost a "${name}" near ${location}. Check if you can help!`,
+                url: `/founder/complaint-detail?id=${complaint.id}`,
+                payloadData: { complaintId: complaint.id, location },
+                logLabel: 'Complaint',
+            });
+        } catch (notifyError) {
+            console.error('Error sending complaint notifications:', notifyError);
         }
 
         res.json(complaint);
