@@ -17,7 +17,6 @@ import { MapPin, X, Navigation, Search, CornerDownLeft } from 'lucide-react-nati
 import MapView, { Marker, Region, PROVIDER_GOOGLE } from 'react-native-maps';
 import * as Location from 'expo-location';
 import { useTheme } from '../contexts/ThemeContext';
-import Input from './Input';
 import {
     LocationResult,
     fetchAddressForCoords,
@@ -48,6 +47,7 @@ export default function LocationPicker({
     const [loading, setLoading] = useState(false);
     const [locatingInline, setLocatingInline] = useState(false);
     const [mapMode, setMapMode] = useState(false);
+    const [searchInputHeight, setSearchInputHeight] = useState(40);
 
     const [userCoords, setUserCoords] = useState<{ lat: number; lon: number } | null>(null);
     const [region, setRegion] = useState<Region>({
@@ -147,6 +147,17 @@ export default function LocationPicker({
                     }
                 } catch {}
             }
+            if (address.startsWith('Location (')) {
+                try {
+                    const nearby = await fetchNearbyPlaces(location.coords.latitude, location.coords.longitude);
+                    if (nearby.length > 0 && nearby[0].display_name) {
+                        const top = nearby[0];
+                        address = top.distanceKm !== undefined && top.distanceKm <= 0.15
+                            ? top.display_name
+                            : `Nearby ${top.display_name}`;
+                    }
+                } catch {}
+            }
             onChange(address, { latitude: location.coords.latitude, longitude: location.coords.longitude });
             setModalVisible(false);
         } catch {
@@ -227,17 +238,19 @@ export default function LocationPicker({
         <View style={styles.wrapper}>
             {label ? <Text style={[styles.label, { color: colors.text }]}>{label}</Text> : null}
 
-            <TouchableOpacity activeOpacity={0.8} onPress={() => { Keyboard.dismiss(); setQuery(value || ''); setMapMode(false); setModalVisible(true); }}>
-                <View pointerEvents="none">
-                    <Input
-                        placeholder={placeholder}
-                        value={value}
-                        editable={false}
-                        multiline
-                        style={{ height: undefined, minHeight: 52, paddingTop: 14, paddingBottom: 14, lineHeight: 22 }}
-                        onChangeText={() => {}}
-                    />
-                </View>
+            <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={() => { Keyboard.dismiss(); setQuery(value || ''); setSearchInputHeight(40); setMapMode(false); setModalVisible(true); }}
+                style={[styles.displayBox, { backgroundColor: colors.surface, borderColor: colors.border }]}
+            >
+                <Text
+                    style={[
+                        styles.displayText,
+                        { color: value ? colors.text : colors.textSecondary },
+                    ]}
+                >
+                    {value || placeholder}
+                </Text>
             </TouchableOpacity>
 
             <View style={styles.inlineActionRow}>
@@ -344,12 +357,22 @@ export default function LocationPicker({
                                 <View style={styles.inputWrapper}>
                                     <Search size={20} color={colors.textSecondary} style={{ marginRight: 8, marginTop: 6 }} />
                                     <TextInput
-                                        style={[styles.searchInput, { color: colors.text }]}
+                                        style={[styles.searchInput, { color: colors.text, height: searchInputHeight }]}
                                         placeholder="Search shop, temple, bus stand, address..."
                                         placeholderTextColor={colors.textSecondary}
                                         value={query}
-                                        onChangeText={searchPlaces}
+                                        onChangeText={(text) => {
+                                            if (!text) setSearchInputHeight(40);
+                                            searchPlaces(text);
+                                        }}
+                                        onContentSizeChange={(e) => {
+                                            const h = e?.nativeEvent?.contentSize?.height;
+                                            if (typeof h === 'number' && h > 0) {
+                                                setSearchInputHeight(Math.max(40, Math.ceil(h) + 6));
+                                            }
+                                        }}
                                         multiline
+                                        scrollEnabled={false}
                                         textAlignVertical="top"
                                         autoFocus
                                     />
@@ -453,6 +476,19 @@ export default function LocationPicker({
 const styles = StyleSheet.create({
     wrapper: { width: '100%', marginBottom: 8 },
     label: { fontSize: 14, fontWeight: '600', marginBottom: 6 },
+    displayBox: {
+        minHeight: 52,
+        borderWidth: 1,
+        borderRadius: 12,
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+        justifyContent: 'center',
+        marginBottom: 16,
+    },
+    displayText: {
+        fontSize: 16,
+        lineHeight: 22,
+    },
     inlineActionRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6, marginBottom: 10, flexWrap: 'wrap' },
     inlineActionBtn: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 20, paddingHorizontal: 12, paddingVertical: 7 },
     inlineActionText: { fontSize: 13, fontWeight: '600' },
@@ -472,7 +508,7 @@ const styles = StyleSheet.create({
     title: { fontSize: 17, fontWeight: 'bold' },
     searchContainer: { flex: 1 },
     inputWrapper: { flexDirection: 'row', alignItems: 'flex-start', paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#eee' },
-    searchInput: { flex: 1, fontSize: 16, minHeight: 40, maxHeight: 130, lineHeight: 22, paddingTop: 4 },
+    searchInput: { flex: 1, fontSize: 16, minHeight: 40, lineHeight: 22, paddingTop: 4 },
     actionRow: { flexDirection: 'row', padding: 12, borderBottomWidth: 1, borderBottomColor: '#eee' },
     actionBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 10 },
     actionText: { marginLeft: 8, fontSize: 13, fontWeight: '600' },

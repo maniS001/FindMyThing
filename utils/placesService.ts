@@ -39,11 +39,13 @@ export async function fetchAddressForCoords(lat: number, lon: number): Promise<s
         const res = await fetch(`${API_URL}/places/geocode?lat=${lat}&lng=${lon}`);
         if (res.ok) {
             const data = await res.json();
-            if (data?.address) return data.address;
+            if (data?.address && !String(data.address).startsWith('Location (')) {
+                return data.address;
+            }
         }
     } catch {}
 
-    // Direct client fallback if backend unreachable
+    // Direct client fallback if backend unreachable or returned coords
     try {
         const nomRes = await fetch(
             `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json&zoom=18&addressdetails=1`,
@@ -69,6 +71,16 @@ export async function fetchAddressForCoords(lat: number, lon: number): Promise<s
                 if (uniq.length >= 2) return uniq.join(', ');
                 if (data.display_name) return data.display_name;
             }
+        }
+    } catch {}
+
+    try {
+        const nearby = await fetchNearbyPlaces(lat, lon);
+        if (nearby.length > 0 && nearby[0].display_name) {
+            const top = nearby[0];
+            return top.distanceKm !== undefined && top.distanceKm <= 0.15
+                ? top.display_name
+                : `Nearby ${top.display_name}`;
         }
     } catch {}
 

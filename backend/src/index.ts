@@ -1234,26 +1234,57 @@ app.get('/api/places/nearby', async (req, res) => {
     res.json({ results: [] });
 });
 
+async function fetchOverpassNearestLandmark(lat: number, lng: number): Promise<{ name: string; vicinity: string; distanceKm: number } | null> {
+    try {
+        const overpassQuery = `[out:json][timeout:6];(node(around:2000,${lat},${lng})[name];way(around:2000,${lat},${lng})[name]["amenity"];way(around:2000,${lat},${lng})[name]["shop"];way(around:2000,${lat},${lng})[name]["building"];);out center 20;`;
+        const ovRes = await fetch('https://overpass-api.de/api/interpreter', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: `data=${encodeURIComponent(overpassQuery)}`,
+        });
+        if (!ovRes.ok) return null;
+        const ovData: any = await ovRes.json();
+        const pois = (ovData.elements || [])
+            .map((el: any) => {
+                const elLat = el.lat || el.center?.lat;
+                const elLon = el.lon || el.center?.lon;
+                const name = el.tags?.name;
+                if (!elLat || !elLon || !name) return null;
+                const vicinity = [el.tags?.['addr:street'], el.tags?.['addr:suburb'] || el.tags?.['addr:city']].filter(Boolean).join(', ');
+                return {
+                    name: String(name),
+                    vicinity,
+                    distanceKm: calculateDistance(lat, lng, elLat, elLon),
+                };
+            })
+            .filter(Boolean)
+            .sort((a: any, b: any) => a.distanceKm - b.distanceKm);
+        return pois[0] || null;
+    } catch {
+        return null;
+    }
+}
+
 app.get('/api/places/geocode', async (req, res) => {
     const lat = parseFloat(String(req.query.lat || ''));
     const lng = parseFloat(String(req.query.lng || ''));
     if (isNaN(lat) || isNaN(lng)) return res.status(400).json({ error: 'lat and lng required' });
 
     const key = getGoogleMapsKey();
+    let landmark = '';
+    let landmarkVicinity = '';
     try {
         const [geoRes, nearbyRes] = await Promise.all([
             fetch(`https://maps.googleapis.com/maps/api/geocode/json?latlng=${lat},${lng}&key=${encodeURIComponent(key)}`),
             fetch(`https://maps.googleapis.com/maps/api/place/nearbysearch/json?location=${lat},${lng}&rankby=distance&key=${encodeURIComponent(key)}`)
         ]);
-        let landmark = '';
-        let landmarkVicinity = '';
         if (nearbyRes.ok) {
             const nData: any = await nearbyRes.json();
             if (nData.status === 'OK' && nData.results?.length > 0) {
                 const top = nData.results[0];
                 const dKm = calculateDistance(lat, lng, top.geometry.location.lat, top.geometry.location.lng);
-                if (dKm <= 0.15 && top.name) {
-                    landmark = top.name;
+                if (top.name && dKm <= 2.0) {
+                    landmark = dKm <= 0.15 ? top.name : `Nearby ${top.name}`;
                     landmarkVicinity = top.vicinity || '';
                 }
             }
@@ -1274,6 +1305,7 @@ app.get('/api/places/geocode', async (req, res) => {
                 if (fineLocal && !formatted.toLowerCase().includes(fineLocal.toLowerCase())) {
                     formatted = `${fineLocal}, ${formatted}`;
                 }
+                const rawLandmarkName = landmark.replace(/^Nearby\s+/i, '');
                 // If nearby landmark has a specific street/locality vicinity, prefer it when geocode formatted_address disagrees
                 if (landmark && landmarkVicinity) {
                     const vicinityArea = landmarkVicinity.split(',').map((s: string) => s.trim()).filter(Boolean).slice(-2)[0];
@@ -1285,26 +1317,38 @@ app.get('/api/places/geocode', async (req, res) => {
                         return res.json({ address: combined, provider: 'google' });
                     }
                 }
-                const address = landmark && !formatted.toLowerCase().includes(landmark.toLowerCase())
+                const address = landmark && (!rawLandmarkName || !formatted.toLowerCase().includes(rawLandmarkName.toLowerCase()))
                     ? `${landmark}, ${formatted}`
                     : formatted;
                 return res.json({ address, provider: 'google' });
             }
         }
+        if (landmark) {
+            const addr = landmarkVicinity ? `${landmark}, ${landmarkVicinity}` : landmark;
+            return res.json({ address: addr, provider: 'google-nearby' });
+        }
     } catch {}
 
-    // Fallback to OpenStreetMap Nominatim zoom=18
+    // Fallback to OpenStreetMap Nominatim zoom=18 + Overpass nearest landmark
     try {
-        const nomRes = await fetch(
-            `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json&zoom=18&addressdetails=1`,
-            { headers: { 'User-Agent': 'FindMyThingApp/1.0', 'Accept-Language': 'en-US,en;q=0.9' } }
-        );
-        if (nomRes.ok) {
+        const [nomRes, ovLandmark] = await Promise.all([
+            fetch(
+                `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json&zoom=18&addressdetails=1`,
+                { headers: { 'User-Agent': 'FindMyThingApp/1.0', 'Accept-Language': 'en-US,en;q=0.9' } }
+            ).catch(() => null),
+            fetchOverpassNearestLandmark(lat, lng),
+        ]);
+        const ovLabel = ovLandmark
+            ? (ovLandmark.distanceKm <= 0.15 ? ovLandmark.name : `Nearby ${ovLandmark.name}`)
+            : '';
+
+        if (nomRes && nomRes.ok) {
             const data: any = await nomRes.json();
             if (data?.address) {
                 const a = data.address;
+                const directPoi = data.name || a.amenity || a.building || a.shop || a.place;
                 const parts = [
-                    data.name || a.amenity || a.building || a.shop || a.place,
+                    directPoi || ovLabel,
                     a.road || a.street,
                     a.neighbourhood || a.quarter || a.residential,
                     a.suburb || a.village,
@@ -1317,8 +1361,16 @@ app.get('/api/places/geocode', async (req, res) => {
                     if (!uniq.some(u => u.toLowerCase() === String(p).toLowerCase())) uniq.push(p);
                 }
                 if (uniq.length >= 2) return res.json({ address: uniq.join(', '), provider: 'osm' });
-                if (data.display_name) return res.json({ address: data.display_name, provider: 'osm' });
+                if (data.display_name) {
+                    const addr = !directPoi && ovLabel ? `${ovLabel}, ${data.display_name}` : data.display_name;
+                    return res.json({ address: addr, provider: 'osm' });
+                }
             }
+        }
+
+        if (ovLandmark) {
+            const addr = ovLandmark.vicinity ? `${ovLabel}, ${ovLandmark.vicinity}` : ovLabel;
+            return res.json({ address: addr, provider: 'overpass' });
         }
     } catch {}
     res.json({ address: `Location (${lat.toFixed(4)}, ${lng.toFixed(4)})`, provider: 'coords' });
