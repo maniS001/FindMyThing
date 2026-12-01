@@ -4,7 +4,7 @@ import {
     ActivityIndicator, TextInput, Modal, KeyboardAvoidingView, Platform, Alert
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Plus, FileText, X, Users, ChevronRight } from 'lucide-react-native';
+import { Plus, FileText, X, Users, ChevronRight, Trash2 } from 'lucide-react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
@@ -146,6 +146,39 @@ export default function OrganizationsScreen() {
         );
     };
 
+    const performDeleteOrg = async (orgId: string) => {
+        try {
+            const res = await fetch(`${API_URL}/orgs/${orgId}`, {
+                method: 'DELETE',
+                headers: { Authorization: `Bearer ${token}` }
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Failed to delete organization');
+            fetchOrgs();
+            fetchMyComms();
+            showAlert('Deleted', 'Organization deleted successfully. Linked communities were preserved.');
+        } catch (e: any) {
+            showAlert('Error', e.message);
+        }
+    };
+
+    const handleDeleteOrg = (orgId: string, orgName: string) => {
+        if (Platform.OS === 'web') {
+            if (typeof window !== 'undefined' && window.confirm(`Delete organization "${orgName}"? Communities inside it will be kept as standalone communities.`)) {
+                performDeleteOrg(orgId);
+            }
+            return;
+        }
+        Alert.alert(
+            'Delete Organization',
+            `Delete "${orgName}"? Its communities will remain intact as standalone communities.`,
+            [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Delete', style: 'destructive', onPress: () => performDeleteOrg(orgId) }
+            ]
+        );
+    };
+
     // Approved communities I belong to (unlinked vs already linked to an org)
     const approvedMyComms = myComms.filter(c => {
         if (!user?.id || !Array.isArray(c.members)) return true;
@@ -178,12 +211,20 @@ export default function OrganizationsScreen() {
                         </Text>
                     </View>
                     {isOrgAdmin && (
-                        <TouchableOpacity
-                            style={[styles.iconBtn, { backgroundColor: colors.primary + '15' }]}
-                            onPress={() => { fetchMyComms(); setSelectedOrgId(item.id); setAddCommModalVisible(true); }}
-                        >
-                            <Plus size={16} color={colors.primary} />
-                        </TouchableOpacity>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                            <TouchableOpacity
+                                style={[styles.iconBtn, { backgroundColor: colors.primary + '15' }]}
+                                onPress={() => { fetchMyComms(); setSelectedOrgId(item.id); setAddCommModalVisible(true); }}
+                            >
+                                <Plus size={16} color={colors.primary} />
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={[styles.iconBtn, { backgroundColor: (colors.error || '#EF4444') + '15' }]}
+                                onPress={() => handleDeleteOrg(item.id, item.name)}
+                            >
+                                <Trash2 size={16} color={colors.error || '#EF4444'} />
+                            </TouchableOpacity>
+                        </View>
                     )}
                 </View>
                 {item.communities?.length > 0 && (

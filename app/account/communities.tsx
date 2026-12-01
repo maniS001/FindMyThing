@@ -3,7 +3,7 @@ import {
     View, Text, StyleSheet, FlatList, TouchableOpacity,
     ActivityIndicator, TextInput, Modal, KeyboardAvoidingView, Platform, ScrollView, Linking, Alert
 } from 'react-native';
-import { Plus, Users, UserPlus, X, Search, CheckCircle, XCircle, Lock, Globe, ChevronRight, ChevronDown, Share2 } from 'lucide-react-native';
+import { Plus, Users, UserPlus, X, Search, CheckCircle, XCircle, Lock, Globe, ChevronRight, ChevronDown, Share2, Trash2 } from 'lucide-react-native';
 import { Share } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -21,7 +21,7 @@ type TabType = 'MY' | 'JOIN' | 'REQUESTS';
 
 export default function CommunitiesScreen() {
     const { colors } = useTheme();
-    const { token } = useAuth();
+    const { token, user } = useAuth();
     const router = useRouter();
 
     const [activeTab, setActiveTab] = useState<TabType>('MY');
@@ -192,10 +192,42 @@ export default function CommunitiesScreen() {
         }
     };
 
+    const performDeleteCommunity = async (commId: string) => {
+        try {
+            const res = await fetch(`${API_URL}/communities/${commId}`, {
+                method: 'DELETE',
+                headers: { Authorization: `Bearer ${token}` }
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Failed to delete community');
+            fetchMyComms();
+            showAlert('Deleted', 'Community deleted successfully.');
+        } catch (e: any) {
+            showAlert('Error', e.message);
+        }
+    };
+
+    const handleDeleteCommunity = (commId: string, commName: string) => {
+        if (Platform.OS === 'web') {
+            if (typeof window !== 'undefined' && window.confirm(`Delete community "${commName}"? This will remove all members and cannot be undone.`)) {
+                performDeleteCommunity(commId);
+            }
+            return;
+        }
+        Alert.alert(
+            'Delete Community',
+            `Delete "${commName}"? All members will be removed and this cannot be undone.`,
+            [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Delete', style: 'destructive', onPress: () => performDeleteCommunity(commId) }
+            ]
+        );
+    };
+
     const renderMyCommunity = ({ item }: { item: any }) => {
         const memberCount = item.members?.filter((m: any) => m.role !== 'PENDING').length || 0;
         const pendingCount = item.members?.filter((m: any) => m.role === 'PENDING').length || 0;
-        const isAdmin = item.members?.some((m: any) => m.userId && m.role === 'ADMIN');
+        const isAdmin = item.creatorId === user?.id || item.members?.some((m: any) => m.userId === user?.id && m.role === 'ADMIN');
         const isPrivate = item.scope === 'PRIVATE';
 
         return (
@@ -230,12 +262,20 @@ export default function CommunitiesScreen() {
                         ) : null}
                     </View>
                     {isAdmin && (
-                        <TouchableOpacity
-                            style={[styles.iconBtn, { backgroundColor: colors.primary + '20' }]}
-                            onPress={() => { setSelectedCommId(item.id); setMemberIdentifier(''); setMemberModalVisible(true); }}
-                        >
-                            <UserPlus size={16} color={colors.primary} />
-                        </TouchableOpacity>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                            <TouchableOpacity
+                                style={[styles.iconBtn, { backgroundColor: colors.primary + '20' }]}
+                                onPress={() => { setSelectedCommId(item.id); setMemberIdentifier(''); setMemberModalVisible(true); }}
+                            >
+                                <UserPlus size={16} color={colors.primary} />
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={[styles.iconBtn, { backgroundColor: (colors.error || '#EF4444') + '15' }]}
+                                onPress={() => handleDeleteCommunity(item.id, item.name)}
+                            >
+                                <Trash2 size={16} color={colors.error || '#EF4444'} />
+                            </TouchableOpacity>
+                        </View>
                     )}
                 </View>
                 <View style={styles.statsRow}>

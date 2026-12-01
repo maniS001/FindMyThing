@@ -9,6 +9,7 @@ import Input from '../../components/Input';
 import PaymentModal from '../../components/PaymentModal';
 import { CONFIG } from '../../constants/config';
 import { API_URL } from '../../constants/api';
+import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { updateComplaintStatus } from '../../store';
 import { showAlert } from '../../utils/alert';
@@ -17,6 +18,7 @@ export default function VerifyNotificationScreen() {
     const { payload, notificationId } = useLocalSearchParams<{ payload: string; notificationId: string }>();
     const router = useRouter();
     const { colors } = useTheme();
+    const { token } = useAuth();
 
     // State for Verification Flow
     const [captchaVerified, setCaptchaVerified] = useState(!CONFIG.CAPTCHA_ENABLED);
@@ -43,7 +45,29 @@ export default function VerifyNotificationScreen() {
         console.error('Error parsing payload', e);
     }
 
-    const { questions = [], founderPhone, complaintId, description } = data;
+    const { questions = [], founderPhone, complaintId, description, itemId } = data;
+
+    const completeVerifiedLead = async () => {
+        if (itemId && token) {
+            await fetch(`${API_URL}/items/${itemId}/mark-verified`, {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${token}` },
+            }).catch(() => {});
+        }
+        if (itemId) {
+            router.replace({
+                pathname: '/success',
+                params: {
+                    type: 'verification',
+                    contactInfo: founderPhone || '',
+                    itemId: String(itemId),
+                },
+            });
+            return;
+        }
+        if (complaintId) await updateComplaintStatus(complaintId, 'CLOSED', 'Founder contacted');
+        setShowSuccess(true);
+    };
 
 
     // --- Step 1: Verify CAPTCHA locally (client-side math check) ---
@@ -113,8 +137,7 @@ export default function VerifyNotificationScreen() {
                 });
                 const resultData = await res.json();
                 if (resultData.status === 'exact' || resultData.status === 'semantic') {
-                    if (complaintId) await updateComplaintStatus(complaintId, 'CLOSED', 'Founder contacted');
-                    setShowSuccess(true);
+                    await completeVerifiedLead();
                 } else {
                     showAlert('Verification Failed', resultData.reason || 'Answers are incorrect.');
                     setIsSemanticPhase(false);
@@ -154,8 +177,7 @@ export default function VerifyNotificationScreen() {
             const resultData = await res.json();
 
             if (resultData.status === 'exact') {
-                if (complaintId) await updateComplaintStatus(complaintId, 'CLOSED', 'Founder contacted');
-                setShowSuccess(true);
+                await completeVerifiedLead();
             } else if (resultData.status === 'semantic') {
                 setFollowUpQuestions(resultData.followUpQuestions || []);
                 setIsSemanticPhase(true);
@@ -169,8 +191,7 @@ export default function VerifyNotificationScreen() {
                 return userAnswer.toLowerCase().trim() === q.answer.toLowerCase().trim();
             });
             if (isCorrect) {
-                if (complaintId) await updateComplaintStatus(complaintId, 'CLOSED', 'Founder contacted');
-                setShowSuccess(true);
+                await completeVerifiedLead();
             } else {
                 showAlert('Verification Failed', 'One or more answers are incorrect.');
             }

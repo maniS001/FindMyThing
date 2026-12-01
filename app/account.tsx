@@ -1,10 +1,11 @@
 import { useFocusEffect, useRouter } from 'expo-router';
-import { AlertCircle, ArrowLeft, Bell, CheckCircle, Edit2, FileText, LogOut, MessageCircle, Package, Phone, RefreshCw, Star, X, XCircle } from 'lucide-react-native';
+import { AlertCircle, ArrowLeft, Bell, CheckCircle, Edit2, FileText, LogOut, Package, RefreshCw, Star, XCircle } from 'lucide-react-native';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import ConfirmModal from '../components/ConfirmModal';
 import FeedbackModal from '../components/FeedbackModal';
+import LeadDetailsModal, { LeadRecord } from '../components/LeadDetailsModal';
 import PostCallFeedbackModal from '../components/PostCallFeedbackModal';
 import ReasonModal from '../components/ReasonModal';
 import { API_URL } from '../constants/api';
@@ -738,99 +739,18 @@ export default function AccountScreen() {
             />
 
             {/* Complaint Leads Modal */}
-            <Modal
+            <LeadDetailsModal
                 visible={leadsModalVisible}
-                transparent
-                animationType="slide"
-                onRequestClose={() => setLeadsModalVisible(false)}
-            >
-                <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' }}>
-                    <View style={{ backgroundColor: colors.surface, borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 20, maxHeight: '80%' }}>
-                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-                            <Text style={{ fontSize: 18, fontWeight: 'bold', color: colors.text }}>
-                                Leads for {selectedComplaintForLeads?.name || 'Complaint'}
-                            </Text>
-                            <TouchableOpacity onPress={() => setLeadsModalVisible(false)} style={{ padding: 4 }}>
-                                <X size={22} color={colors.textSecondary} />
-                            </TouchableOpacity>
-                        </View>
-
-                        <ScrollView contentContainerStyle={{ gap: 12, paddingBottom: 16 }}>
-                            {(selectedComplaintForLeads?.leads || []).map((lead: any) => (
-                                <View
-                                    key={lead.itemId}
-                                    style={{
-                                        backgroundColor: colors.background,
-                                        borderColor: colors.border,
-                                        borderWidth: 1,
-                                        borderRadius: 14,
-                                        padding: 14,
-                                        gap: 6,
-                                    }}
-                                >
-                                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                                        <Text style={{ fontSize: 16, fontWeight: '700', color: colors.text, flex: 1 }}>
-                                            {lead.item?.name}
-                                        </Text>
-                                        <View style={{ backgroundColor: lead.verified ? '#10B98120' : '#F59E0B20', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 }}>
-                                            <Text style={{ fontSize: 11, fontWeight: '700', color: lead.verified ? '#10B981' : '#D97706' }}>
-                                                {lead.verified ? 'VERIFIED' : 'PENDING CLAIM'}
-                                            </Text>
-                                        </View>
-                                    </View>
-                                    <Text style={{ fontSize: 13, color: colors.textSecondary }}>📍 {lead.item?.location}</Text>
-                                    <Text style={{ fontSize: 13, color: colors.textSecondary }}>📅 {lead.item?.date}</Text>
-                                    {lead.item?.description ? (
-                                        <Text style={{ fontSize: 13, color: colors.text, marginTop: 2 }}>{lead.item.description}</Text>
-                                    ) : null}
-                                    {lead.callFeedback ? (
-                                        <Text style={{ fontSize: 12, fontWeight: '600', color: '#059669', marginTop: 2 }}>
-                                            Call Status: {lead.callFeedback}
-                                        </Text>
-                                    ) : null}
-
-                                    {lead.verified ? (
-                                        <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
-                                            <TouchableOpacity
-                                                style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#10B981', paddingVertical: 10, borderRadius: 10 }}
-                                                onPress={() => startLeadContact(lead, 'call')}
-                                                disabled={leadContactLoading === `${lead.itemId}:call`}
-                                            >
-                                                <Phone size={15} color="#FFF" />
-                                                <Text style={{ color: '#FFF', fontWeight: '700', fontSize: 13 }}>
-                                                    {leadContactLoading === `${lead.itemId}:call` ? 'Calling...' : 'Call Founder'}
-                                                </Text>
-                                            </TouchableOpacity>
-                                            <TouchableOpacity
-                                                style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: colors.primary, paddingVertical: 10, borderRadius: 10 }}
-                                                onPress={() => startLeadContact(lead, 'chat')}
-                                                disabled={leadContactLoading === `${lead.itemId}:chat`}
-                                            >
-                                                <MessageCircle size={15} color="#FFF" />
-                                                <Text style={{ color: '#FFF', fontWeight: '700', fontSize: 13 }}>
-                                                    {leadContactLoading === `${lead.itemId}:chat` ? 'Opening...' : 'Message'}
-                                                </Text>
-                                            </TouchableOpacity>
-                                        </View>
-                                    ) : (
-                                        <TouchableOpacity
-                                            style={{ marginTop: 8, backgroundColor: colors.primary, paddingVertical: 10, borderRadius: 10, alignItems: 'center' }}
-                                            onPress={() => {
-                                                setLeadsModalVisible(false);
-                                                router.push(`/victim/claim/${lead.itemId}`);
-                                            }}
-                                        >
-                                            <Text style={{ color: '#FFF', fontWeight: '700', fontSize: 13 }}>
-                                                Verify & Claim Item
-                                            </Text>
-                                        </TouchableOpacity>
-                                    )}
-                                </View>
-                            ))}
-                        </ScrollView>
-                    </View>
-                </View>
-            </Modal>
+                title={`Leads for ${selectedComplaintForLeads?.name || 'Complaint'}`}
+                leads={(selectedComplaintForLeads?.leads || []) as LeadRecord[]}
+                contactLoadingKey={leadContactLoading}
+                onClose={() => setLeadsModalVisible(false)}
+                onContact={startLeadContact}
+                onClaim={(lead) => {
+                    setLeadsModalVisible(false);
+                    router.push(`/victim/claim/${lead.itemId}`);
+                }}
+            />
         </SafeAreaView>
     );
 }

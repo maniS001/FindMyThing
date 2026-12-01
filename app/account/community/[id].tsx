@@ -2,9 +2,9 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import {
     View, Text, StyleSheet, FlatList, TouchableOpacity,
-    ActivityIndicator, Alert, RefreshControl, Animated
+    ActivityIndicator, Alert, RefreshControl, Animated, Platform
 } from 'react-native';
-import { ArrowLeft, Crown, UserMinus, LogOut, Users, Globe, Lock, Shield, MessageCircle, Phone, UserPlus } from 'lucide-react-native';
+import { ArrowLeft, Crown, UserMinus, LogOut, Users, Globe, Lock, Shield, MessageCircle, Phone, UserPlus, Trash2 } from 'lucide-react-native';
 import { useTheme } from '../../../contexts/ThemeContext';
 import { useAuth } from '../../../contexts/AuthContext';
 import { API_URL } from '../../../constants/api';
@@ -70,6 +70,38 @@ export default function CommunityDetailScreen() {
         (m: any) => m.userId === user?.id && m.role === 'ADMIN'
     );
     const myUserId = user?.id;
+
+    const handleDeleteCommunity = () => {
+        const doDelete = async () => {
+            try {
+                const res = await fetch(`${API_URL}/communities/${id}`, {
+                    method: 'DELETE',
+                    headers: { Authorization: `Bearer ${token}` }
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'Failed to delete community');
+                showAlert('Deleted', 'Community deleted successfully.');
+                router.back();
+            } catch (e: any) {
+                showAlert('Error', e.message);
+            }
+        };
+
+        if (Platform.OS === 'web') {
+            if (typeof window !== 'undefined' && window.confirm(`Delete "${community?.name}"? All members will be removed and this cannot be undone.`)) {
+                doDelete();
+            }
+            return;
+        }
+        Alert.alert(
+            'Delete Community',
+            `Delete "${community?.name}"? All members will be removed and this cannot be undone.`,
+            [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Delete', style: 'destructive', onPress: doDelete }
+            ]
+        );
+    };
 
     const handleRemoveMember = (memberId: string, memberName: string) => {
         const isSelf = memberId === myUserId;
@@ -265,9 +297,18 @@ export default function CommunityDetailScreen() {
                     </View>
                 </View>
                 {isAdmin && (
-                    <View style={[styles.adminBadge, { backgroundColor: colors.primary + '18' }]}>
-                        <Shield size={13} color={colors.primary} />
-                        <Text style={{ color: colors.primary, fontSize: 11, fontWeight: '700', marginLeft: 4 }}>Admin</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <View style={[styles.adminBadge, { backgroundColor: colors.primary + '18' }]}>
+                            <Shield size={13} color={colors.primary} />
+                            <Text style={{ color: colors.primary, fontSize: 11, fontWeight: '700', marginLeft: 4 }}>Admin</Text>
+                        </View>
+                        <TouchableOpacity
+                            style={[styles.adminBadge, { backgroundColor: (colors.error || '#EF4444') + '18' }]}
+                            onPress={handleDeleteCommunity}
+                        >
+                            <Trash2 size={13} color={colors.error || '#EF4444'} />
+                            <Text style={{ color: colors.error || '#EF4444', fontSize: 11, fontWeight: '700', marginLeft: 4 }}>Delete</Text>
+                        </TouchableOpacity>
                     </View>
                 )}
             </View>

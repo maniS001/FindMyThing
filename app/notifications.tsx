@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, FlatList, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import FeedbackModal from '../components/FeedbackModal';
+import LeadDetailsModal, { LeadRecord } from '../components/LeadDetailsModal';
+import PostCallFeedbackModal from '../components/PostCallFeedbackModal';
 import { API_URL } from '../constants/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -19,18 +21,24 @@ interface Notification {
     createdAt: string;
     type?: string;
     payload?: string;
+    lead?: LeadRecord;
 }
 
 export default function NotificationsScreen() {
     const router = useRouter();
     const { colors } = useTheme();
     const { token } = useAuth();
-    const { activeCall, endActiveCall, formatDuration } = useCall();
+    const { activeCall, endActiveCall, formatDuration, pendingCallFeedback, clearPendingCallFeedback } = useCall();
     const [notifications, setNotifications] = useState<Notification[]>([]);
     const [loading, setLoading] = useState(true);
     const [actionLoading, setActionLoading] = useState(false);
     const [showFeedbackModal, setShowFeedbackModal] = useState(false);
     const [selectedComplaintId, setSelectedComplaintId] = useState<string | null>(null);
+    const [leadModalVisible, setLeadModalVisible] = useState(false);
+    const [selectedLead, setSelectedLead] = useState<LeadRecord | null>(null);
+    const [activeLeadItemId, setActiveLeadItemId] = useState<string | null>(null);
+    const [leadFeedbackSaving, setLeadFeedbackSaving] = useState(false);
+    const [leadContactLoading, setLeadContactLoading] = useState<string | null>(null);
 
     useEffect(() => {
         if (token) {
@@ -125,6 +133,65 @@ export default function NotificationsScreen() {
             showAlert('Error', 'Failed to reopen complaint.');
         } finally {
             setActionLoading(false);
+        }
+    };
+
+    const startLeadContact = async (lead: LeadRecord, mode: 'chat' | 'call') => {
+        const founderId = lead?.item?.userId;
+        const founderName = lead?.item?.founderName || 'Founder';
+        if (!founderId || !token) {
+            showAlert('Unavailable', 'Founder contact is unavailable in-app.');
+            return;
+        }
+        setLeadContactLoading(`${lead.itemId}:${mode}`);
+        try {
+            const res = await fetch(`${API_URL}/conversations`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                body: JSON.stringify({ recipientId: founderId }),
+            });
+            const conv = await res.json();
+            if (!res.ok || !conv?.id) throw new Error(conv?.error || 'Could not start conversation');
+            setLeadModalVisible(false);
+            if (mode === 'call') {
+                setActiveLeadItemId(lead.itemId);
+                (router as any).push({
+                    pathname: '/call/[conversationId]',
+                    params: { conversationId: conv.id, otherName: founderName, isInitiator: 'true' },
+                });
+            } else {
+                (router as any).push({
+                    pathname: '/chat/[conversationId]',
+                    params: { conversationId: conv.id, otherName: founderName },
+                });
+            }
+        } catch (e: any) {
+            showAlert('Error', e?.message || `Failed to start ${mode}`);
+        } finally {
+            setLeadContactLoading(null);
+        }
+    };
+
+    const handleLeadCallFeedback = async (feedback: string) => {
+        if (!activeLeadItemId || !token) {
+            clearPendingCallFeedback();
+            setActiveLeadItemId(null);
+            return;
+        }
+        setLeadFeedbackSaving(true);
+        try {
+            await fetch(`${API_URL}/items/${activeLeadItemId}/lead-feedback`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                body: JSON.stringify({ feedback }),
+            });
+            fetchNotifications();
+        } catch (err) {
+            console.warn('Failed to save lead call feedback:', err);
+        } finally {
+            setLeadFeedbackSaving(false);
+            clearPendingCallFeedback();
+            setActiveLeadItemId(null);
         }
     };
 
@@ -257,8 +324,13 @@ export default function NotificationsScreen() {
                     <Text style={[styles.date, { color: colors.textSecondary }]}>
                         {new Date(item.createdAt).toLocaleDateString()}
                     </Text>
+                    {item.lead?.callFeedback ? (
+                        <Text style={{ fontSize: 12, fontWeight: '600', color: '#059669', marginTop: 4 }}>
+                            • {item.lead.callFeedback}
+                        </Text>
+                    ) : null}
 
-                    {(isClaimRequest || item.type === 'AREA_ALERT' || item.type === 'MATCH_ALERT' || item.type === 'CHAT_MESSAGE' || item.type === 'COMMUNITY_ADDED' || item.type === 'JOIN_REQUEST' || item.type === 'ORG_UPDATED') && (
+                    {(isClaimRequest || item.type === 'AREA_ALERT' || item.type === 'MATCH_ALERT' || item.type === 'CHAT_MESSAGE' || item.type === 'COMMUNITY_ADDED' || item.type === 'JOIN_REQUEST' || item.type === 'ORG_UPDATED' || Boolean(item.lead)) && (
                         <View style={styles.actionsContainer}>
                             {isClaimRequest && isResolved ? (
                                 <View style={[styles.recoveredBadge, { backgroundColor: '#10B981' + '20' }]}>
@@ -274,14 +346,41 @@ export default function NotificationsScreen() {
                                         <RefreshCw size={14} color="#FFF" />
                                         <Text style={styles.actionButtonText}>Raise Again</Text>
                                     </TouchableOpacity>
+                                    {item.lead && (
+                                        <TouchableOpacity
+                                            style={[styles.actionButton, { backgroundColor: colors.primary + '15', borderWidth: 1, borderColor: colors.primary }]}
+                                            onPress={() => { setSelectedLead(item.lead!); setLeadModalVisible(true); }}
+                                        >
+                                            <Text style={[styles.actionButtonText, { color: colors.primary }]}>Leads</Text>
+                                        </TouchableOpacity>
+                                    )}
                                 </View>
                             ) : isClaimRequest ? (
-                                <TouchableOpacity
-                                    style={[styles.claimButton, { backgroundColor: colors.primary }]}
-                                    onPress={handleClaim}
-                                >
-                                    <Text style={styles.claimButtonText}>Verify & Claim</Text>
-                                </TouchableOpacity>
+                                <View style={styles.buttonRow}>
+                                    {!item.lead?.verified && (
+                                        <TouchableOpacity
+                                            style={[styles.claimButton, { backgroundColor: colors.primary, marginTop: 0 }]}
+                                            onPress={handleClaim}
+                                        >
+                                            <Text style={styles.claimButtonText}>Verify & Claim</Text>
+                                        </TouchableOpacity>
+                                    )}
+                                    {item.lead && (
+                                        <TouchableOpacity
+                                            style={[
+                                                styles.claimButton,
+                                                item.lead.verified
+                                                    ? { backgroundColor: '#10B981', marginTop: 0 }
+                                                    : { backgroundColor: colors.primary + '15', borderWidth: 1, borderColor: colors.primary, marginTop: 0 }
+                                            ]}
+                                            onPress={() => { setSelectedLead(item.lead!); setLeadModalVisible(true); }}
+                                        >
+                                            <Text style={[styles.claimButtonText, !item.lead.verified && { color: colors.primary }]}>
+                                                {item.lead.verified ? 'Lead • Follow Up' : 'Leads'}
+                                            </Text>
+                                        </TouchableOpacity>
+                                    )}
+                                </View>
                             ) : item.type === 'AREA_ALERT' ? (
                                 <TouchableOpacity
                                     style={[styles.claimButton, { backgroundColor: colors.primary, marginTop: 8 }]}
@@ -290,12 +389,31 @@ export default function NotificationsScreen() {
                                     <Text style={styles.claimButtonText}>{payload.itemId ? 'View Item' : 'View Complaint'}</Text>
                                 </TouchableOpacity>
                             ) : item.type === 'MATCH_ALERT' ? (
-                                <TouchableOpacity
-                                    style={[styles.claimButton, { backgroundColor: colors.primary, marginTop: 8 }]}
-                                    onPress={handleViewItem}
-                                >
-                                    <Text style={styles.claimButtonText}>Claim now</Text>
-                                </TouchableOpacity>
+                                <View style={styles.buttonRow}>
+                                    {!item.lead?.verified && (
+                                        <TouchableOpacity
+                                            style={[styles.claimButton, { backgroundColor: colors.primary, marginTop: 0 }]}
+                                            onPress={handleViewItem}
+                                        >
+                                            <Text style={styles.claimButtonText}>Claim now</Text>
+                                        </TouchableOpacity>
+                                    )}
+                                    {item.lead && (
+                                        <TouchableOpacity
+                                            style={[
+                                                styles.claimButton,
+                                                item.lead.verified
+                                                    ? { backgroundColor: '#10B981', marginTop: 0 }
+                                                    : { backgroundColor: colors.primary + '15', borderWidth: 1, borderColor: colors.primary, marginTop: 0 }
+                                            ]}
+                                            onPress={() => { setSelectedLead(item.lead!); setLeadModalVisible(true); }}
+                                        >
+                                            <Text style={[styles.claimButtonText, !item.lead.verified && { color: colors.primary }]}>
+                                                {item.lead.verified ? 'Lead • Follow Up' : 'Leads'}
+                                            </Text>
+                                        </TouchableOpacity>
+                                    )}
+                                </View>
                             ) : item.type === 'CHAT_MESSAGE' ? (
                                 <TouchableOpacity
                                     style={[styles.claimButton, { backgroundColor: '#3B82F6', marginTop: 8 }]}
@@ -330,6 +448,38 @@ export default function NotificationsScreen() {
                 onClose={() => setShowFeedbackModal(false)}
                 onSubmit={handleSubmitFeedback}
                 loading={actionLoading}
+            />
+
+            <LeadDetailsModal
+                visible={leadModalVisible}
+                title="Lead Follow Up"
+                leads={selectedLead ? [selectedLead] : []}
+                contactLoadingKey={leadContactLoading}
+                onClose={() => setLeadModalVisible(false)}
+                onContact={startLeadContact}
+                onClaim={(lead) => {
+                    setLeadModalVisible(false);
+                    const matchingNotif = notifications.find(n => n.id === lead.notificationId);
+                    if (matchingNotif?.type === 'CLAIM_REQUEST' && matchingNotif.payload) {
+                        router.push({
+                            pathname: '/victim/verify-notification',
+                            params: { payload: matchingNotif.payload, notificationId: matchingNotif.id },
+                        });
+                    } else {
+                        router.push(`/victim/claim/${lead.itemId}`);
+                    }
+                }}
+            />
+
+            <PostCallFeedbackModal
+                visible={Boolean(pendingCallFeedback && activeLeadItemId)}
+                otherName={pendingCallFeedback?.otherName}
+                loading={leadFeedbackSaving}
+                onSelectFeedback={handleLeadCallFeedback}
+                onClose={() => {
+                    clearPendingCallFeedback();
+                    setActiveLeadItemId(null);
+                }}
             />
 
             <View style={[styles.header, { borderBottomColor: colors.border }]}>

@@ -1642,6 +1642,29 @@ app.post('/api/calls/:id/end', authenticateToken, async (req: any, res: any) => 
     }
 });
 
+function buildLeadFromNotification(notif: any, payload: any, foundItem: any) {
+    return {
+        notificationId: notif.id,
+        itemId: foundItem.id,
+        complaintId: payload?.complaintId || null,
+        verified: Boolean(payload?.verified),
+        callFeedback: payload?.callFeedback || null,
+        callFeedbackAt: payload?.callFeedbackAt || null,
+        item: {
+            id: foundItem.id,
+            name: foundItem.name,
+            category: foundItem.category,
+            location: foundItem.location,
+            date: foundItem.date,
+            description: foundItem.description,
+            contactInfo: foundItem.contactInfo,
+            status: foundItem.status,
+            userId: foundItem.userId,
+            founderName: foundItem.user?.name || 'Founder',
+        },
+    };
+}
+
 app.get('/api/auth/me', authenticateToken, async (req: any, res) => {
     try {
         const user = await prisma.user.findUnique({
@@ -1690,26 +1713,7 @@ app.get('/api/auth/me', authenticateToken, async (req: any, res) => {
                 seenItems.add(itemIdStr);
                 const foundItem = itemMap.get(itemIdStr);
                 if (!foundItem) continue;
-                leads.push({
-                    notificationId: notif.id,
-                    itemId: foundItem.id,
-                    complaintId: c.id,
-                    verified: Boolean(payload.verified),
-                    callFeedback: payload.callFeedback || null,
-                    callFeedbackAt: payload.callFeedbackAt || null,
-                    item: {
-                        id: foundItem.id,
-                        name: foundItem.name,
-                        category: foundItem.category,
-                        location: foundItem.location,
-                        date: foundItem.date,
-                        description: foundItem.description,
-                        contactInfo: foundItem.contactInfo,
-                        status: foundItem.status,
-                        userId: foundItem.userId,
-                        founderName: foundItem.user?.name || 'Founder',
-                    },
-                });
+                leads.push(buildLeadFromNotification(notif, payload, foundItem));
             }
             return { ...c, leads };
         });
@@ -1729,30 +1733,57 @@ app.get('/api/notifications', authenticateToken, async (req: any, res) => {
             orderBy: { createdAt: 'desc' },
         });
 
-        // Enrich notifications with current complaint status
-        const enrichedNotifications = await Promise.all(
-            notifications.map(async (notification) => {
-                if (notification.type === 'CLAIM_REQUEST' && notification.payload) {
-                    try {
-                        const payload = JSON.parse(notification.payload);
-                        if (payload.complaintId) {
-                            const complaint = await prisma.complaint.findUnique({
-                                where: { id: payload.complaintId },
-                                select: { status: true }
-                            });
-                            payload.complaintStatus = complaint?.status || 'OPEN';
-                            return {
-                                ...notification,
-                                payload: JSON.stringify(payload)
-                            };
-                        }
-                    } catch (e) {
-                        console.error('Error enriching notification', e);
-                    }
-                }
-                return notification;
-            })
-        );
+        const parsedPayloads = new Map<string, any>();
+        const itemIds = new Set<string>();
+        const complaintIds = new Set<string>();
+
+        for (const n of notifications) {
+            if (!n.payload) continue;
+            try {
+                const p = JSON.parse(n.payload);
+                parsedPayloads.set(n.id, p);
+                if (p?.itemId) itemIds.add(String(p.itemId));
+                if (p?.complaintId) complaintIds.add(String(p.complaintId));
+            } catch {}
+        }
+
+        const [leadItems, linkedComplaints] = await Promise.all([
+            itemIds.size > 0
+                ? prisma.item.findMany({
+                    where: { id: { in: Array.from(itemIds) } },
+                    include: { user: { select: { id: true, name: true } } },
+                })
+                : [],
+            complaintIds.size > 0
+                ? prisma.complaint.findMany({
+                    where: { id: { in: Array.from(complaintIds) } },
+                    select: { id: true, status: true },
+                })
+                : [],
+        ]);
+
+        const itemMap = new Map<string, any>(leadItems.map((it: any) => [it.id, it]));
+        const complaintStatusMap = new Map<string, string>(linkedComplaints.map((c: any) => [c.id, c.status]));
+
+        // Enrich notifications with current complaint status & claim Lead details
+        const enrichedNotifications = notifications.map((notification) => {
+            const payload = parsedPayloads.get(notification.id);
+            if (!payload) return notification;
+
+            const updatedPayload = { ...payload };
+            if (payload.complaintId) {
+                updatedPayload.complaintStatus = complaintStatusMap.get(String(payload.complaintId)) || 'OPEN';
+            }
+
+            const foundItem = payload.itemId ? itemMap.get(String(payload.itemId)) : null;
+            const lead = foundItem ? buildLeadFromNotification(notification, updatedPayload, foundItem) : null;
+
+            return {
+                ...notification,
+                payload: JSON.stringify(updatedPayload),
+                ...(lead ? { lead } : {}),
+            };
+        });
 
         res.json(enrichedNotifications);
     } catch (error) {
@@ -3136,6 +3167,66 @@ app.post('/api/orgs', authenticateToken, async (req: any, res: any) => {
     }
 });
 
+// Delete Organization (org admin or creator only; unlinks communities cleanly)
+app.delete('/api/orgs/:orgId', authenticateToken, async (req: any, res: any) => {
+    try {
+        const { orgId } = req.params;
+        const org = await prisma.organization.findUnique({
+            where: { id: orgId },
+            include: {
+                admins: true,
+                communities: {
+                    include: {
+                        members: { where: { role: { not: 'PENDING' } }, select: { userId: true } },
+                    },
+                },
+            },
+        });
+        if (!org) return res.status(404).json({ error: 'Organization not found' });
+
+        const isAllowed = org.creatorId === req.user.id || org.admins.some((a: any) => a.userId === req.user.id);
+        if (!isAllowed) {
+            return res.status(403).json({ error: 'Only organization admins can delete this organization' });
+        }
+
+        const affectedUserIds = new Set<string>();
+        for (const a of org.admins) {
+            if (a.userId !== req.user.id) affectedUserIds.add(a.userId);
+        }
+        for (const c of org.communities) {
+            for (const m of c.members) {
+                if (m.userId !== req.user.id) affectedUserIds.add(m.userId);
+            }
+        }
+
+        await prisma.$transaction([
+            prisma.community.updateMany({ where: { organizationId: orgId }, data: { organizationId: null } }),
+            prisma.complaint.updateMany({ where: { targetOrganizationId: orgId }, data: { targetOrganizationId: null } }),
+            prisma.item.updateMany({ where: { targetOrganizationId: orgId }, data: { targetOrganizationId: null } }),
+            prisma.organizationAdmin.deleteMany({ where: { organizationId: orgId } }),
+            prisma.organization.delete({ where: { id: orgId } }),
+        ]);
+
+        const actorName = req.user.name || req.user.phone || 'An admin';
+        await Promise.allSettled(
+            Array.from(affectedUserIds).map((uid) =>
+                notifyUserAction({
+                    userId: uid,
+                    title: 'Organization Deleted',
+                    message: `${actorName} deleted the organization "${org.name}".`,
+                    type: 'ORG_UPDATED',
+                    url: '/account/organizations',
+                    payload: { organizationId: orgId },
+                })
+            )
+        );
+
+        res.json({ success: true, message: 'Organization deleted successfully' });
+    } catch (e: any) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
 // Get User's Organizations (orgs user administers OR belongs to via any approved community membership)
 app.get('/api/users/me/orgs', authenticateToken, async (req: any, res: any) => {
     try {
@@ -3320,6 +3411,53 @@ app.post('/api/communities', authenticateToken, async (req: any, res: any) => {
             data: { communityId: comm.id, userId: req.user.id, role: 'ADMIN' }
         });
         res.json(comm);
+    } catch (e: any) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+// Delete Community (community admin or creator only)
+app.delete('/api/communities/:id', authenticateToken, async (req: any, res: any) => {
+    try {
+        const { id } = req.params;
+        const comm = await prisma.community.findUnique({
+            where: { id },
+            include: { members: true },
+        });
+        if (!comm) return res.status(404).json({ error: 'Community not found' });
+
+        const isAllowed = comm.creatorId === req.user.id ||
+            comm.members.some((m: any) => m.userId === req.user.id && m.role === 'ADMIN');
+        if (!isAllowed) {
+            return res.status(403).json({ error: 'Only community admins can delete this community' });
+        }
+
+        const affectedUserIds = comm.members
+            .filter((m: any) => m.role !== 'PENDING' && m.userId !== req.user.id)
+            .map((m: any) => m.userId);
+
+        await prisma.$transaction([
+            prisma.complaint.updateMany({ where: { targetCommunityId: id }, data: { targetCommunityId: null } }),
+            prisma.item.updateMany({ where: { targetCommunityId: id }, data: { targetCommunityId: null } }),
+            prisma.communityMember.deleteMany({ where: { communityId: id } }),
+            prisma.community.delete({ where: { id } }),
+        ]);
+
+        const actorName = req.user.name || req.user.phone || 'An admin';
+        await Promise.allSettled(
+            affectedUserIds.map((uid: string) =>
+                notifyUserAction({
+                    userId: uid,
+                    title: 'Community Deleted',
+                    message: `${actorName} deleted the community "${comm.name}".`,
+                    type: 'AREA_ALERT',
+                    url: '/account/communities',
+                    payload: { communityId: id },
+                })
+            )
+        );
+
+        res.json({ success: true, message: 'Community deleted successfully' });
     } catch (e: any) {
         res.status(500).json({ error: e.message });
     }
