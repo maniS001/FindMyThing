@@ -1,5 +1,6 @@
 // Common Sound Effects Service for Web (HTMLAudio + WebAudio) & Native App (expo-audio)
 import { Platform } from 'react-native';
+import callNotificationBridge from './callNotificationBridge';
 
 let expoAudioModule: any = null;
 if (Platform.OS !== 'web') {
@@ -24,6 +25,7 @@ class SoundEffectsService {
     private ringbackTimer: any = null;
     private ringtoneTimer: any = null;
     private speakerOn = false;
+    private playGen = 0;
 
     constructor() {
         if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof document !== 'undefined') {
@@ -70,27 +72,58 @@ class SoundEffectsService {
     }
 
     /**
-     * Restores duplex voice-call audio mode so WebRTC mic & remote audio playback are never blocked.
+     * Prepare Android AudioManager for duplex WebRTC voice BEFORE getUserMedia starts.
+     * Never call expo-audio setAudioModeAsync during an active WebRTC call, as expo-audio
+     * switches AudioManager to MODE_NORMAL when routing to speaker.
      */
-    async restoreCallAudioMode(speakerEnabled = this.speakerOn) {
-        if (Platform.OS !== 'web' && expoAudioModule?.setAudioModeAsync) {
+    async prepareForVoiceCall(speakerEnabled = this.speakerOn) {
+        this.speakerOn = speakerEnabled;
+        this.playGen++;
+        this.stopRingback();
+        this.stopRingtone();
+        callNotificationBridge.dismissIncomingCall();
+
+        if (Platform.OS !== 'web') {
             try {
-                await expoAudioModule.setAudioModeAsync({
-                    playsInSilentMode: true,
-                    allowsRecording: true,
-                    interruptionMode: 'mixWithOthers',
-                    shouldPlayInBackground: true,
-                    shouldRouteThroughEarpiece: !speakerEnabled,
-                });
-            } catch (err) {
-                console.warn('[SoundEffects] restoreCallAudioMode error:', err);
+                await expoAudioModule?.setIsAudioActiveAsync?.(false);
+            } catch {}
+            if (callNotificationBridge.setSpeakerphoneOn(speakerEnabled)) {
+                return;
+            }
+            if (expoAudioModule?.setAudioModeAsync && !speakerEnabled) {
+                try {
+                    await expoAudioModule.setAudioModeAsync({
+                        playsInSilentMode: true,
+                        allowsRecording: true,
+                        interruptionMode: 'mixWithOthers',
+                        shouldPlayInBackground: true,
+                        shouldRouteThroughEarpiece: true,
+                    });
+                } catch {}
             }
         }
     }
 
     async setSpeaker(enabled: boolean) {
         this.speakerOn = enabled;
-        await this.restoreCallAudioMode(enabled);
+        if (Platform.OS !== 'web') {
+            if (callNotificationBridge.setSpeakerphoneOn(enabled)) {
+                return;
+            }
+            if (expoAudioModule?.setAudioModeAsync) {
+                try {
+                    await expoAudioModule.setAudioModeAsync({
+                        playsInSilentMode: true,
+                        allowsRecording: true,
+                        interruptionMode: 'mixWithOthers',
+                        shouldPlayInBackground: true,
+                        shouldRouteThroughEarpiece: !enabled,
+                    });
+                } catch (err) {
+                    console.warn('[SoundEffects] setSpeaker audio mode error:', err);
+                }
+            }
+        }
     }
 
     private getAudioContext(): AudioContext | null {
@@ -110,27 +143,31 @@ class SoundEffectsService {
     async startRingback() {
         if (this.isRingbackPlaying) return;
         this.stopAll();
+        const gen = ++this.playGen;
         this.isRingbackPlaying = true;
 
-        // Native Mobile App via expo-audio
+        // Native Mobile App via expo-audio (mixWithOthers + allowsRecording keeps WebRTC mic active)
         if (Platform.OS !== 'web') {
             if (expoAudioModule?.createAudioPlayer && nativeRingbackAsset) {
                 try {
+                    try { await expoAudioModule.setIsAudioActiveAsync?.(true); } catch {}
                     if (expoAudioModule.setAudioModeAsync) {
                         await expoAudioModule.setAudioModeAsync({
                             playsInSilentMode: true,
-                            allowsRecording: false,
-                            interruptionMode: 'doNotMix',
+                            allowsRecording: true,
+                            interruptionMode: 'mixWithOthers',
                             shouldPlayInBackground: true,
                             shouldRouteThroughEarpiece: !this.speakerOn,
                         });
                     }
+                    if (gen !== this.playGen || !this.isRingbackPlaying) return;
                     if (!this.nativeRingbackPlayer) {
                         this.nativeRingbackPlayer = expoAudioModule.createAudioPlayer(nativeRingbackAsset);
                     }
                     this.nativeRingbackPlayer.loop = true;
-                    this.nativeRingbackPlayer.volume = 1.0;
+                    this.nativeRingbackPlayer.volume = 0.8;
                     await this.nativeRingbackPlayer.seekTo(0).catch(() => {});
+                    if (gen !== this.playGen || !this.isRingbackPlaying) return;
                     this.nativeRingbackPlayer.play();
                     console.log('[SoundEffects] Native ringback started');
                 } catch (err) {
@@ -208,6 +245,7 @@ class SoundEffectsService {
     }
 
     stopRingback() {
+        this.playGen++;
         this.isRingbackPlaying = false;
         if (this.nativeRingbackPlayer) {
             try {
@@ -233,27 +271,31 @@ class SoundEffectsService {
     async startRingtone() {
         if (this.isRingtonePlaying) return;
         this.stopAll();
+        const gen = ++this.playGen;
         this.isRingtonePlaying = true;
 
         // Native Mobile App via expo-audio (plays loud over speakerphone)
         if (Platform.OS !== 'web') {
             if (expoAudioModule?.createAudioPlayer && nativeRingtoneAsset) {
                 try {
+                    try { await expoAudioModule.setIsAudioActiveAsync?.(true); } catch {}
                     if (expoAudioModule.setAudioModeAsync) {
                         await expoAudioModule.setAudioModeAsync({
                             playsInSilentMode: true,
-                            allowsRecording: false,
-                            interruptionMode: 'doNotMix',
+                            allowsRecording: true,
+                            interruptionMode: 'mixWithOthers',
                             shouldPlayInBackground: true,
                             shouldRouteThroughEarpiece: false,
                         });
                     }
+                    if (gen !== this.playGen || !this.isRingtonePlaying) return;
                     if (!this.nativeRingtonePlayer) {
                         this.nativeRingtonePlayer = expoAudioModule.createAudioPlayer(nativeRingtoneAsset);
                     }
                     this.nativeRingtonePlayer.loop = true;
                     this.nativeRingtonePlayer.volume = 1.0;
                     await this.nativeRingtonePlayer.seekTo(0).catch(() => {});
+                    if (gen !== this.playGen || !this.isRingtonePlaying) return;
                     this.nativeRingtonePlayer.play();
                     console.log('[SoundEffects] Native ringtone started');
                 } catch (err) {
@@ -337,6 +379,7 @@ class SoundEffectsService {
     }
 
     stopRingtone() {
+        this.playGen++;
         this.isRingtonePlaying = false;
         if (this.nativeRingtonePlayer) {
             try {
@@ -357,9 +400,9 @@ class SoundEffectsService {
     }
 
     stopAll() {
+        this.playGen++;
         this.stopRingback();
         this.stopRingtone();
-        this.restoreCallAudioMode(this.speakerOn);
     }
 }
 

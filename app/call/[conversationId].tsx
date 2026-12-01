@@ -13,6 +13,7 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { useCall } from '../../contexts/CallContext';
 import chatService, { WSPayload } from '../../services/chatService';
 import webrtcSession from '../../services/webrtcSession';
+import callNotificationBridge from '../../utils/callNotificationBridge';
 import soundEffects from '../../utils/soundEffects';
 
 const ICE_SERVERS = {
@@ -40,7 +41,7 @@ export default function CallScreen() {
     const initiator = isInitiator === 'true';
 
     const [displayName, setDisplayName] = useState(otherName || 'User');
-    const [callState, setCallState] = useState<CallState>(initiator ? 'connecting' : 'ringing');
+    const [callState, setCallState] = useState<CallState>(initiator || autoAccept === 'true' ? 'connecting' : 'ringing');
     const [muted, setMuted] = useState(false);
     const [speakerOn, setSpeakerOn] = useState(false);
 
@@ -59,12 +60,12 @@ export default function CallScreen() {
     };
 
     const setupPC = useCallback(async () => {
-        await soundEffects.restoreCallAudioMode(speakerOn);
         if (Platform.OS === 'android') {
             try {
                 await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
             } catch {}
         }
+        await soundEffects.prepareForVoiceCall(speakerOn);
         const pc = new RTCPeerConnection(ICE_SERVERS as any);
         pcRef.current = pc;
         webrtcSession.setSession(conversationId, { pc, localStream: null, callRequestId: activeCallReqIdRef.current });
@@ -73,7 +74,10 @@ export default function CallScreen() {
             const stream: MediaStream = await mediaDevices.getUserMedia({ audio: true, video: false }) as MediaStream;
             localStreamRef.current = stream;
             webrtcSession.updateLocalStream(conversationId, stream);
-            stream.getTracks().forEach((track: any) => pc.addTrack(track, stream));
+            stream.getTracks().forEach((track: any) => {
+                track.enabled = true;
+                pc.addTrack(track, stream);
+            });
         } catch (err) {
             console.warn('[WebRTC Native] Mic error:', err);
         }
@@ -101,7 +105,6 @@ export default function CallScreen() {
             const state = (pc as any).connectionState;
             if (state === 'connected') {
                 stopRinging();
-                soundEffects.restoreCallAudioMode(speakerOn);
                 setCallState('active');
                 updateCall({ status: 'active' });
             } else if (['disconnected', 'failed', 'closed'].includes(state)) {
@@ -156,19 +159,20 @@ export default function CallScreen() {
             conversationId,
             otherName: displayName,
             isInitiator: initiator,
-            status: initiator ? 'connecting' : 'ringing',
+            status: initiator || autoAccept === 'true' ? 'connecting' : 'ringing',
             duration: 0,
             muted: false,
             incomingSdp,
+            callRequestId: activeCallReqIdRef.current,
         });
 
         if (initiator) {
             (async () => {
-                startCallerRinging();
                 const pc = await setupPC();
-                const offer = await pc.createOffer({} as any);
+                const offer = await pc.createOffer({ offerToReceiveAudio: true } as any);
                 await pc.setLocalDescription(offer as any);
                 chatService.sendCallOffer(conversationId, offer);
+                startCallerRinging();
             })();
         } else {
             const raw = incomingSdp || activeCall?.incomingSdp;
@@ -194,9 +198,13 @@ export default function CallScreen() {
                         const data = await res.json();
                         if (data?.call?.sdp) {
                             activeCallReqIdRef.current = data.call.callRequestId;
+                            callNotificationBridge.dismissIncomingCall();
+                            updateCall({
+                                callRequestId: data.call.callRequestId,
+                                ...(data.call.senderName ? { otherName: data.call.senderName } : {}),
+                            });
                             if (data.call.senderName) {
                                 setDisplayName(data.call.senderName);
-                                updateCall({ otherName: data.call.senderName });
                             }
                             pendingOfferRef.current = data.call.sdp;
                             pendingIceRef.current = data.call.iceCandidates || [];
@@ -351,6 +359,8 @@ export default function CallScreen() {
 
     const cleanup = (_sendSignal: boolean) => {
         stopRinging();
+        callNotificationBridge.dismissIncomingCall();
+        callNotificationBridge.dismissOngoingCall();
         webrtcSession.endSession(conversationId);
         localStreamRef.current = null;
         pcRef.current = null;

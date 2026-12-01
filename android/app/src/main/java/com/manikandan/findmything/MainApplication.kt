@@ -15,6 +15,8 @@ import com.facebook.react.defaults.DefaultReactNativeHost
 
 import expo.modules.ApplicationLifecycleDispatcher
 import expo.modules.ReactNativeHostWrapper
+import com.manikandan.findmything.calls.CallNotificationHelper
+import com.manikandan.findmything.calls.CallNotificationPackage
 
 class MainApplication : Application(), ReactApplication {
 
@@ -23,8 +25,7 @@ class MainApplication : Application(), ReactApplication {
       object : DefaultReactNativeHost(this) {
         override fun getPackages(): List<ReactPackage> =
             PackageList(this).packages.apply {
-              // Packages that cannot be autolinked yet can be added manually here, for example:
-              // add(MyReactNativePackage())
+              add(CallNotificationPackage())
             }
 
           override fun getJSMainModuleName(): String = ".expo/.virtual-metro-entry"
@@ -46,6 +47,7 @@ class MainApplication : Application(), ReactApplication {
       ReleaseLevel.STABLE
     }
     loadReactNative(this)
+    CallNotificationHelper.ensureChannels(this)
     ApplicationLifecycleDispatcher.onApplicationCreate(this)
   }
 

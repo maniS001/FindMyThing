@@ -6,6 +6,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_URL } from '../constants/api';
 import chatService, { WSPayload } from '../services/chatService';
 import { useCall } from '../contexts/CallContext';
+import callNotificationBridge from '../utils/callNotificationBridge';
 import soundEffects from '../utils/soundEffects';
 
 export default function IncomingCallModal() {
@@ -68,6 +69,7 @@ export default function IncomingCallModal() {
             setIncoming(curr => {
                 if (curr && curr.conversationId === payload.conversationId) {
                     soundEffects.stopRingtone();
+                    callNotificationBridge.dismissIncomingCall();
                     return null;
                 }
                 return curr;
@@ -102,6 +104,7 @@ export default function IncomingCallModal() {
     const accept = useCallback(() => {
         if (!incoming) return;
         soundEffects.stopRingtone();
+        callNotificationBridge.dismissIncomingCall();
         const { conversationId, senderName, sdp, callRequestId } = incoming;
         const sdpStr = sdp ? JSON.stringify(sdp) : '';
 
@@ -132,6 +135,7 @@ export default function IncomingCallModal() {
     const decline = useCallback(async () => {
         if (!incoming) return;
         soundEffects.stopRingtone();
+        callNotificationBridge.dismissIncomingCall();
         chatService.rejectCall(incoming.conversationId!);
         if (incoming.callRequestId) {
             try {
@@ -151,7 +155,7 @@ export default function IncomingCallModal() {
 
     return (
         <Modal transparent animationType="slide" visible>
-            <View style={styles.overlay} onTouchStart={() => soundEffects.startRingtone()}>
+            <View style={styles.overlay} onTouchStart={Platform.OS === 'web' ? () => soundEffects.startRingtone() : undefined}>
                 <View style={styles.card}>
                     <View style={styles.avatar}>
                         <Text style={styles.avatarText}>{(incoming.senderName || '?')[0].toUpperCase()}</Text>

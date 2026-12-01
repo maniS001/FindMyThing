@@ -13,6 +13,7 @@ import svgCaptcha from 'svg-captcha';
 import { v4 as uuidv4 } from 'uuid';
 import { initializeApp, cert } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
+import { getMessaging } from 'firebase-admin/messaging';
 import { findMatchingComplaints } from './matching';
 
 // Load environment variables
@@ -289,6 +290,15 @@ wss.on('connection', (ws) => {
                 pendingCallIceMap.delete(conversationId);
                 await prisma.callRequest.updateMany({ where: { conversationId, status: { in: ['PENDING', 'ACCEPTED'] } }, data: { status: 'ENDED', endedAt: new Date() } });
                 wsBroadcastToUser(otherUserId, { type: 'CALL_ENDED', conversationId });
+                try {
+                    const peerUser = await prisma.user.findUnique({ where: { id: otherUserId } });
+                    if (peerUser) {
+                        await sendPushToUser(peerUser, 'Call ended', 'Call ended', {
+                            type: 'CALL_CANCELLED',
+                            conversationId,
+                        }, { silentDataOnly: true });
+                    }
+                } catch {}
 
             } else if (type === 'CALL_REJECTED') {
                 pendingCallIceMap.delete(conversationId);
@@ -352,10 +362,64 @@ function isValidExpoPushToken(token?: string | null): token is string {
     return token.startsWith('ExponentPushToken[') || token.startsWith('ExpoPushToken[');
 }
 
+function splitStoredToken(entry: string): { expoToken?: string; fcmToken?: string } {
+    if (!entry || typeof entry !== 'string') return {};
+    if (entry.includes('::fcm:')) {
+        const [expoPart, fcmPart] = entry.split('::fcm:');
+        return {
+            expoToken: isValidExpoPushToken(expoPart) ? expoPart : undefined,
+            fcmToken: fcmPart ? fcmPart.trim() : undefined,
+        };
+    }
+    if (entry.startsWith('fcm:')) {
+        const raw = entry.slice(4).trim();
+        return raw ? { fcmToken: raw } : {};
+    }
+    if (isValidExpoPushToken(entry)) {
+        return { expoToken: entry };
+    }
+    return {};
+}
+
 interface PushOptions {
     channelId?: string;
     sound?: string;
     categoryId?: string;
+    silentDataOnly?: boolean;
+}
+
+async function sendDirectFcmNotification(fcmToken: string, title: string, body: string, data?: any, options?: PushOptions): Promise<boolean> {
+    if (!fcmToken) return false;
+    try {
+        const safeData: Record<string, string> = {
+            title: String(title || ''),
+            message: String(body || ''),
+            channelId: String(options?.channelId || 'default_v2'),
+            sound: String(options?.sound || 'default'),
+            body: JSON.stringify(data || {}),
+            findmythingType: String(data?.type || ''),
+            findmythingDirect: options?.silentDataOnly ? '0' : '1',
+            url: String(data?.url || '/notifications'),
+        };
+        if (data?.conversationId) safeData.conversationId = String(data.conversationId);
+        if (data?.callRequestId) safeData.callRequestId = String(data.callRequestId);
+        if (data?.senderName) safeData.senderName = String(data.senderName);
+
+        await getMessaging().send({
+            token: fcmToken,
+            data: safeData,
+            android: {
+                priority: 'high',
+                ttl: data?.type === 'INCOMING_CALL' || data?.type === 'CALL_CANCELLED' ? 0 : 2419200 * 1000,
+                directBootOk: true,
+            },
+        });
+        console.log(`[FCM] Direct push sent "${safeData.findmythingType || title}" to ${fcmToken.substring(0, 18)}...`);
+        return true;
+    } catch (err: any) {
+        console.warn(`[FCM] Direct push failed (${err?.code || err?.message}), will fallback to Expo if available`);
+        return false;
+    }
 }
 
 // Helper function to send push notification via Expo with full response error checks
@@ -367,14 +431,16 @@ async function sendPushNotification(pushToken: string, title: string, body: stri
 
     const message: any = {
         to: pushToken,
-        sound: options?.sound || 'default',
         title,
         body,
         data: data || {},
         priority: 'high',
         channelId: options?.channelId || 'default_v2',
-        _displayInForeground: true,
+        _displayInForeground: !options?.silentDataOnly,
     };
+    if (!options?.silentDataOnly) {
+        message.sound = options?.sound || 'default';
+    }
     if (options?.categoryId) {
         message.categoryId = options.categoryId;
     }
@@ -403,21 +469,89 @@ async function sendPushNotification(pushToken: string, title: string, body: stri
     }
 }
 
-// Send push notification across all registered app tokens of a user
+// Send push notification across all registered app tokens of a user (direct native FCM preferred, Expo Push fallback)
 async function sendPushToUser(user: any, title: string, body: string, data?: any, options?: PushOptions): Promise<void> {
     if (!user) return;
-    const tokenSet = new Set<string>();
-    if (isValidExpoPushToken(user.pushToken)) tokenSet.add(user.pushToken);
+    const rawEntries: string[] = [];
     if (Array.isArray(user.pushTokens)) {
         for (const t of user.pushTokens) {
-            if (isValidExpoPushToken(t)) tokenSet.add(t);
+            if (typeof t === 'string' && t.trim()) rawEntries.push(t.trim());
         }
     }
-    if (tokenSet.size === 0) return;
+    if (isValidExpoPushToken(user.pushToken)) {
+        const alreadyCovered = rawEntries.some(e => e === user.pushToken || e.startsWith(`${user.pushToken}::fcm:`));
+        if (!alreadyCovered) rawEntries.push(user.pushToken);
+    }
+
+    if (rawEntries.length === 0) return;
+
+    const dedupedByDevice = new Map<string, { expoToken?: string; fcmToken?: string }>();
+    for (const entry of rawEntries) {
+        const parsed = splitStoredToken(entry);
+        const key = parsed.fcmToken || parsed.expoToken;
+        if (!key) continue;
+        const prev = dedupedByDevice.get(parsed.expoToken || key) || {};
+        dedupedByDevice.set(parsed.expoToken || key, {
+            expoToken: parsed.expoToken || prev.expoToken,
+            fcmToken: parsed.fcmToken || prev.fcmToken,
+        });
+    }
 
     await Promise.allSettled(
-        Array.from(tokenSet).map(token => sendPushNotification(token, title, body, data, options))
+        Array.from(dedupedByDevice.values()).map(async ({ expoToken, fcmToken }) => {
+            if (fcmToken) {
+                const ok = await sendDirectFcmNotification(fcmToken, title, body, data, options);
+                if (ok) return true;
+            }
+            if (expoToken && !options?.silentDataOnly) {
+                return sendPushNotification(expoToken, title, body, data, options);
+            }
+            return false;
+        })
     );
+}
+
+// Unified helper: persist DB notification, broadcast over WebSocket, and push over FCM/Expo
+async function notifyUserAction(params: {
+    userId: string;
+    title: string;
+    message: string;
+    type: string;
+    url: string;
+    payload?: Record<string, any>;
+    userObj?: any;
+}): Promise<void> {
+    const { userId, title, message, type, url, payload, userObj } = params;
+    try {
+        await prisma.notification.create({
+            data: {
+                userId,
+                title,
+                message,
+                type,
+                payload: JSON.stringify({ url, ...(payload || {}) }),
+            },
+        });
+    } catch (e) {
+        console.error('[Notify DB error]', e);
+    }
+
+    wsBroadcastToUser(userId, {
+        type: 'NEW_NOTIFICATION',
+        title,
+        message,
+        url,
+        notificationType: type,
+    });
+
+    try {
+        const target = userObj || (await prisma.user.findUnique({ where: { id: userId } }));
+        if (target) {
+            await sendPushToUser(target, title, message, { url, type, ...(payload || {}) });
+        }
+    } catch (e) {
+        console.error('[Notify Push error]', e);
+    }
 }
 
 function getGoogleMapsKey(): string {
@@ -997,21 +1131,35 @@ app.post('/api/auth/phone-login', async (req, res) => {
 // Update Push Token and/or Location (supports updating location on Web without a pushToken)
 app.post('/api/auth/update-push-token', authenticateToken, async (req: any, res: any) => {
     try {
-        const { pushToken, latitude, longitude } = req.body;
+        const { pushToken, devicePushToken, latitude, longitude } = req.body;
         const userId = req.user.id;
-        const hasValidToken = isValidExpoPushToken(pushToken);
+        const hasValidExpo = isValidExpoPushToken(pushToken);
+        const cleanDeviceToken = typeof devicePushToken === 'string' && devicePushToken.trim().length > 10 ? devicePushToken.trim() : '';
         const hasCoords = typeof latitude === 'number' && typeof longitude === 'number';
 
-        if (!hasValidToken && !hasCoords) {
-            return res.status(400).json({ error: 'Valid pushToken or latitude/longitude coordinates required' });
+        if (!hasValidExpo && !cleanDeviceToken && !hasCoords) {
+            return res.status(400).json({ error: 'Valid pushToken, devicePushToken, or latitude/longitude coordinates required' });
         }
 
         const existingUser = await prisma.user.findUnique({ where: { id: userId } });
         const updateData: any = {};
-        if (hasValidToken) {
-            updateData.pushToken = pushToken;
-            const existingList = existingUser?.pushTokens || [];
-            updateData.pushTokens = Array.from(new Set([pushToken, ...existingList])).slice(0, 5);
+        if (hasValidExpo || cleanDeviceToken) {
+            if (hasValidExpo) {
+                updateData.pushToken = pushToken;
+            }
+            const combinedEntry = hasValidExpo && cleanDeviceToken
+                ? `${pushToken}::fcm:${cleanDeviceToken}`
+                : hasValidExpo
+                    ? pushToken
+                    : `fcm:${cleanDeviceToken}`;
+
+            const existingList: string[] = Array.isArray(existingUser?.pushTokens) ? existingUser.pushTokens : [];
+            const filtered = existingList.filter((entry: string) => {
+                if (hasValidExpo && (entry === pushToken || entry.startsWith(`${pushToken}::fcm:`))) return false;
+                if (cleanDeviceToken && (entry === `fcm:${cleanDeviceToken}` || entry.endsWith(`::fcm:${cleanDeviceToken}`))) return false;
+                return true;
+            });
+            updateData.pushTokens = [combinedEntry, ...filtered].slice(0, 5);
         }
         if (hasCoords) {
             updateData.latitude = latitude;
@@ -1478,6 +1626,16 @@ app.post('/api/calls/:id/end', authenticateToken, async (req: any, res: any) => 
         pendingCallIceMap.delete(call.conversationId);
         const peerId = call.initiatorId === req.user.id ? call.recipientId : call.initiatorId;
         wsBroadcastToUser(peerId, { type: 'CALL_ENDED', conversationId: call.conversationId });
+        try {
+            const peerUser = await prisma.user.findUnique({ where: { id: peerId } });
+            if (peerUser) {
+                await sendPushToUser(peerUser, 'Call ended', 'Call ended', {
+                    type: 'CALL_CANCELLED',
+                    conversationId: call.conversationId,
+                    callRequestId: id,
+                }, { silentDataOnly: true });
+            }
+        } catch {}
         res.json({ success: true });
     } catch (e: any) {
         res.status(500).json({ error: e.message });
@@ -1758,7 +1916,10 @@ async function dispatchAreaAlertNotifications(params: {
 
     const allUsers = await prisma.user.findMany({
         where: creatorUserId ? { NOT: { id: creatorUserId } } : undefined,
-        include: { memberships: true, orgAdmins: true },
+        include: {
+            memberships: { include: { community: { select: { organizationId: true } } } },
+            orgAdmins: true,
+        },
     });
 
     const radius = Number(notifyRadius) || 5;
@@ -1777,7 +1938,11 @@ async function dispatchAreaAlertNotifications(params: {
         }
 
         if (targetOrganizationId) {
-            return u.orgAdmins.some((a: any) => a.organizationId === targetOrganizationId);
+            const isOrgAdmin = u.orgAdmins.some((a: any) => a.organizationId === targetOrganizationId);
+            const isOrgCommunityMember = u.memberships.some(
+                (m: any) => m.role !== 'PENDING' && m.community?.organizationId === targetOrganizationId
+            );
+            return isOrgAdmin || isOrgCommunityMember;
         }
 
         if (hasPostCoords) {
@@ -1870,71 +2035,32 @@ app.post('/api/items', async (req, res) => {
         });
 
         // Check for matching complaints (AI semantic matching + heuristic fallback)
+        // Reporting a found item ONLY notifies matching complaints (no broad area broadcast).
         const matches = await findMatchingComplaints(
             { name, category, location, date, description },
             prisma,
             aiMatchComplaintsWithGemini
         );
-        const matchedUserIds = new Set<string>();
 
-        // Create notification for matching complaints
+        // Create notification ONLY for matching complaints
         if (matches.length > 0 && !skipNotifications) {
             for (const match of matches) {
                 const complaint = match.complaint;
                 if (complaint.userId && complaint.userId !== userId) {
                     const complaintUser = await prisma.user.findUnique({ where: { id: complaint.userId } });
-                    
-                    if (complaintUser) {
-                        matchedUserIds.add(complaintUser.id);
-                        // 1. Save notification to database
-                        await prisma.notification.create({
-                            data: {
-                                userId: complaintUser.id,
-                                title: 'Possible Match Found!',
-                                message: `Someone found a "${item.name}" that might be yours!`,
-                                type: 'MATCH_ALERT',
-                                payload: JSON.stringify({ itemId: item.id, complaintId: complaint.id }),
-                            }
-                        });
 
-                        // 2. Broadcast live notification & send Expo Push Notification across all user tokens
-                        wsBroadcastToUser(complaintUser.id, {
-                            type: 'NEW_NOTIFICATION',
+                    if (complaintUser) {
+                        await notifyUserAction({
+                            userId: complaintUser.id,
+                            userObj: complaintUser,
                             title: 'Possible Match Found! 🎉',
-                            message: `Someone found a "${item.name}" that matches your complaint!`,
-                            url: '/notifications',
+                            message: `Someone found a "${item.name}" that might match your lost item!`,
+                            type: 'MATCH_ALERT',
+                            url: `/victim/claim/${item.id}`,
+                            payload: { itemId: item.id, complaintId: complaint.id },
                         });
-                        await sendPushToUser(
-                            complaintUser,
-                            'Possible Match Found! 🎉',
-                            `Someone found a "${item.name}" that matches your complaint. Check it out now!`,
-                            { url: `/notifications`, type: 'MATCH_ALERT' }
-                        );
                     }
                 }
-            }
-        }
-
-        // Notify nearby / community / organization users about the newly reported found item
-        if (!skipNotifications) {
-            try {
-                await dispatchAreaAlertNotifications({
-                    creatorUserId: userId || null,
-                    excludeUserIds: matchedUserIds,
-                    location: item.location,
-                    latitude: item.latitude,
-                    longitude: item.longitude,
-                    notifyRadius: item.notifyRadius,
-                    targetCommunityId: item.targetCommunityId,
-                    targetOrganizationId: item.targetOrganizationId,
-                    title: 'New Found Item Nearby 📍',
-                    body: `Someone found a "${item.name}" near ${item.location}. Check if it's yours!`,
-                    url: `/victim/claim/${item.id}`,
-                    payloadData: { itemId: item.id, location: item.location },
-                    logLabel: 'Item',
-                });
-            } catch (notifyError) {
-                console.error('Error sending item area notifications:', notifyError);
             }
         }
 
@@ -2044,8 +2170,11 @@ function filterVisibleItems<T extends {
         }
         if (item.targetOrganizationId) {
             if (!currentUser) return false;
-            const isAdmin = currentUser.orgAdmins.some((o: any) => o.organizationId === item.targetOrganizationId);
-            if (!isAdmin) return false;
+            const isAdmin = currentUser.orgAdmins?.some((o: any) => o.organizationId === item.targetOrganizationId);
+            const isCommMember = currentUser.memberships?.some(
+                (m: any) => (m.role === 'MEMBER' || m.role === 'ADMIN') && m.community?.organizationId === item.targetOrganizationId
+            );
+            if (!isAdmin && !isCommMember) return false;
         }
         if (item.notifyRadius && item.latitude && item.longitude && !item.targetCommunityId && !item.targetOrganizationId) {
             if (!currentUser || !currentUser.latitude || !currentUser.longitude) return false;
@@ -2103,7 +2232,10 @@ app.post('/api/items/ai-search', async (req, res) => {
                     const decoded = jwt.verify(token, JWT_SECRET) as any;
                     currentUser = await prisma.user.findUnique({
                         where: { id: decoded.id },
-                        include: { memberships: true, orgAdmins: true }
+                        include: {
+                            memberships: { include: { community: { select: { organizationId: true } } } },
+                            orgAdmins: true,
+                        }
                     });
                 } catch (e) {
                     // Ignore, continue as guest
@@ -2209,7 +2341,10 @@ app.get('/api/items', async (req, res) => {
                     const decoded = jwt.verify(token, JWT_SECRET) as any;
                     currentUser = await prisma.user.findUnique({
                         where: { id: decoded.id },
-                        include: { memberships: true, orgAdmins: true }
+                        include: {
+                            memberships: { include: { community: { select: { organizationId: true } } } },
+                            orgAdmins: true,
+                        }
                     });
                 } catch (e) {
                     // Ignore, continue as guest
@@ -2520,15 +2655,14 @@ app.patch('/api/complaints/:id', async (req, res) => {
                             });
                             console.log(`Updated item ${payload.itemId} status to ${newStatus}`);
 
-                            // Notify founder that victim closed the complaint
-                            await prisma.notification.create({
-                                data: {
-                                    userId: item.userId,
-                                    title: 'Complaint Closed by Victim',
-                                    message: `The victim has closed their complaint "${currentComplaint.name}". Reason: ${closureReason || 'No reason provided'}`,
-                                    type: 'COMPLAINT_CLOSED',
-                                    payload: JSON.stringify({ complaintId: id, itemId: payload.itemId, reason: closureReason }),
-                                }
+                            // Notify founder that victim closed the complaint (DB + WS + Push)
+                            await notifyUserAction({
+                                userId: item.userId,
+                                title: 'Complaint Closed by Victim',
+                                message: `The victim has closed their complaint "${currentComplaint.name}". Reason: ${closureReason || 'No reason provided'}`,
+                                type: 'COMPLAINT_CLOSED',
+                                url: '/notifications',
+                                payload: { complaintId: id, itemId: payload.itemId, reason: closureReason },
                             });
                             console.log(`Created notification for founder ${item.userId}`);
                         }
@@ -2569,27 +2703,15 @@ app.patch('/api/complaints/:id', async (req, res) => {
                             });
                             console.log(`Updated item ${payload.itemId} status to REOPENED`);
 
-                            // Notify founder that victim reopened the complaint
-                            await prisma.notification.create({
-                                data: {
-                                    userId: item.userId,
-                                    title: 'Complaint Reopened',
-                                    message: `The victim has reopened their complaint "${currentComplaint.name}". ${reopenReason || ''}`,
-                                    type: 'COMPLAINT_REOPENED',
-                                    payload: JSON.stringify({ complaintId: id, itemId: payload.itemId, reason: reopenReason }),
-                                }
+                            // Notify founder that victim reopened the complaint (DB + WS + Push)
+                            await notifyUserAction({
+                                userId: item.userId,
+                                title: 'Complaint Reopened ⚠️',
+                                message: `The victim has reopened their complaint "${currentComplaint.name}". ${reopenReason || ''}`.trim(),
+                                type: 'COMPLAINT_REOPENED',
+                                url: '/notifications',
+                                payload: { complaintId: id, itemId: payload.itemId, reason: reopenReason },
                             });
-                            console.log(`Created reopen notification for founder ${item.userId}`);
-
-                            const founderUser = await prisma.user.findUnique({ where: { id: item.userId } });
-                            if (founderUser) {
-                                await sendPushToUser(
-                                    founderUser,
-                                    'Complaint Reopened ⚠️',
-                                    `The victim has reopened their complaint "${currentComplaint.name}". ${reopenReason || ''}`,
-                                    { url: `/notifications` }
-                                );
-                            }
                         }
                         break;
                     }
@@ -2650,31 +2772,20 @@ app.post('/api/complaints/:id/resolve', authenticateToken, async (req: any, res)
                         }
                     });
 
-                    // Notify founder about successful recovery
+                    // Notify founder about successful recovery (DB + WS + Push)
                     if (item && item.userId) {
                         const messageText = `The victim has confirmed recovering "${complaint.name}". Thank you for helping!` +
                             (rating ? ` Rating: ${rating}/5` : '') +
                             (comment ? ` Feedback: "${comment}"` : '');
 
-                        await prisma.notification.create({
-                            data: {
-                                userId: item.userId,
-                                title: 'Item Successfully Recovered! 🎉',
-                                message: messageText,
-                                type: 'ITEM_RECOVERED',
-                                payload: JSON.stringify({ complaintId: id, itemId: payload.itemId, rating, comment }),
-                            }
+                        await notifyUserAction({
+                            userId: item.userId,
+                            title: 'Item Successfully Recovered! 🎉',
+                            message: messageText,
+                            type: 'ITEM_RECOVERED',
+                            url: '/notifications',
+                            payload: { complaintId: id, itemId: payload.itemId, rating, comment },
                         });
-
-                        const founderUser = await prisma.user.findUnique({ where: { id: item.userId } });
-                        if (founderUser) {
-                            await sendPushToUser(
-                                founderUser,
-                                'Item Successfully Recovered! 🎉',
-                                messageText,
-                                { url: `/notifications` }
-                            );
-                        }
                     }
                     break;
                 }
@@ -2850,6 +2961,17 @@ app.post('/api/items/:id/claim', async (req, res) => {
                 claimedByUserId: userId,
             },
         });
+        if (item.userId && item.userId !== userId) {
+            const claimer = userId ? await prisma.user.findUnique({ where: { id: userId }, select: { name: true } }) : null;
+            await notifyUserAction({
+                userId: item.userId,
+                title: 'Reported Item Claimed',
+                message: `${claimer?.name || 'Someone'} has confirmed claiming "${item.name}".`,
+                type: 'ITEM_CLAIMED',
+                url: '/notifications',
+                payload: { itemId: item.id, claimedByUserId: userId },
+            });
+        }
         res.json(item);
     } catch (error) {
         console.error(error);
@@ -2971,6 +3093,19 @@ app.post('/api/items/:id/recover', async (req, res) => {
                 feedbackComment,
             },
         });
+        if (item.userId) {
+            const msg = `The owner marked "${item.name}" as recovered!` +
+                (feedbackRating ? ` Rating: ${feedbackRating}/5.` : '') +
+                (feedbackComment ? ` "${feedbackComment}"` : '');
+            await notifyUserAction({
+                userId: item.userId,
+                title: 'Item Recovered! 🎉',
+                message: msg,
+                type: 'ITEM_RECOVERED',
+                url: '/notifications',
+                payload: { itemId: item.id, rating: feedbackRating, comment: feedbackComment },
+            });
+        }
         console.log('Item recovered:', item);
         res.json(item);
     } catch (error: any) {
@@ -3001,14 +3136,35 @@ app.post('/api/orgs', authenticateToken, async (req: any, res: any) => {
     }
 });
 
-// Get User's Organizations
+// Get User's Organizations (orgs user administers OR belongs to via any approved community membership)
 app.get('/api/users/me/orgs', authenticateToken, async (req: any, res: any) => {
     try {
+        const userId = req.user.id;
         const orgs = await prisma.organization.findMany({
-            where: { admins: { some: { userId: req.user.id } } },
-            include: { communities: true }
+            where: {
+                OR: [
+                    { admins: { some: { userId } } },
+                    {
+                        communities: {
+                            some: {
+                                members: {
+                                    some: { userId, role: { not: 'PENDING' } }
+                                }
+                            }
+                        }
+                    }
+                ]
+            },
+            include: {
+                communities: true,
+                admins: { select: { userId: true } },
+            }
         });
-        res.json(orgs);
+        const enriched = orgs.map((org: any) => ({
+            ...org,
+            isAdmin: org.admins.some((a: any) => a.userId === userId),
+        }));
+        res.json(enriched);
     } catch (e: any) {
         res.status(500).json({ error: e.message });
     }
@@ -3105,23 +3261,46 @@ app.delete('/api/communities/:id/members/:userId', authenticateToken, async (req
         }
 
         // Prevent admin from leaving without transferring ownership
+        let promotedUserId: string | null = null;
         if (isSelf && isAdmin) {
             const otherMembers = await prisma.communityMember.findMany({
-                where: { communityId: id, role: { not: 'PENDING' }, userId: { not: requesterId } }
+                where: { communityId: id, role: { not: 'PENDING' }, userId: { not: requesterId } },
+                orderBy: { createdAt: 'asc' },
             });
             if (otherMembers.length > 0) {
-                // Promote the oldest other member to admin
+                promotedUserId = otherMembers[0].userId;
                 await prisma.communityMember.update({
                     where: { id: otherMembers[0].id },
                     data: { role: 'ADMIN' }
                 });
             }
-            // If no other members, community will be empty — allow leaving
         }
 
         await prisma.communityMember.deleteMany({
             where: { communityId: id, userId }
         });
+
+        const comm = await prisma.community.findUnique({ where: { id }, select: { name: true } });
+        if (!isSelf && comm) {
+            await notifyUserAction({
+                userId,
+                title: 'Removed from Community',
+                message: `You were removed from the community "${comm.name}".`,
+                type: 'AREA_ALERT',
+                url: '/account/communities',
+                payload: { communityId: id },
+            });
+        }
+        if (promotedUserId && comm) {
+            await notifyUserAction({
+                userId: promotedUserId,
+                title: 'Community Admin Role',
+                message: `You are now an admin of the community "${comm.name}".`,
+                type: 'COMMUNITY_ADDED',
+                url: `/account/community/${id}`,
+                payload: { communityId: id },
+            });
+        }
 
         res.json({ message: isSelf ? 'You have left the community' : 'Member removed' });
     } catch (e: any) {
@@ -3169,6 +3348,10 @@ app.post('/api/communities/:id/members/bulk', authenticateToken, async (req: any
             return res.status(400).json({ error: "identifiers must be an array" });
         }
 
+        const comm = await prisma.community.findUnique({ where: { id } });
+        if (!comm) return res.status(404).json({ error: 'Community not found' });
+
+        const adderName = req.user.name || req.user.phone || 'A community admin';
         const added: string[] = [];
         const alreadyMembers: string[] = [];
         const notFound: string[] = [];
@@ -3189,6 +3372,25 @@ app.post('/api/communities/:id/members/bulk', authenticateToken, async (req: any
             });
 
             if (existing) {
+                if (existing.role === 'PENDING') {
+                    await prisma.communityMember.update({
+                        where: { id: existing.id },
+                        data: { role: 'MEMBER' }
+                    });
+                    added.push(phone);
+                    if (userToAdd.id !== req.user.id) {
+                        await notifyUserAction({
+                            userId: userToAdd.id,
+                            userObj: userToAdd,
+                            title: 'Added to Community 🎉',
+                            message: `${adderName} added you to community "${comm.name}".`,
+                            type: 'COMMUNITY_ADDED',
+                            url: `/account/community/${id}`,
+                            payload: { communityId: id },
+                        });
+                    }
+                    continue;
+                }
                 alreadyMembers.push(phone);
                 continue;
             }
@@ -3197,6 +3399,18 @@ app.post('/api/communities/:id/members/bulk', authenticateToken, async (req: any
                 data: { communityId: id, userId: userToAdd.id, role: 'MEMBER' }
             });
             added.push(phone);
+
+            if (userToAdd.id !== req.user.id) {
+                await notifyUserAction({
+                    userId: userToAdd.id,
+                    userObj: userToAdd,
+                    title: 'Added to Community 🎉',
+                    message: `${adderName} added you to community "${comm.name}".`,
+                    type: 'COMMUNITY_ADDED',
+                    url: `/account/community/${id}`,
+                    payload: { communityId: id },
+                });
+            }
         }
 
         res.json({ added, alreadyMembers, notFound });
@@ -3221,29 +3435,34 @@ app.post('/api/communities/:id/join-request', authenticateToken, async (req: any
             data: { communityId: id, userId: req.user.id, role: 'PENDING' }
         });
 
-        // Notify the community admin
-        const admin = await prisma.communityMember.findFirst({
+        // Notify all community admins via DB + WS + Push
+        const admins = await prisma.communityMember.findMany({
             where: { communityId: id, role: 'ADMIN' },
             include: { user: true }
         });
-        if (admin?.user) {
-            await prisma.notification.create({
-                data: {
-                    userId: admin.user.id,
-                    title: 'New Join Request',
-                    message: `${req.user.name || req.user.email} wants to join your community "${comm.name}"`,
-                    type: 'AREA_ALERT',
-                    payload: JSON.stringify({ communityId: id, requestUserId: req.user.id })
-                }
-            });
-        }
+        const requesterName = req.user.name || req.user.phone || req.user.email || 'Someone';
+        await Promise.allSettled(
+            admins
+                .filter((a: any) => a.user && a.user.id !== req.user.id)
+                .map((a: any) =>
+                    notifyUserAction({
+                        userId: a.user.id,
+                        userObj: a.user,
+                        title: 'New Join Request 🔔',
+                        message: `${requesterName} wants to join your community "${comm.name}".`,
+                        type: 'JOIN_REQUEST',
+                        url: '/account/communities',
+                        payload: { communityId: id, requestUserId: req.user.id },
+                    })
+                )
+        );
         res.json({ message: 'Join request sent', member });
     } catch (e: any) {
         res.status(500).json({ error: e.message });
     }
 });
 
-// Join Community via Invite Link (auto-adds as MEMBER and returns community info)
+// Join Community via Invite Link (auto-adds as MEMBER and notifies community admins)
 app.post('/api/communities/:id/join-invite', authenticateToken, async (req: any, res: any) => {
     try {
         const { id } = req.params;
@@ -3254,22 +3473,47 @@ app.post('/api/communities/:id/join-invite', authenticateToken, async (req: any,
             where: { communityId: id, userId: req.user.id }
         });
 
+        let newlyJoined = false;
         if (existing) {
             if (existing.role === 'PENDING') {
                 await prisma.communityMember.update({
                     where: { id: existing.id },
                     data: { role: 'MEMBER' }
                 });
-                return res.json({ joined: true, alreadyMember: false, community: { id: comm.id, name: comm.name } });
+                newlyJoined = true;
             }
-            return res.json({ joined: false, alreadyMember: true, community: { id: comm.id, name: comm.name } });
+        } else {
+            await prisma.communityMember.create({
+                data: { communityId: id, userId: req.user.id, role: 'MEMBER' }
+            });
+            newlyJoined = true;
         }
 
-        await prisma.communityMember.create({
-            data: { communityId: id, userId: req.user.id, role: 'MEMBER' }
-        });
+        if (newlyJoined) {
+            const admins = await prisma.communityMember.findMany({
+                where: { communityId: id, role: 'ADMIN' },
+                include: { user: true }
+            });
+            const joinerName = req.user.name || req.user.phone || 'Someone';
+            await Promise.allSettled(
+                admins
+                    .filter((a: any) => a.user && a.user.id !== req.user.id)
+                    .map((a: any) =>
+                        notifyUserAction({
+                            userId: a.user.id,
+                            userObj: a.user,
+                            title: 'New Community Member 👋',
+                            message: `${joinerName} joined "${comm.name}" via your invite link.`,
+                            type: 'COMMUNITY_ADDED',
+                            url: `/account/community/${id}`,
+                            payload: { communityId: id, requestUserId: req.user.id },
+                        })
+                    )
+            );
+            return res.json({ joined: true, alreadyMember: false, community: { id: comm.id, name: comm.name } });
+        }
 
-        res.json({ joined: true, alreadyMember: false, community: { id: comm.id, name: comm.name } });
+        return res.json({ joined: false, alreadyMember: true, community: { id: comm.id, name: comm.name } });
     } catch (e: any) {
         res.status(500).json({ error: e.message });
     }
@@ -3287,16 +3531,38 @@ app.patch('/api/communities/:id/members/:userId', authenticateToken, async (req:
         });
         if (!isAdmin) return res.status(403).json({ error: 'Only admins can approve requests' });
 
+        const comm = await prisma.community.findUnique({ where: { id }, select: { name: true } });
+
         if (action === 'ACCEPT') {
             await prisma.communityMember.updateMany({
                 where: { communityId: id, userId },
                 data: { role: 'MEMBER' }
             });
+            if (userId !== req.user.id && comm) {
+                await notifyUserAction({
+                    userId,
+                    title: 'Join Request Approved 🎉',
+                    message: `You have been added to the community "${comm.name}".`,
+                    type: 'COMMUNITY_ADDED',
+                    url: `/account/community/${id}`,
+                    payload: { communityId: id },
+                });
+            }
             res.json({ message: 'Member accepted' });
         } else {
             await prisma.communityMember.deleteMany({
                 where: { communityId: id, userId }
             });
+            if (userId !== req.user.id && comm) {
+                await notifyUserAction({
+                    userId,
+                    title: 'Join Request Declined',
+                    message: `Your request to join "${comm.name}" was declined.`,
+                    type: 'JOIN_REJECTED',
+                    url: '/account/communities',
+                    payload: { communityId: id },
+                });
+            }
             res.json({ message: 'Request rejected' });
         }
     } catch (e: any) {
@@ -3305,7 +3571,7 @@ app.patch('/api/communities/:id/members/:userId', authenticateToken, async (req:
 });
 
 
-// Add Community to Organization (enforces single-organization membership)
+// Add Community to Organization (enforces single-organization membership & notifies community members)
 app.patch('/api/orgs/:orgId/communities/:commId', authenticateToken, async (req: any, res: any) => {
     try {
         const { orgId, commId } = req.params;
@@ -3314,7 +3580,13 @@ app.patch('/api/orgs/:orgId/communities/:commId', authenticateToken, async (req:
         });
         if (!isAdmin) return res.status(403).json({ error: 'Only org admins can add communities' });
 
-        const existingComm = await prisma.community.findUnique({ where: { id: commId } });
+        const [org, existingComm] = await Promise.all([
+            prisma.organization.findUnique({ where: { id: orgId } }),
+            prisma.community.findUnique({
+                where: { id: commId },
+                include: { members: { where: { role: { not: 'PENDING' } }, select: { userId: true } } },
+            }),
+        ]);
         if (!existingComm) return res.status(404).json({ error: 'Community not found' });
         if (existingComm.organizationId && existingComm.organizationId !== orgId) {
             return res.status(409).json({
@@ -3326,6 +3598,22 @@ app.patch('/api/orgs/:orgId/communities/:commId', authenticateToken, async (req:
             where: { id: commId },
             data: { organizationId: orgId }
         });
+
+        await Promise.allSettled(
+            (existingComm.members || [])
+                .filter((m: any) => m.userId !== req.user.id)
+                .map((m: any) =>
+                    notifyUserAction({
+                        userId: m.userId,
+                        title: 'Added to Organization',
+                        message: `Your community "${existingComm.name}" was added to organization "${org?.name || 'Organization'}".`,
+                        type: 'ORG_UPDATED',
+                        url: '/account/organizations',
+                        payload: { organizationId: orgId, communityId: commId },
+                    })
+                )
+        );
+
         res.json(comm);
     } catch (e: any) {
         res.status(500).json({ error: e.message });
@@ -3341,7 +3629,13 @@ app.delete('/api/orgs/:orgId/communities/:commId', authenticateToken, async (req
         });
         if (!isAdmin) return res.status(403).json({ error: 'Only org admins can remove communities' });
 
-        const existingComm = await prisma.community.findUnique({ where: { id: commId } });
+        const [org, existingComm] = await Promise.all([
+            prisma.organization.findUnique({ where: { id: orgId } }),
+            prisma.community.findUnique({
+                where: { id: commId },
+                include: { members: { where: { role: { not: 'PENDING' } }, select: { userId: true } } },
+            }),
+        ]);
         if (!existingComm) return res.status(404).json({ error: 'Community not found' });
         if (existingComm.organizationId !== orgId) {
             return res.status(400).json({ error: 'Community is not in this organization' });
@@ -3351,6 +3645,22 @@ app.delete('/api/orgs/:orgId/communities/:commId', authenticateToken, async (req
             where: { id: commId },
             data: { organizationId: null }
         });
+
+        await Promise.allSettled(
+            (existingComm.members || [])
+                .filter((m: any) => m.userId !== req.user.id)
+                .map((m: any) =>
+                    notifyUserAction({
+                        userId: m.userId,
+                        title: 'Organization Updated',
+                        message: `Community "${existingComm.name}" was removed from organization "${org?.name || 'Organization'}".`,
+                        type: 'ORG_UPDATED',
+                        url: '/account/organizations',
+                        payload: { organizationId: orgId, communityId: commId },
+                    })
+                )
+        );
+
         res.json(comm);
     } catch (e: any) {
         res.status(500).json({ error: e.message });
@@ -3480,6 +3790,29 @@ app.post('/api/conversations/:id/messages', authenticateToken, async (req: any, 
             include: { sender: { select: { id: true, name: true } } }
         });
         await prisma.conversation.update({ where: { id }, data: { updatedAt: new Date() } });
+
+        const otherUserId = conv.initiatorId === userId ? conv.recipientId : conv.initiatorId;
+        const senderName = message.sender?.name || 'Someone';
+        wsBroadcastToUser(otherUserId, {
+            type: 'CHAT_MESSAGE',
+            conversationId: id,
+            messageId: message.id,
+            content,
+            senderId: userId,
+            senderName,
+            createdAt: message.createdAt,
+            delivered: Boolean(wsClients.get(otherUserId)?.size),
+            read: false,
+        });
+        await notifyUserAction({
+            userId: otherUserId,
+            title: `New message from ${senderName}`,
+            message: String(content || '').length > 100 ? String(content).slice(0, 97) + '...' : String(content || ''),
+            type: 'CHAT_MESSAGE',
+            url: `/chat/${id}`,
+            payload: { conversationId: id, senderId: userId, senderName },
+        });
+
         res.json(message);
     } catch (e: any) { res.status(500).json({ error: e.message }); }
 });

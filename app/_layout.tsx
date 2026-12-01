@@ -16,7 +16,8 @@ import { AuthProvider, useAuth } from '../contexts/AuthContext';
 import { CallProvider } from '../contexts/CallContext';
 import { ThemeProvider, useTheme } from '../contexts/ThemeContext';
 import chatService from '../services/chatService';
-import { registerForPushNotificationsAsync } from '../utils/pushNotifications';
+import callNotificationBridge from '../utils/callNotificationBridge';
+import { registerForPushNotificationsAsync, registerPushTokensAsync } from '../utils/pushNotifications';
 import soundEffects from '../utils/soundEffects';
 
 // Configure foreground notification handler
@@ -138,16 +139,20 @@ function RootLayoutContent() {
   // Sync push token & current GPS whenever authToken changes or app resumes foreground
   const syncPushTokenAndLocation = useCallback(async (tokenStr: string) => {
     try {
-      const freshToken = await registerForPushNotificationsAsync();
-      let pushToken = freshToken || expoPushToken || (await AsyncStorage.getItem('expoPushToken')) || '';
-      if (freshToken && freshToken !== expoPushToken) {
-        setExpoPushToken(freshToken);
-        await AsyncStorage.setItem('expoPushToken', freshToken);
+      const { expoToken: freshExpoToken, deviceToken: freshDeviceToken } = await registerPushTokensAsync();
+      let pushToken = freshExpoToken || expoPushToken || (await AsyncStorage.getItem('expoPushToken')) || '';
+      let devicePushToken = freshDeviceToken || (await AsyncStorage.getItem('fcmDeviceToken')) || '';
+      if (freshExpoToken && freshExpoToken !== expoPushToken) {
+        setExpoPushToken(freshExpoToken);
+        await AsyncStorage.setItem('expoPushToken', freshExpoToken);
+      }
+      if (freshDeviceToken) {
+        await AsyncStorage.setItem('fcmDeviceToken', freshDeviceToken);
       }
 
       const { latitude, longitude } = await fetchCurrentCoords();
 
-      if (pushToken || (latitude !== undefined && longitude !== undefined)) {
+      if (pushToken || devicePushToken || (latitude !== undefined && longitude !== undefined)) {
         await fetch(`${API_URL}/auth/update-push-token`, {
           method: 'POST',
           headers: {
@@ -156,6 +161,7 @@ function RootLayoutContent() {
           },
           body: JSON.stringify({
             ...(pushToken ? { pushToken } : {}),
+            ...(devicePushToken ? { devicePushToken } : {}),
             ...(latitude !== undefined && longitude !== undefined ? { latitude, longitude } : {}),
           }),
         });
@@ -166,12 +172,14 @@ function RootLayoutContent() {
     }
   }, [expoPushToken, fetchCurrentCoords]);
 
-  // Connect WebSocket & sync token + location when authenticated
+  // Connect WebSocket, sync native call auth, & sync token + location when authenticated
   useEffect(() => {
     if (!authToken) {
       chatService.disconnect();
+      callNotificationBridge.clearAuthContext();
       return;
     }
+    callNotificationBridge.saveAuthContext(API_URL, authToken);
     chatService.connect();
     syncPushTokenAndLocation(authToken);
 

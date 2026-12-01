@@ -90,6 +90,9 @@ export default function CallScreenWeb() {
         };
 
         pc.ontrack = (e) => {
+            if (e.streams?.[0]) {
+                webrtcSession.updateRemoteStream(conversationId, e.streams[0]);
+            }
             if (typeof document !== 'undefined') {
                 let audio = document.getElementById('findmything-call-audio') as HTMLAudioElement;
                 if (!audio) {
@@ -132,6 +135,20 @@ export default function CallScreenWeb() {
         if (existingSession && activeCall?.conversationId === conversationId && (activeCall.status === 'active' || activeCall.status === 'connecting')) {
             pcRef.current = existingSession.pc;
             localStreamRef.current = existingSession.localStream;
+            if (existingSession.remoteStream && typeof document !== 'undefined') {
+                let audio = document.getElementById('findmything-call-audio') as HTMLAudioElement;
+                if (!audio) {
+                    audio = document.createElement('audio');
+                    audio.id = 'findmything-call-audio';
+                    audio.autoplay = true;
+                    (audio as any).playsInline = true;
+                    document.body.appendChild(audio);
+                }
+                if (audio.srcObject !== existingSession.remoteStream) {
+                    audio.srcObject = existingSession.remoteStream;
+                }
+                audio.play().catch(() => {});
+            }
             setCallState(activeCall.status);
             setMuted(activeCall.muted);
             return;

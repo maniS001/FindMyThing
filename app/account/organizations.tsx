@@ -13,7 +13,7 @@ import { showAlert } from '../../utils/alert';
 
 export default function OrganizationsScreen() {
     const { colors } = useTheme();
-    const { token } = useAuth();
+    const { token, user } = useAuth();
     const router = useRouter();
 
     const [orgs, setOrgs] = useState<any[]>([]);
@@ -32,12 +32,14 @@ export default function OrganizationsScreen() {
 
     useFocusEffect(
         useCallback(() => {
+            if (!token) return;
             fetchOrgs();
             fetchMyComms();
-        }, [])
+        }, [token])
     );
 
     const fetchOrgs = async () => {
+        if (!token) return;
         setLoading(true);
         try {
             const res = await fetch(`${API_URL}/users/me/orgs`, {
@@ -55,6 +57,7 @@ export default function OrganizationsScreen() {
     };
 
     const fetchMyComms = async () => {
+        if (!token) return;
         try {
             const res = await fetch(`${API_URL}/users/me/communities`, {
                 headers: { Authorization: `Bearer ${token}` }
@@ -143,51 +146,74 @@ export default function OrganizationsScreen() {
         );
     };
 
-    // Communities not yet in any org (or in this specific org)
-    const eligibleComms = myComms.filter(c => !c.organizationId);
+    // Approved communities I belong to (unlinked vs already linked to an org)
+    const approvedMyComms = myComms.filter(c => {
+        if (!user?.id || !Array.isArray(c.members)) return true;
+        const m = c.members.find((mem: any) => mem.userId === user.id);
+        return !m || m.role !== 'PENDING';
+    });
+    const eligibleComms = approvedMyComms.filter(c => !c.organizationId);
+    const linkedElsewhereComms = approvedMyComms.filter(c => Boolean(c.organizationId));
 
-    const renderOrg = ({ item }: { item: any }) => (
-        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-            <View style={styles.cardHeader}>
-                <FileText size={22} color={colors.primary} />
-                <View style={{ marginLeft: 12, flex: 1 }}>
-                    <Text style={[styles.orgName, { color: colors.text }]}>{item.name}</Text>
-                    <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-                        {item.communities?.length || 0} communities
-                    </Text>
-                </View>
-                <TouchableOpacity
-                    style={[styles.iconBtn, { backgroundColor: colors.primary + '15' }]}
-                    onPress={() => { setSelectedOrgId(item.id); setAddCommModalVisible(true); }}
-                >
-                    <Plus size={16} color={colors.primary} />
-                </TouchableOpacity>
-            </View>
-            {item.communities?.length > 0 && (
-                <View style={{ marginTop: 10, gap: 6 }}>
-                    {item.communities.map((c: any) => (
-                        <View key={c.id} style={[styles.commChip, { backgroundColor: colors.background, borderColor: colors.border }]}>
-                            <TouchableOpacity
-                                style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}
-                                onPress={() => router.push(`/account/community/${c.id}` as any)}
-                            >
-                                <Users size={12} color={colors.primary} />
-                                <Text style={{ color: colors.text, fontSize: 13, fontWeight: '500', marginLeft: 6, flex: 1 }}>{c.name}</Text>
-                                <ChevronRight size={14} color={colors.textSecondary} />
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                                onPress={() => handleRemoveCommunity(item.id, c.id, c.name)}
-                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                                style={{ paddingLeft: 10, marginLeft: 6, borderLeftWidth: 1, borderLeftColor: colors.border }}
-                            >
-                                <X size={14} color={colors.error || '#EF4444'} />
-                            </TouchableOpacity>
+    const renderOrg = ({ item }: { item: any }) => {
+        const isOrgAdmin = item.isAdmin !== undefined
+            ? Boolean(item.isAdmin)
+            : (Array.isArray(item.admins) ? item.admins.some((a: any) => a.userId === user?.id) : true);
+
+        return (
+            <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <View style={styles.cardHeader}>
+                    <FileText size={22} color={colors.primary} />
+                    <View style={{ marginLeft: 12, flex: 1 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                            <Text style={[styles.orgName, { color: colors.text }]}>{item.name}</Text>
+                            <View style={{ backgroundColor: isOrgAdmin ? colors.primary + '18' : colors.border, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8 }}>
+                                <Text style={{ fontSize: 10, fontWeight: '700', color: isOrgAdmin ? colors.primary : colors.textSecondary }}>
+                                    {isOrgAdmin ? 'ADMIN' : 'MEMBER'}
+                                </Text>
+                            </View>
                         </View>
-                    ))}
+                        <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
+                            {item.communities?.length || 0} communities
+                        </Text>
+                    </View>
+                    {isOrgAdmin && (
+                        <TouchableOpacity
+                            style={[styles.iconBtn, { backgroundColor: colors.primary + '15' }]}
+                            onPress={() => { fetchMyComms(); setSelectedOrgId(item.id); setAddCommModalVisible(true); }}
+                        >
+                            <Plus size={16} color={colors.primary} />
+                        </TouchableOpacity>
+                    )}
                 </View>
-            )}
-        </View>
-    );
+                {item.communities?.length > 0 && (
+                    <View style={{ marginTop: 10, gap: 6 }}>
+                        {item.communities.map((c: any) => (
+                            <View key={c.id} style={[styles.commChip, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                                <TouchableOpacity
+                                    style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}
+                                    onPress={() => router.push(`/account/community/${c.id}` as any)}
+                                >
+                                    <Users size={12} color={colors.primary} />
+                                    <Text style={{ color: colors.text, fontSize: 13, fontWeight: '500', marginLeft: 6, flex: 1 }}>{c.name}</Text>
+                                    <ChevronRight size={14} color={colors.textSecondary} />
+                                </TouchableOpacity>
+                                {isOrgAdmin && (
+                                    <TouchableOpacity
+                                        onPress={() => handleRemoveCommunity(item.id, c.id, c.name)}
+                                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                        style={{ paddingLeft: 10, marginLeft: 6, borderLeftWidth: 1, borderLeftColor: colors.border }}
+                                    >
+                                        <X size={14} color={colors.error || '#EF4444'} />
+                                    </TouchableOpacity>
+                                )}
+                            </View>
+                        ))}
+                    </View>
+                )}
+            </View>
+        );
+    };
 
     return (
         <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
@@ -243,8 +269,8 @@ export default function OrganizationsScreen() {
                             Select one of your communities to add to this organization.
                         </Text>
                         {eligibleComms.length === 0 ? (
-                            <Text style={{ color: colors.textSecondary, textAlign: 'center', padding: 20 }}>
-                                No available communities. All your communities are already in an organization, or you haven't created any yet.
+                            <Text style={{ color: colors.textSecondary, textAlign: 'center', padding: 16 }}>
+                                No unassigned communities available. Each community can belong to one organization at a time.
                             </Text>
                         ) : (
                             eligibleComms.map(c => (
@@ -259,6 +285,24 @@ export default function OrganizationsScreen() {
                                     {addingComm && <ActivityIndicator size="small" color={colors.primary} />}
                                 </TouchableOpacity>
                             ))
+                        )}
+                        {linkedElsewhereComms.length > 0 && (
+                            <View style={{ marginTop: 8, gap: 6 }}>
+                                <Text style={{ fontSize: 12, fontWeight: '600', color: colors.textSecondary }}>
+                                    Already Assigned to an Organization:
+                                </Text>
+                                {linkedElsewhereComms.map(c => (
+                                    <View
+                                        key={c.id}
+                                        style={[styles.commOption, { borderColor: colors.border, backgroundColor: colors.background, opacity: 0.6, marginBottom: 2 }]}
+                                    >
+                                        <Users size={15} color={colors.textSecondary} />
+                                        <Text style={[styles.commOptionText, { color: colors.textSecondary }]}>
+                                            {c.name} {c.organization?.name ? `(${c.organization.name})` : ''}
+                                        </Text>
+                                    </View>
+                                ))}
+                            </View>
                         )}
                         <TouchableOpacity style={[styles.btn, { backgroundColor: colors.border, marginTop: 12 }]} onPress={() => setAddCommModalVisible(false)}>
                             <Text style={{ color: colors.text, textAlign: 'center' }}>Close</Text>

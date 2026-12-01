@@ -181,16 +181,33 @@ export default function NotificationsScreen() {
             }
         };
 
+        const handleOpenUrl = () => {
+            if (payload.communityId) {
+                router.push(
+                    item.type === 'JOIN_REQUEST'
+                        ? ('/account/communities' as never)
+                        : (`/account/community/${payload.communityId}` as never)
+                );
+            } else if (payload.organizationId) {
+                router.push('/account/organizations' as never);
+            } else if (payload.itemId) {
+                router.push(`/victim/claim/${payload.itemId}` as never);
+            } else if (payload.url) {
+                router.push(payload.url as never);
+            }
+        };
+
         // Determine notification type for founder notifications
         const isFounderNotification = item.type === 'COMPLAINT_CLOSED' ||
             item.type === 'COMPLAINT_REOPENED' ||
             item.type === 'ITEM_RECOVERED';
 
         const getIconColor = () => {
-            if (item.type === 'ITEM_RECOVERED' || isResolved) return '#10B981';
-            if (item.type === 'COMPLAINT_CLOSED') return '#F59E0B';
-            if (item.type === 'COMPLAINT_REOPENED') return colors.primary;
+            if (item.type === 'ITEM_RECOVERED' || item.type === 'COMMUNITY_ADDED' || isResolved) return '#10B981';
+            if (item.type === 'COMPLAINT_CLOSED' || item.type === 'JOIN_REQUEST') return '#F59E0B';
+            if (item.type === 'COMPLAINT_REOPENED' || item.type === 'ORG_UPDATED') return colors.primary;
             if (item.type === 'CHAT_MESSAGE') return '#3B82F6';
+            if (item.type === 'ITEM_CLAIMED') return '#8B5CF6';
             return colors.primary;
         };
 
@@ -198,12 +215,20 @@ export default function NotificationsScreen() {
             switch (item.type) {
                 case 'ITEM_RECOVERED':
                     return { text: '✓ RECOVERED', color: '#10B981' };
+                case 'ITEM_CLAIMED':
+                    return { text: 'CLAIMED', color: '#8B5CF6' };
                 case 'COMPLAINT_CLOSED':
                     return { text: 'CLOSED', color: '#F59E0B' };
                 case 'COMPLAINT_REOPENED':
                     return { text: 'REOPENED', color: colors.primary };
                 case 'CHAT_MESSAGE':
                     return { text: 'MESSAGE', color: '#3B82F6' };
+                case 'COMMUNITY_ADDED':
+                    return { text: 'COMMUNITY', color: '#10B981' };
+                case 'JOIN_REQUEST':
+                    return { text: 'JOIN REQUEST', color: '#F59E0B' };
+                case 'ORG_UPDATED':
+                    return { text: 'ORGANIZATION', color: colors.primary };
                 default:
                     return null;
             }
@@ -233,7 +258,7 @@ export default function NotificationsScreen() {
                         {new Date(item.createdAt).toLocaleDateString()}
                     </Text>
 
-                    {(isClaimRequest || item.type === 'AREA_ALERT' || item.type === 'MATCH_ALERT' || item.type === 'CHAT_MESSAGE') && (
+                    {(isClaimRequest || item.type === 'AREA_ALERT' || item.type === 'MATCH_ALERT' || item.type === 'CHAT_MESSAGE' || item.type === 'COMMUNITY_ADDED' || item.type === 'JOIN_REQUEST' || item.type === 'ORG_UPDATED') && (
                         <View style={styles.actionsContainer}>
                             {isClaimRequest && isResolved ? (
                                 <View style={[styles.recoveredBadge, { backgroundColor: '#10B981' + '20' }]}>
@@ -277,6 +302,15 @@ export default function NotificationsScreen() {
                                     onPress={handleOpenChat}
                                 >
                                     <Text style={styles.claimButtonText}>Open Chat 💬</Text>
+                                </TouchableOpacity>
+                            ) : (item.type === 'COMMUNITY_ADDED' || item.type === 'JOIN_REQUEST' || item.type === 'ORG_UPDATED') ? (
+                                <TouchableOpacity
+                                    style={[styles.claimButton, { backgroundColor: colors.primary, marginTop: 8 }]}
+                                    onPress={handleOpenUrl}
+                                >
+                                    <Text style={styles.claimButtonText}>
+                                        {item.type === 'JOIN_REQUEST' ? 'Review Requests' : item.type === 'ORG_UPDATED' ? 'View Organizations' : 'Open Community'}
+                                    </Text>
                                 </TouchableOpacity>
                             ) : null}
                         </View>
