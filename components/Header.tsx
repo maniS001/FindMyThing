@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { usePathname, useRouter } from 'expo-router';
 import { ArrowLeft, Bell, BookOpen, HelpCircle, Menu, Settings, User, MessageCircle } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
-import { Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Modal, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { API_URL } from '../constants/api';
 import { useTheme } from '../contexts/ThemeContext';
@@ -88,7 +88,18 @@ export default function Header({ forceShow = false }: { forceShow?: boolean } = 
                                     <ArrowLeft size={24} color={colors.headerText} />
                                 </TouchableOpacity>
                             )}
-                            <TouchableOpacity onPress={() => router.dismissAll()} activeOpacity={0.7}>
+                            <TouchableOpacity
+                                onPress={() => {
+                                    try {
+                                        if (router.canDismiss()) {
+                                            router.dismissAll();
+                                        }
+                                    } catch {}
+                                    router.replace('/');
+                                }}
+                                activeOpacity={0.7}
+                                style={Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : undefined}
+                            >
                                 <Text style={[styles.logo, { color: colors.headerText }]}>FindMyThing</Text>
                             </TouchableOpacity>
                         </>

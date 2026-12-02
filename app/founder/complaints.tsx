@@ -7,7 +7,7 @@ import Card from '../../components/Card';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL } from '../../constants/api';
-import { Complaint, getComplaints, searchComplaints } from '../../store';
+import { Complaint, searchComplaints } from '../../store';
 import * as Location from 'expo-location';
 
 export default function ViewComplaints() {
@@ -30,8 +30,9 @@ export default function ViewComplaints() {
     const [comms, setComms] = useState<any[]>([]);
     const [orgs, setOrgs] = useState<any[]>([]);
 
+    const [locationHint, setLocationHint] = useState<string | null>(null);
+
     useEffect(() => {
-        loadComplaints();
         if (token) {
             fetch(`${API_URL}/users/me/communities`, { headers: { Authorization: `Bearer ${token}` } })
                 .then(async r => { if (!r.ok) throw new Error(); return r.json(); })
@@ -42,51 +43,87 @@ export default function ViewComplaints() {
                 .then(d => setOrgs(Array.isArray(d) ? d : []))
                 .catch(() => {});
         }
-    }, []);
+    }, [token]);
+
+    useEffect(() => {
+        handleSearch();
+    }, [token]);
 
     const activeFilterLabel = () => {
         if (filterType === 'COMMUNITY' && selectedCommunity) return `👥 ${selectedCommunity.name}`;
         if (filterType === 'ORGANIZATION' && selectedOrg) return `🏢 ${selectedOrg.name}`;
-        return `📍 ${filterRadius} km radius`;
+        return filterRadius === 'All' ? '📍 All locations' : `📍 ${filterRadius} km radius`;
     };
 
-    const loadComplaints = async () => {
-        setLoading(true);
+    const getDeviceCoords = async (): Promise<{ lat?: number; lng?: number }> => {
         try {
-            const allComplaints = await getComplaints();
-            setComplaints(allComplaints);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const handleSearch = async () => {
-        setLoading(true);
-        try {
-            if (!searchQuery.trim() && filterType === 'RADIUS') {
-                loadComplaints();
-                return;
-            }
-            let lat, lng, radiusNum;
-            if (filterType === 'RADIUS' && filterRadius !== 'All') {
-                try {
-                    const { status } = await Location.requestForegroundPermissionsAsync();
-                    if (status === 'granted') {
-                        let loc = await Location.getLastKnownPositionAsync({});
-                        if (!loc) loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-                        if (loc) {
-                            lat = loc.coords.latitude;
-                            lng = loc.coords.longitude;
-                            radiusNum = parseFloat(filterRadius);
-                        }
+            if (Platform.OS === 'web') {
+                if (typeof navigator !== 'undefined' && navigator.geolocation) {
+                    const pos = await new Promise<GeolocationPosition | null>((resolve) => {
+                        navigator.geolocation.getCurrentPosition(
+                            (p) => resolve(p),
+                            () => resolve(null),
+                            { enableHighAccuracy: false, timeout: 6000, maximumAge: 60000 }
+                        );
+                    });
+                    if (pos) {
+                        return { lat: pos.coords.latitude, lng: pos.coords.longitude };
                     }
-                } catch(e) {}
+                }
+                return {};
             }
+
+            const { status } = await Location.requestForegroundPermissionsAsync();
+            if (status === 'granted') {
+                let loc = null;
+                try {
+                    loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+                } catch {
+                    loc = await Location.getLastKnownPositionAsync({});
+                }
+                if (loc) {
+                    return { lat: loc.coords.latitude, lng: loc.coords.longitude };
+                }
+            }
+        } catch {}
+        return {};
+    };
+
+    const handleSearch = async (overrides?: {
+        type?: 'RADIUS' | 'COMMUNITY' | 'ORGANIZATION';
+        radius?: string;
+        community?: any;
+        org?: any;
+    }) => {
+        const activeType = overrides?.type ?? filterType;
+        const activeRadius = overrides?.radius ?? filterRadius;
+        const activeCommunity = overrides?.community !== undefined ? overrides.community : selectedCommunity;
+        const activeOrg = overrides?.org !== undefined ? overrides.org : selectedOrg;
+
+        setLoading(true);
+        setLocationHint(null);
+        try {
+            let lat: number | undefined;
+            let lng: number | undefined;
+            let radiusNum: number | undefined;
+
+            if (activeType === 'RADIUS' && activeRadius !== 'All') {
+                radiusNum = parseFloat(activeRadius);
+                const coords = await getDeviceCoords();
+                lat = coords.lat;
+                lng = coords.lng;
+                if (lat === undefined || lng === undefined) {
+                    setLocationHint('Using saved account location because live GPS is unavailable.');
+                }
+            }
+
             const results = await searchComplaints(
                 searchQuery,
-                filterType === 'COMMUNITY' ? selectedCommunity?.id : undefined,
-                filterType === 'ORGANIZATION' ? selectedOrg?.id : undefined,
-                lat, lng, radiusNum
+                activeType === 'COMMUNITY' ? activeCommunity?.id : undefined,
+                activeType === 'ORGANIZATION' ? activeOrg?.id : undefined,
+                lat,
+                lng,
+                radiusNum
             );
             setComplaints(results);
         } finally {
@@ -197,8 +234,14 @@ export default function ViewComplaints() {
                                 placeholderTextColor={colors.textSecondary}
                                 value={searchQuery}
                                 onChangeText={setSearchQuery}
-                                onSubmitEditing={handleSearch}
+                                onSubmitEditing={() => handleSearch()}
                             />
+                            <TouchableOpacity
+                                onPress={() => handleSearch()}
+                                style={[styles.searchButton, { backgroundColor: colors.primary }]}
+                            >
+                                <Search size={20} color="#FFFFFF" />
+                            </TouchableOpacity>
                         </View>
 
                         {/* Active Filter Pill & Filter Button */}
@@ -213,6 +256,9 @@ export default function ViewComplaints() {
                                 <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '600' }}>{activeFilterLabel()}</Text>
                             </View>
                         </View>
+                        {locationHint && filterType === 'RADIUS' && filterRadius !== 'All' && (
+                            <Text style={{ color: colors.textSecondary, fontSize: 11 }}>{locationHint}</Text>
+                        )}
 
                     {/* Expanded Filter Panel */}
                     {showFilters && (
@@ -256,7 +302,11 @@ export default function ViewComplaints() {
                                             <TouchableOpacity
                                                 key={r}
                                                 style={[styles.radiusChip, { borderColor: filterRadius === r ? colors.primary : colors.border, backgroundColor: filterRadius === r ? colors.primary : 'transparent' }]}
-                                                onPress={() => setFilterRadius(r)}
+                                                onPress={() => {
+                                                    setFilterRadius(r);
+                                                    setShowFilters(false);
+                                                    handleSearch({ type: 'RADIUS', radius: r });
+                                                }}
                                             >
                                                 <Text style={{ color: filterRadius === r ? 'white' : colors.text, fontWeight: '600', fontSize: 13 }}>{r === 'All' ? 'All' : r + ' km'}</Text>
                                             </TouchableOpacity>

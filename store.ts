@@ -289,10 +289,10 @@ export const getComplaints = async (lat?: number, lng?: number, radius?: number)
     try {
         const token = await AsyncStorage.getItem('token');
         const headers: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
-                const params = new URLSearchParams();
-        if (lat) params.append('lat', lat.toString());
-        if (lng) params.append('lng', lng.toString());
-        if (radius) params.append('radius', radius.toString());
+        const params = new URLSearchParams();
+        if (lat !== undefined && !Number.isNaN(lat)) params.append('lat', lat.toString());
+        if (lng !== undefined && !Number.isNaN(lng)) params.append('lng', lng.toString());
+        if (radius !== undefined && !Number.isNaN(radius)) params.append('radius', radius.toString());
         const qs = params.toString() ? `?${params.toString()}` : '';
         const response = await fetch(`${API_URL}/complaints${qs}`, { headers });
         if (!response.ok) throw new Error('Failed to fetch complaints');
@@ -306,15 +306,16 @@ export const getComplaints = async (lat?: number, lng?: number, radius?: number)
 export const searchComplaints = async (query: string, communityId?: string, orgId?: string, lat?: number, lng?: number, radius?: number): Promise<Complaint[]> => {
     try {
         const params = new URLSearchParams();
-        if (query) params.append('query', query);
+        if (query && query.trim()) params.append('query', query.trim());
         if (communityId) params.append('communityId', communityId);
         if (orgId) params.append('orgId', orgId);
-        if (lat) params.append('lat', lat.toString());
-        if (lng) params.append('lng', lng.toString());
-        if (radius) params.append('radius', radius.toString());
+        if (lat !== undefined && !Number.isNaN(lat)) params.append('lat', lat.toString());
+        if (lng !== undefined && !Number.isNaN(lng)) params.append('lng', lng.toString());
+        if (radius !== undefined && !Number.isNaN(radius)) params.append('radius', radius.toString());
         const token = await AsyncStorage.getItem('token');
         const headers: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
-        const response = await fetch(`${API_URL}/complaints?${params.toString()}`, { headers });
+        const qs = params.toString() ? `?${params.toString()}` : '';
+        const response = await fetch(`${API_URL}/complaints${qs}`, { headers });
         if (!response.ok) throw new Error('Failed to search complaints');
         return await response.json();
     } catch (error) {

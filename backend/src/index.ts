@@ -2561,18 +2561,32 @@ app.get('/api/complaints', async (req, res) => {
         });
 
         // Apply radius filter if provided and not filtering by community/org
-        if (lat && lng && radius && !communityId && !orgId) {
-            const userLat = parseFloat(String(lat));
-            const userLng = parseFloat(String(lng));
+        if (radius !== undefined && !communityId && !orgId) {
             const searchRadius = parseFloat(String(radius));
-            
-            complaints = complaints.filter(complaint => {
-                if (complaint.latitude && complaint.longitude) {
-                    const distance = calculateDistance(userLat, userLng, complaint.latitude, complaint.longitude);
-                    return distance <= searchRadius;
-                }
-                return true; // Keep if no coordinates available
-            });
+            const rawLat = lat !== undefined ? parseFloat(String(lat)) : currentUser?.latitude;
+            const rawLng = lng !== undefined ? parseFloat(String(lng)) : currentUser?.longitude;
+
+            if (
+                Number.isFinite(searchRadius) &&
+                searchRadius > 0 &&
+                typeof rawLat === 'number' &&
+                Number.isFinite(rawLat) &&
+                typeof rawLng === 'number' &&
+                Number.isFinite(rawLng)
+            ) {
+                complaints = complaints.filter((complaint: any) => {
+                    if (
+                        typeof complaint.latitude === 'number' &&
+                        Number.isFinite(complaint.latitude) &&
+                        typeof complaint.longitude === 'number' &&
+                        Number.isFinite(complaint.longitude)
+                    ) {
+                        const distance = calculateDistance(rawLat, rawLng, complaint.latitude, complaint.longitude);
+                        return distance <= searchRadius;
+                    }
+                    return false;
+                });
+            }
         }
 
         const sanitizedComplaints = complaints.map((c: any) => ({
