@@ -18,6 +18,18 @@ export const callNotificationBridge = {
             nativeModule?.dismissIncomingCall?.();
         } catch {}
     },
+    markCallAnswered(callRequestId = '') {
+        try {
+            if (callRequestId) {
+                nativeModule?.markCallAnswered?.(callRequestId);
+            }
+        } catch {}
+    },
+    setLockScreenCallMode(enabled: boolean) {
+        try {
+            nativeModule?.setLockScreenCallMode?.(Boolean(enabled));
+        } catch {}
+    },
     setSpeakerphoneOn(enabled: boolean): boolean {
         try {
             if (nativeModule?.setSpeakerphoneOn) {

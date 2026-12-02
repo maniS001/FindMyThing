@@ -51,6 +51,29 @@ export default function CallScreen() {
     const pendingOfferRef = useRef<any>(null);
     const pendingIceRef = useRef<any[]>([]);
     const activeCallReqIdRef = useRef<string | undefined>(callRequestId);
+    const isAcceptingRef = useRef(false);
+    const hasAcceptedRef = useRef(false);
+    const hasNavigatedBackRef = useRef(false);
+    const exitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const callStateRef = useRef<CallState>(callState);
+    callStateRef.current = callState;
+
+    const navigateOutOfCall = useCallback((delayMs: number) => {
+        if (hasNavigatedBackRef.current) return;
+        if (exitTimerRef.current) clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = setTimeout(() => {
+            exitTimerRef.current = null;
+            if (hasNavigatedBackRef.current) return;
+            hasNavigatedBackRef.current = true;
+            callNotificationBridge.setLockScreenCallMode(false);
+            setActiveCall(null);
+            if (router.canGoBack()) {
+                router.back();
+            } else {
+                router.replace('/');
+            }
+        }, delayMs);
+    }, [router, setActiveCall]);
 
     const startCallerRinging = () => {
         soundEffects.startRingback();
@@ -108,17 +131,17 @@ export default function CallScreen() {
                 setCallState('active');
                 updateCall({ status: 'active' });
             } else if (['disconnected', 'failed', 'closed'].includes(state)) {
-                if (isExplicitlyEnded.current) {
+                if (isExplicitlyEnded.current && !hasNavigatedBackRef.current && !exitTimerRef.current) {
                     cleanup(false);
                     setCallState('ended');
                     updateCall({ status: 'ended' });
-                    setTimeout(() => router.back(), 1500);
+                    navigateOutOfCall(1200);
                 }
             }
         };
 
         return pc;
-    }, [conversationId, updateCall]);
+    }, [conversationId, updateCall, navigateOutOfCall]);
 
     const acceptCall = useCallback(async (incomingOffer: any, bufferedIce: any[] = []) => {
         const offerToUse = incomingOffer || pendingOfferRef.current;
@@ -126,33 +149,68 @@ export default function CallScreen() {
             console.warn('[WebRTC Native] No SDP offer available to accept');
             return;
         }
-        stopRinging();
-        const pc = await setupPC();
-        await pc.setRemoteDescription(new RTCSessionDescription(offerToUse) as any);
-
-        const earlyWsIce = chatService.consumeBufferedIce(conversationId);
-        const iceList = [...(bufferedIce.length > 0 ? bufferedIce : pendingIceRef.current), ...earlyWsIce];
-        for (const cand of iceList) {
-            try {
-                await pc.addIceCandidate(new RTCIceCandidate(cand) as any);
-            } catch {}
+        if (hasAcceptedRef.current || isAcceptingRef.current) {
+            return;
         }
+        isAcceptingRef.current = true;
+        callNotificationBridge.markCallAnswered(activeCallReqIdRef.current || callRequestId || '');
+        callNotificationBridge.dismissIncomingCall();
+        stopRinging();
 
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer as any);
-        chatService.sendCallAnswer(conversationId, answer);
-        setCallState('active');
-        updateCall({ status: 'active' });
-    }, [conversationId, setupPC, updateCall]);
+        try {
+            const pc = await setupPC();
+            await pc.setRemoteDescription(new RTCSessionDescription(offerToUse) as any);
+
+            const earlyWsIce = chatService.consumeBufferedIce(conversationId);
+            const iceList = [...(bufferedIce.length > 0 ? bufferedIce : pendingIceRef.current), ...earlyWsIce];
+            for (const cand of iceList) {
+                try {
+                    await pc.addIceCandidate(new RTCIceCandidate(cand) as any);
+                } catch {}
+            }
+
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer as any);
+            hasAcceptedRef.current = true;
+            chatService.sendCallAnswer(conversationId, answer);
+            const reqId = activeCallReqIdRef.current || callRequestId;
+            if (reqId) {
+                AsyncStorage.getItem('token').then((tok) => {
+                    if (tok) {
+                        fetch(`${API_URL}/calls/${reqId}/accept`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
+                            body: JSON.stringify({ sdp: answer }),
+                        }).catch(() => {});
+                    }
+                }).catch(() => {});
+            }
+            setCallState('active');
+            updateCall({ status: 'active' });
+        } catch (err) {
+            console.warn('[WebRTC Native] acceptCall error:', err);
+        } finally {
+            isAcceptingRef.current = false;
+        }
+    }, [conversationId, callRequestId, setupPC, updateCall]);
 
     useEffect(() => {
         const existingSession = webrtcSession.getSession(conversationId);
         if (existingSession && activeCall?.conversationId === conversationId && (activeCall.status === 'active' || activeCall.status === 'connecting')) {
             pcRef.current = existingSession.pc;
             localStreamRef.current = existingSession.localStream;
+            if (existingSession.callRequestId && !activeCallReqIdRef.current) {
+                activeCallReqIdRef.current = existingSession.callRequestId;
+            }
             setCallState(activeCall.status);
             setMuted(activeCall.muted);
             return;
+        }
+
+        callNotificationBridge.setLockScreenCallMode(true);
+        if (!initiator && autoAccept === 'true') {
+            callNotificationBridge.markCallAnswered(callRequestId || '');
+            callNotificationBridge.dismissIncomingCall();
         }
 
         setActiveCall({
@@ -165,6 +223,8 @@ export default function CallScreen() {
             incomingSdp,
             callRequestId: activeCallReqIdRef.current,
         });
+
+        let cancelled = false;
 
         if (initiator) {
             (async () => {
@@ -189,13 +249,29 @@ export default function CallScreen() {
                 (async () => {
                     try {
                         chatService.connect();
-                        const token = await AsyncStorage.getItem('token');
-                        if (!token) return;
-                        const res = await fetch(`${API_URL}/calls/conversation/${conversationId}/pending`, {
-                            headers: { Authorization: `Bearer ${token}` },
-                        });
-                        if (!res.ok) return;
+                        let token: string | null = null;
+                        for (let attempt = 0; attempt < 4 && !token && !cancelled; attempt++) {
+                            token = await AsyncStorage.getItem('token');
+                            if (!token) await new Promise(r => setTimeout(r, 350));
+                        }
+                        if (!token || cancelled) return;
+
+                        const reqIdParam = activeCallReqIdRef.current ? `?callRequestId=${encodeURIComponent(activeCallReqIdRef.current)}` : '';
+                        let res: Response | null = null;
+                        for (let attempt = 0; attempt < 3 && !cancelled; attempt++) {
+                            try {
+                                res = await fetch(`${API_URL}/calls/conversation/${conversationId}/pending${reqIdParam}`, {
+                                    headers: { Authorization: `Bearer ${token}` },
+                                });
+                                if (res.ok) break;
+                            } catch {}
+                            if (attempt < 2) await new Promise(r => setTimeout(r, 600));
+                        }
+                        if (!res || !res.ok || cancelled) return;
+
                         const data = await res.json();
+                        if (cancelled) return;
+
                         if (data?.call?.sdp) {
                             activeCallReqIdRef.current = data.call.callRequestId;
                             callNotificationBridge.dismissIncomingCall();
@@ -214,13 +290,10 @@ export default function CallScreen() {
                                 setCallState('ringing');
                                 soundEffects.startRingtone();
                             }
-                        } else {
+                        } else if (!hasAcceptedRef.current && !isAcceptingRef.current && !webrtcSession.getSession(conversationId) && callStateRef.current !== 'active') {
                             setCallState('ended');
                             updateCall({ status: 'ended' });
-                            setTimeout(() => {
-                                setActiveCall(null);
-                                router.back();
-                            }, 1500);
+                            navigateOutOfCall(1500);
                         }
                     } catch (e) {
                         console.error('[WebRTC Native] Recovery from notification failed:', e);
@@ -230,14 +303,33 @@ export default function CallScreen() {
         }
 
         return () => {
+            cancelled = true;
+            if (exitTimerRef.current) {
+                clearTimeout(exitTimerRef.current);
+                exitTimerRef.current = null;
+            }
             stopRinging();
             if (isExplicitlyEnded.current) {
+                callNotificationBridge.setLockScreenCallMode(false);
                 cleanup(true);
             }
         };
     }, []);
 
     useEffect(() => {
+        if (!initiator && autoAccept === 'true' && pendingOfferRef.current && !hasAcceptedRef.current && !isAcceptingRef.current) {
+            acceptCall(pendingOfferRef.current, pendingIceRef.current);
+        }
+    }, [autoAccept, initiator, acceptCall]);
+
+    useEffect(() => {
+        const handleOfferAck = (payload: WSPayload) => {
+            if (payload.conversationId === conversationId && payload.callRequestId && !activeCallReqIdRef.current) {
+                activeCallReqIdRef.current = payload.callRequestId;
+                updateCall({ callRequestId: payload.callRequestId });
+            }
+        };
+
         const handleAnswer = async (payload: WSPayload) => {
             if (payload.conversationId !== conversationId) return;
             await pcRef.current?.setRemoteDescription(new RTCSessionDescription(payload.sdp) as any);
@@ -262,10 +354,7 @@ export default function CallScreen() {
             cleanup(false);
             setCallState('ended');
             updateCall({ status: 'ended' });
-            setTimeout(() => {
-                setActiveCall(null);
-                router.back();
-            }, 1200);
+            navigateOutOfCall(1000);
         };
 
         const handleRejected = (payload: WSPayload) => {
@@ -275,27 +364,27 @@ export default function CallScreen() {
             cleanup(false);
             setCallState('rejected');
             updateCall({ status: 'rejected' });
-            setTimeout(() => {
-                setActiveCall(null);
-                router.back();
-            }, 1200);
+            navigateOutOfCall(1000);
         };
 
+        chatService.on('CALL_OFFER_ACK', handleOfferAck);
         chatService.on('CALL_ANSWER', handleAnswer);
         chatService.on('ICE_CANDIDATE', handleIce);
         chatService.on('CALL_ENDED', handleEnded);
         chatService.on('CALL_REJECTED', handleRejected);
 
         return () => {
+            chatService.off('CALL_OFFER_ACK', handleOfferAck);
             chatService.off('CALL_ANSWER', handleAnswer);
             chatService.off('ICE_CANDIDATE', handleIce);
             chatService.off('CALL_ENDED', handleEnded);
             chatService.off('CALL_REJECTED', handleRejected);
         };
-    }, [conversationId, updateCall, setActiveCall]);
+    }, [conversationId, updateCall, navigateOutOfCall]);
 
     const handleEndCall = useCallback(async () => {
         isExplicitlyEnded.current = true;
+        callNotificationBridge.markCallAnswered(activeCallReqIdRef.current || '');
         chatService.endCall(conversationId);
         if (activeCallReqIdRef.current) {
             try {
@@ -311,14 +400,12 @@ export default function CallScreen() {
         cleanup(true);
         setCallState('ended');
         updateCall({ status: 'ended' });
-        setTimeout(() => {
-            setActiveCall(null);
-            router.back();
-        }, 800);
-    }, [conversationId, updateCall, setActiveCall]);
+        navigateOutOfCall(800);
+    }, [conversationId, updateCall, navigateOutOfCall]);
 
     const handleRejectCall = useCallback(async () => {
         isExplicitlyEnded.current = true;
+        callNotificationBridge.markCallAnswered(activeCallReqIdRef.current || '');
         chatService.rejectCall(conversationId);
         if (activeCallReqIdRef.current) {
             try {
@@ -334,11 +421,8 @@ export default function CallScreen() {
         cleanup(true);
         setCallState('rejected');
         updateCall({ status: 'rejected' });
-        setTimeout(() => {
-            setActiveCall(null);
-            router.back();
-        }, 800);
-    }, [conversationId, updateCall, setActiveCall]);
+        navigateOutOfCall(800);
+    }, [conversationId, updateCall, navigateOutOfCall]);
 
     const toggleMute = useCallback(() => {
         const stream = localStreamRef.current;
@@ -382,7 +466,13 @@ export default function CallScreen() {
             <View style={styles.headerBar}>
                 <TouchableOpacity
                     style={styles.minimizeBtn}
-                    onPress={() => router.back()}
+                    onPress={() => {
+                        if (router.canGoBack()) {
+                            router.back();
+                        } else {
+                            router.replace('/');
+                        }
+                    }}
                     activeOpacity={0.7}
                 >
                     <ChevronDown size={28} color="#FFF" />

@@ -3,6 +3,7 @@ package com.manikandan.findmything.calls
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.manikandan.findmything.MainActivity
 
 class CallNotificationModule(private val reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext) {
@@ -22,6 +23,16 @@ class CallNotificationModule(private val reactContext: ReactApplicationContext) 
     @ReactMethod
     fun dismissIncomingCall() {
         CallNotificationHelper.dismissIncomingCall(reactContext)
+    }
+
+    @ReactMethod
+    fun markCallAnswered(callRequestId: String) {
+        CallNotificationHelper.markCallAnswered(callRequestId)
+    }
+
+    @ReactMethod
+    fun setLockScreenCallMode(enabled: Boolean) {
+        (reactContext.currentActivity as? MainActivity)?.applyLockScreenCallFlags(enabled)
     }
 
     @ReactMethod

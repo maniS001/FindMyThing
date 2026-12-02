@@ -43,6 +43,9 @@ class CallFirebaseMessagingService : ExpoFirebaseMessagingService() {
 
             "CALL_CANCELLED", "CALL_ENDED", "CALL_REJECTED" -> {
                 CallNotificationHelper.dismissIncomingCall(this)
+                if (eventType == "CALL_ENDED") {
+                    CallNotificationHelper.dismissOngoingCall(this)
+                }
                 return
             }
         }
@@ -55,7 +58,7 @@ class CallFirebaseMessagingService : ExpoFirebaseMessagingService() {
                 ?: payloadObj?.optString("url", "")
                 ?: "/notifications"
             val channelId = data["channelId"]
-            CallNotificationHelper.showStandardNotification(this, title, message, urlPath, channelId)
+            CallNotificationHelper.showStandardNotification(this, title, message, urlPath, channelId, eventType)
             return
         }
 

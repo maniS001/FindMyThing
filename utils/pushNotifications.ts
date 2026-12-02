@@ -31,6 +31,25 @@ export async function registerPushTokensAsync(): Promise<PushTokenBundle> {
             lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
         });
 
+        await Notifications.setNotificationChannelAsync('alerts_v3', {
+            name: 'Messages & Match Alerts',
+            importance: Notifications.AndroidImportance.MAX,
+            vibrationPattern: [0, 250, 150, 250],
+            lightColor: '#1E3A8A',
+            sound: 'default',
+            bypassDnd: true,
+            lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+        });
+
+        await Notifications.setNotificationChannelAsync('calls_v4', {
+            name: 'Incoming Calls (Lockscreen)',
+            description: 'High-priority incoming voice call alerts',
+            importance: Notifications.AndroidImportance.MAX,
+            enableVibrate: false,
+            bypassDnd: true,
+            lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+        });
+
         await Notifications.setNotificationChannelAsync('calls_v2', {
             name: 'Incoming In-App Calls',
             description: 'High-priority incoming voice call alerts with common ringtone',

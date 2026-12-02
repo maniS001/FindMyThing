@@ -13,6 +13,7 @@ export type WSMessageType =
     | 'MESSAGES_READ'
     | 'NEW_NOTIFICATION'
     | 'CALL_OFFER'
+    | 'CALL_OFFER_ACK'
     | 'CALL_ANSWER'
     | 'ICE_CANDIDATE'
     | 'CALL_ENDED'

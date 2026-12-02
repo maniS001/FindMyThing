@@ -12,7 +12,7 @@ import { API_URL } from '../constants/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useCall } from '../contexts/CallContext';
 import { useTheme } from '../contexts/ThemeContext';
-import { getClaimedItems, getNotifications, Notification, recoverItem, updateComplaintStatus } from '../store';
+import { getNotifications, Notification, updateComplaintStatus } from '../store';
 import { showAlert } from '../utils/alert';
 
 export default function AccountScreen() {
@@ -22,7 +22,7 @@ export default function AccountScreen() {
     const { pendingCallFeedback, clearPendingCallFeedback } = useCall();
     const [profile, setProfile] = useState<any>(null);
     const [loading, setLoading] = useState(true);
-    const [activeTab, setActiveTab] = useState<'ACTIVE' | 'CLOSED' | 'CLAIMED'>('ACTIVE');
+    const [activeTab, setActiveTab] = useState<'ACTIVE' | 'CLOSED'>('ACTIVE');
     const [logoutModalVisible, setLogoutModalVisible] = useState(false);
 
     // Leads Modal State
@@ -38,19 +38,15 @@ export default function AccountScreen() {
     const [selectedComplaintId, setSelectedComplaintId] = useState<string | null>(null);
     const [actionLoading, setActionLoading] = useState(false);
 
-    // Claimed Items
-    const [claimedItems, setClaimedItems] = useState<any[]>([]);
-
     // Notifications
     const [notifications, setNotifications] = useState<Notification[]>([]);
     const [showFeedbackModal, setShowFeedbackModal] = useState(false);
-    const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
     const [selectedComplaintIdForResolve, setSelectedComplaintIdForResolve] = useState<string | null>(null);
 
     useFocusEffect(
         useCallback(() => {
             fetchProfile();
-        }, [])
+        }, [token])
     );
 
     const fetchProfile = async () => {
@@ -64,12 +60,6 @@ export default function AccountScreen() {
             });
             const data = await response.json();
             setProfile(data);
-
-            // Fetch claimed items
-            if (user?.id) {
-                const items = await getClaimedItems(user.id);
-                setClaimedItems(items);
-            }
 
             // Fetch notifications
             const notifs = await getNotifications(token);
@@ -113,27 +103,15 @@ export default function AccountScreen() {
         }
     };
 
-    const handleMarkRecovered = (itemId: string) => {
-        setSelectedItemId(itemId);
-        setSelectedComplaintIdForResolve(null);
-        setShowFeedbackModal(true);
-    };
-
     const handleMarkComplaintResolved = (complaintId: string) => {
         setSelectedComplaintIdForResolve(complaintId);
-        setSelectedItemId(null);
         setShowFeedbackModal(true);
     };
 
     const handleSubmitFeedback = async (rating: number, comment: string) => {
         setActionLoading(true);
         try {
-            if (selectedItemId) {
-                // Item recovery flow (claimed item)
-                await recoverItem(selectedItemId, { rating, comment });
-            } else if (selectedComplaintIdForResolve) {
-                // Complaint resolution flow
-                // Update complaint to RESOLVED with feedback
+            if (selectedComplaintIdForResolve) {
                 const response = await fetch(`${API_URL}/complaints/${selectedComplaintIdForResolve}/resolve`, {
                     method: 'POST',
                     headers: {
@@ -261,6 +239,7 @@ export default function AccountScreen() {
 
     const renderComplaintItem = (complaint: any, isClosed: boolean) => {
         const isNotified = complaint.status === 'NOTIFIED';
+        const hasVerifiedLead = Array.isArray(complaint.leads) && complaint.leads.some((l: any) => l.verified);
 
         return (
             <View key={complaint.id} style={[styles.historyItem, { backgroundColor: colors.surface, borderColor: colors.border }]}>
@@ -314,7 +293,7 @@ export default function AccountScreen() {
                 {/* Actions for Active (Open/Notified) Complaints */}
                 {!isClosed && (
                     <View style={{ gap: 8 }}>
-                        {isNotified ? (
+                        {isNotified && !hasVerifiedLead ? (
                             <TouchableOpacity
                                 style={[styles.actionButton, { backgroundColor: colors.success + '10' }]}
                                 onPress={() => handleVerifyAndClaim(complaint.id)}
@@ -370,34 +349,6 @@ export default function AccountScreen() {
             </View>
         );
     };
-
-    const renderClaimedItem = (item: any) => (
-        <View key={item.id} style={[styles.historyItem, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-            <View style={styles.historyIcon}>
-                <Package size={20} color={colors.primary} />
-            </View>
-            <View style={styles.historyContent}>
-                <Text style={[styles.historyTitle, { color: colors.text }]}>{item.name}</Text>
-                <Text style={[styles.historyDate, { color: colors.textSecondary }]}>{item.date}</Text>
-                {item.status === 'RECOVERED' && (
-                    <Text style={[styles.reasonText, { color: colors.success }]}>Recovered</Text>
-                )}
-            </View>
-
-            {item.status === 'CLAIMED' ? (
-                <TouchableOpacity
-                    style={[styles.actionButton, { backgroundColor: colors.primary }]}
-                    onPress={() => handleMarkRecovered(item.id)}
-                >
-                    <Text style={[styles.actionText, { color: 'white' }]}>Mark Recovered</Text>
-                </TouchableOpacity>
-            ) : (
-                <View style={[styles.badge, { backgroundColor: colors.success + '20' }]}>
-                    <Text style={[styles.badgeText, { color: colors.success }]}>RECOVERED</Text>
-                </View>
-            )}
-        </View>
-    );
 
     return (
         <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
@@ -513,15 +464,6 @@ export default function AccountScreen() {
                             { color: activeTab === 'CLOSED' ? colors.primary : colors.textSecondary }
                         ]}>Closed ({closedComplaints.length})</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity
-                        style={[styles.tab, activeTab === 'CLAIMED' && { borderBottomColor: colors.primary }]}
-                        onPress={() => setActiveTab('CLAIMED')}
-                    >
-                        <Text style={[
-                            styles.tabText,
-                            { color: activeTab === 'CLAIMED' ? colors.primary : colors.textSecondary }
-                        ]}>Claimed ({claimedItems.length})</Text>
-                    </TouchableOpacity>
                 </View>
 
                 <View style={styles.historyList}>
@@ -535,23 +477,13 @@ export default function AccountScreen() {
                                 </Text>
                             </View>
                         )
-                    ) : activeTab === 'CLOSED' ? (
+                    ) : (
                         closedComplaints.length > 0 ? (
                             closedComplaints.map((c: any) => renderComplaintItem(c, true))
                         ) : (
                             <View style={[styles.emptyState, { backgroundColor: colors.surface, borderColor: colors.border }]}>
                                 <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
                                     No closed complaints.
-                                </Text>
-                            </View>
-                        )
-                    ) : (
-                        claimedItems.length > 0 ? (
-                            claimedItems.map((item: any) => renderClaimedItem(item))
-                        ) : (
-                            <View style={[styles.emptyState, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                                <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
-                                    No claimed items.
                                 </Text>
                             </View>
                         )

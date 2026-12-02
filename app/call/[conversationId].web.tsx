@@ -46,6 +46,28 @@ export default function CallScreenWeb() {
     const pendingOfferRef = useRef<any>(null);
     const pendingIceRef = useRef<any[]>([]);
     const activeCallReqIdRef = useRef<string | undefined>(callRequestId);
+    const isAcceptingRef = useRef(false);
+    const hasAcceptedRef = useRef(false);
+    const hasNavigatedBackRef = useRef(false);
+    const exitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const callStateRef = useRef<CallState>(callState);
+    callStateRef.current = callState;
+
+    const navigateOutOfCall = useCallback((delayMs: number) => {
+        if (hasNavigatedBackRef.current) return;
+        if (exitTimerRef.current) clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = setTimeout(() => {
+            exitTimerRef.current = null;
+            if (hasNavigatedBackRef.current) return;
+            hasNavigatedBackRef.current = true;
+            setActiveCall(null);
+            if (router.canGoBack()) {
+                router.back();
+            } else {
+                router.replace('/');
+            }
+        }, delayMs);
+    }, [router, setActiveCall]);
 
     const cleanupWebRTC = () => {
         soundEffects.stopAll();
@@ -80,11 +102,11 @@ export default function CallScreenWeb() {
                 setCallState('active');
                 updateCall({ status: 'active' });
             } else if (['disconnected', 'failed', 'closed'].includes(pc.connectionState)) {
-                if (isExplicitlyEnded.current) {
+                if (isExplicitlyEnded.current && !hasNavigatedBackRef.current && !exitTimerRef.current) {
                     cleanupWebRTC();
                     setCallState('ended');
                     updateCall({ status: 'ended' });
-                    setTimeout(() => router.back(), 1200);
+                    navigateOutOfCall(1200);
                 }
             }
         };
@@ -112,23 +134,43 @@ export default function CallScreenWeb() {
 
     const acceptCall = useCallback(async (incomingOffer: any, bufferedIce: any[] = []) => {
         const offerToUse = incomingOffer || pendingOfferRef.current;
-        if (!offerToUse) return;
+        if (!offerToUse || hasAcceptedRef.current || isAcceptingRef.current) return;
+        isAcceptingRef.current = true;
         soundEffects.stopAll();
-        const pc = await setupPC();
-        await pc.setRemoteDescription(new RTCSessionDescription(offerToUse));
+        try {
+            const pc = await setupPC();
+            await pc.setRemoteDescription(new RTCSessionDescription(offerToUse));
 
-        const earlyWsIce = chatService.consumeBufferedIce(conversationId);
-        const iceList = [...(bufferedIce.length > 0 ? bufferedIce : pendingIceRef.current), ...earlyWsIce];
-        for (const cand of iceList) {
-            try { await pc.addIceCandidate(new RTCIceCandidate(cand)); } catch {}
+            const earlyWsIce = chatService.consumeBufferedIce(conversationId);
+            const iceList = [...(bufferedIce.length > 0 ? bufferedIce : pendingIceRef.current), ...earlyWsIce];
+            for (const cand of iceList) {
+                try { await pc.addIceCandidate(new RTCIceCandidate(cand)); } catch {}
+            }
+
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            hasAcceptedRef.current = true;
+            chatService.sendCallAnswer(conversationId, answer);
+            const reqId = activeCallReqIdRef.current || callRequestId;
+            if (reqId) {
+                AsyncStorage.getItem('token').then((tok) => {
+                    if (tok) {
+                        fetch(`${API_URL}/calls/${reqId}/accept`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
+                            body: JSON.stringify({ sdp: answer }),
+                        }).catch(() => {});
+                    }
+                }).catch(() => {});
+            }
+            setCallState('active');
+            updateCall({ status: 'active' });
+        } catch (err) {
+            console.warn('[WebRTC Web] acceptCall error:', err);
+        } finally {
+            isAcceptingRef.current = false;
         }
-
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        chatService.sendCallAnswer(conversationId, answer);
-        setCallState('active');
-        updateCall({ status: 'active' });
-    }, [conversationId, setupPC, updateCall]);
+    }, [conversationId, callRequestId, setupPC, updateCall]);
 
     useEffect(() => {
         const existingSession = webrtcSession.getSession(conversationId);
@@ -186,9 +228,14 @@ export default function CallScreenWeb() {
                 (async () => {
                     try {
                         chatService.connect();
-                        const token = await AsyncStorage.getItem('token');
+                        let token: string | null = null;
+                        for (let attempt = 0; attempt < 3 && !token; attempt++) {
+                            token = await AsyncStorage.getItem('token');
+                            if (!token) await new Promise(r => setTimeout(r, 300));
+                        }
                         if (!token) return;
-                        const res = await fetch(`${API_URL}/calls/conversation/${conversationId}/pending`, {
+                        const reqIdParam = activeCallReqIdRef.current ? `?callRequestId=${encodeURIComponent(activeCallReqIdRef.current)}` : '';
+                        const res = await fetch(`${API_URL}/calls/conversation/${conversationId}/pending${reqIdParam}`, {
                             headers: { Authorization: `Bearer ${token}` },
                         });
                         if (!res.ok) return;
@@ -207,13 +254,10 @@ export default function CallScreenWeb() {
                                 setCallState('ringing');
                                 soundEffects.startRingtone();
                             }
-                        } else {
+                        } else if (!hasAcceptedRef.current && !isAcceptingRef.current && !webrtcSession.getSession(conversationId) && callStateRef.current !== 'active') {
                             setCallState('ended');
                             updateCall({ status: 'ended' });
-                            setTimeout(() => {
-                                setActiveCall(null);
-                                router.back();
-                            }, 1500);
+                            navigateOutOfCall(1500);
                         }
                     } catch (e) {
                         console.error('[WebRTC Web] Recovery failed:', e);
@@ -223,6 +267,10 @@ export default function CallScreenWeb() {
         }
 
         return () => {
+            if (exitTimerRef.current) {
+                clearTimeout(exitTimerRef.current);
+                exitTimerRef.current = null;
+            }
             soundEffects.stopAll();
             if (isExplicitlyEnded.current) {
                 cleanupWebRTC();
@@ -259,10 +307,7 @@ export default function CallScreenWeb() {
             cleanupWebRTC();
             setCallState('ended');
             updateCall({ status: 'ended' });
-            setTimeout(() => {
-                setActiveCall(null);
-                router.back();
-            }, 1200);
+            navigateOutOfCall(1000);
         };
 
         const handleRejected = (payload: WSPayload) => {
@@ -272,10 +317,7 @@ export default function CallScreenWeb() {
             cleanupWebRTC();
             setCallState('rejected');
             updateCall({ status: 'rejected' });
-            setTimeout(() => {
-                setActiveCall(null);
-                router.back();
-            }, 1200);
+            navigateOutOfCall(1000);
         };
 
         const handleIncoming = (payload: WSPayload) => {
@@ -286,6 +328,14 @@ export default function CallScreenWeb() {
             }
         };
 
+        const handleOfferAck = (payload: WSPayload) => {
+            if (payload.conversationId === conversationId && payload.callRequestId && !activeCallReqIdRef.current) {
+                activeCallReqIdRef.current = payload.callRequestId;
+                updateCall({ callRequestId: payload.callRequestId });
+            }
+        };
+
+        chatService.on('CALL_OFFER_ACK', handleOfferAck);
         chatService.on('CALL_ANSWER', handleAnswer);
         chatService.on('ICE_CANDIDATE', handleIce);
         chatService.on('CALL_ENDED', handleEnded);
@@ -293,13 +343,14 @@ export default function CallScreenWeb() {
         chatService.on('CALL_INCOMING', handleIncoming);
 
         return () => {
+            chatService.off('CALL_OFFER_ACK', handleOfferAck);
             chatService.off('CALL_ANSWER', handleAnswer);
             chatService.off('ICE_CANDIDATE', handleIce);
             chatService.off('CALL_ENDED', handleEnded);
             chatService.off('CALL_REJECTED', handleRejected);
             chatService.off('CALL_INCOMING', handleIncoming);
         };
-    }, [conversationId, initiator, acceptCall, updateCall, setActiveCall]);
+    }, [conversationId, initiator, acceptCall, updateCall, navigateOutOfCall]);
 
     const handleEndCall = useCallback(async () => {
         isExplicitlyEnded.current = true;
@@ -319,11 +370,8 @@ export default function CallScreenWeb() {
         cleanupWebRTC();
         setCallState('ended');
         updateCall({ status: 'ended' });
-        setTimeout(() => {
-            setActiveCall(null);
-            router.back();
-        }, 800);
-    }, [conversationId, updateCall, setActiveCall]);
+        navigateOutOfCall(800);
+    }, [conversationId, updateCall, navigateOutOfCall]);
 
     const handleRejectCall = useCallback(async () => {
         isExplicitlyEnded.current = true;
@@ -343,11 +391,8 @@ export default function CallScreenWeb() {
         cleanupWebRTC();
         setCallState('rejected');
         updateCall({ status: 'rejected' });
-        setTimeout(() => {
-            setActiveCall(null);
-            router.back();
-        }, 800);
-    }, [conversationId, updateCall, setActiveCall]);
+        navigateOutOfCall(800);
+    }, [conversationId, updateCall, navigateOutOfCall]);
 
     const toggleMute = useCallback(() => {
         localStreamRef.current?.getAudioTracks().forEach(t => { t.enabled = !t.enabled; });
@@ -382,7 +427,13 @@ export default function CallScreenWeb() {
             <View style={styles.headerBar}>
                 <TouchableOpacity
                     style={styles.minimizeBtn}
-                    onPress={() => router.back()}
+                    onPress={() => {
+                        if (router.canGoBack()) {
+                            router.back();
+                        } else {
+                            router.replace('/');
+                        }
+                    }}
                     activeOpacity={0.7}
                 >
                     <ChevronDown size={28} color="#FFF" />

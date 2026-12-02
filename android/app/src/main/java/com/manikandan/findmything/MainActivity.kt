@@ -1,13 +1,18 @@
 package com.manikandan.findmything
 import expo.modules.splashscreen.SplashScreenManager
 
+import android.app.KeyguardManager
+import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
 import com.facebook.react.defaults.DefaultReactActivityDelegate
+import com.manikandan.findmything.calls.CallNotificationHelper
 
 import expo.modules.ReactActivityDelegateWrapper
 
@@ -21,6 +26,61 @@ class MainActivity : ReactActivity() {
     SplashScreenManager.registerOnActivity(this)
     // @generated end expo-splashscreen
     super.onCreate(null)
+    handleCallIntent(intent)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    setIntent(intent)
+    handleCallIntent(intent)
+    super.onNewIntent(intent)
+  }
+
+  private fun handleCallIntent(intent: Intent?) {
+    val uriStr = intent?.dataString ?: ""
+    val isCallRoute = uriStr.contains("/call/") || uriStr.contains("://call/")
+    if (!isCallRoute) return
+
+    applyLockScreenCallFlags(true)
+
+    val autoAnswer = intent?.getBooleanExtra("findmything_auto_answer", false) == true ||
+      uriStr.contains("autoAccept=true")
+    val callRequestId = intent?.getStringExtra(CallNotificationHelper.EXTRA_CALL_REQUEST_ID)
+      ?: intent?.data?.getQueryParameter("callRequestId")
+
+    if (autoAnswer) {
+      CallNotificationHelper.markCallAnswered(callRequestId)
+      CallNotificationHelper.dismissIncomingCall(this)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        try {
+          val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+          if (km.isKeyguardLocked) {
+            km.requestDismissKeyguard(this, null)
+          }
+        } catch (_: Exception) {
+        }
+      }
+    }
+  }
+
+  fun applyLockScreenCallFlags(enabled: Boolean) {
+    runOnUiThread {
+      try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+          setShowWhenLocked(enabled)
+          setTurnScreenOn(enabled)
+        }
+        @Suppress("DEPRECATION")
+        val legacyFlags = WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+          WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+          WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        if (enabled) {
+          window.addFlags(legacyFlags)
+        } else {
+          window.clearFlags(legacyFlags)
+        }
+      } catch (_: Exception) {
+      }
+    }
   }
 
   /**

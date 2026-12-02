@@ -42,7 +42,9 @@ function RootLayoutContent() {
   const responseListener = useRef<Notifications.Subscription | null>(null);
   const handledResponseIdRef = useRef<string | null>(null);
 
-  const { user, token: authToken } = useAuth();
+  const { user, token: authToken, isLoading: authLoading } = useAuth();
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
 
   // Route or handle notification response (works for both cold-start closed app and background resume)
   const handleNotificationResponse = useCallback(async (response: Notifications.NotificationResponse) => {
@@ -70,6 +72,11 @@ function RootLayoutContent() {
 
       if (data.type === 'INCOMING_CALL' && data.conversationId) {
         soundEffects.stopRingtone();
+        callNotificationBridge.markCallAnswered(data.callRequestId ? String(data.callRequestId) : '');
+        callNotificationBridge.dismissIncomingCall();
+        if (pathnameRef.current.startsWith(`/call/${data.conversationId}`)) {
+          return;
+        }
         (router as any).push({
           pathname: '/call/[conversationId]',
           params: {
@@ -174,6 +181,7 @@ function RootLayoutContent() {
 
   // Connect WebSocket, sync native call auth, & sync token + location when authenticated
   useEffect(() => {
+    if (authLoading) return;
     if (!authToken) {
       chatService.disconnect();
       callNotificationBridge.clearAuthContext();
@@ -193,7 +201,7 @@ function RootLayoutContent() {
       });
     }
     return () => sub?.remove?.();
-  }, [authToken, syncPushTokenAndLocation]);
+  }, [authToken, authLoading, syncPushTokenAndLocation]);
 
   // Global message & alert notification listener via WebSocket
   useEffect(() => {
@@ -220,7 +228,7 @@ function RootLayoutContent() {
             sound: 'default',
             priority: Notifications.AndroidNotificationPriority.HIGH,
           },
-          trigger: Platform.OS === 'android' ? { channelId: 'default_v2' } : null,
+          trigger: Platform.OS === 'android' ? { channelId: 'alerts_v3' } : null,
         });
       } catch (err) {
         console.warn('Failed to display local notification:', err);

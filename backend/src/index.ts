@@ -211,6 +211,11 @@ wss.on('connection', (ws) => {
                     senderName: callerName,
                     senderId: authenticatedUserId
                 });
+                if (ws.readyState === WebSocket.OPEN) {
+                    try {
+                        ws.send(JSON.stringify({ type: 'CALL_OFFER_ACK', conversationId, callRequestId: callReq.id }));
+                    } catch {}
+                }
 
                 // Create persistent in-app notification in DB
                 try {
@@ -241,7 +246,7 @@ wss.on('connection', (ws) => {
                                 callRequestId: callReq.id,
                                 senderName: callerName,
                             },
-                            { channelId: 'calls_v2', sound: 'ringtone.wav', categoryId: 'incoming_call' }
+                            { channelId: 'calls_v4', sound: 'ringtone.wav', categoryId: 'incoming_call' }
                         );
                         // Follow-up ring pulse after 10s if receiver still hasn't answered/rejected (helps wake closed phones)
                         setTimeout(async () => {
@@ -259,7 +264,7 @@ wss.on('connection', (ws) => {
                                             callRequestId: callReq.id,
                                             senderName: callerName,
                                         },
-                                        { channelId: 'calls_v2', sound: 'ringtone.wav', categoryId: 'incoming_call' }
+                                        { channelId: 'calls_v4', sound: 'ringtone.wav', categoryId: 'incoming_call' }
                                     );
                                 }
                             } catch {}
@@ -394,7 +399,7 @@ async function sendDirectFcmNotification(fcmToken: string, title: string, body: 
         const safeData: Record<string, string> = {
             title: String(title || ''),
             message: String(body || ''),
-            channelId: String(options?.channelId || 'default_v2'),
+            channelId: String(options?.channelId || 'alerts_v3'),
             sound: String(options?.sound || 'default'),
             body: JSON.stringify(data || {}),
             findmythingType: String(data?.type || ''),
@@ -410,7 +415,7 @@ async function sendDirectFcmNotification(fcmToken: string, title: string, body: 
             data: safeData,
             android: {
                 priority: 'high',
-                ttl: data?.type === 'INCOMING_CALL' || data?.type === 'CALL_CANCELLED' ? 0 : 2419200 * 1000,
+                ttl: data?.type === 'INCOMING_CALL' ? 45 * 1000 : data?.type === 'CALL_CANCELLED' ? 10 * 1000 : 2419200 * 1000,
                 directBootOk: true,
             },
         });
@@ -1565,8 +1570,10 @@ app.get('/api/calls/conversation/:conversationId/pending', authenticateToken, as
     try {
         const userId = req.user.id;
         const { conversationId } = req.params;
+        const requestedCallId = req.query?.callRequestId ? String(req.query.callRequestId) : null;
         const cutoff = new Date(Date.now() - 120 * 1000);
-        const call = await prisma.callRequest.findFirst({
+
+        let call = await prisma.callRequest.findFirst({
             where: {
                 conversationId,
                 recipientId: userId,
@@ -1576,6 +1583,22 @@ app.get('/api/calls/conversation/:conversationId/pending', authenticateToken, as
             orderBy: { createdAt: 'desc' },
             include: { initiator: { select: { id: true, name: true } } },
         });
+
+        let alreadyAccepted = false;
+        if (!call && requestedCallId) {
+            call = await prisma.callRequest.findFirst({
+                where: {
+                    id: requestedCallId,
+                    conversationId,
+                    recipientId: userId,
+                    status: { in: ['PENDING', 'ACCEPTED'] },
+                    createdAt: { gte: cutoff },
+                },
+                include: { initiator: { select: { id: true, name: true } } },
+            });
+            alreadyAccepted = Boolean(call && call.status === 'ACCEPTED');
+        }
+
         if (!call) return res.json({ call: null });
 
         let parsedSdp = null;
@@ -1583,15 +1606,47 @@ app.get('/api/calls/conversation/:conversationId/pending', authenticateToken, as
         const iceCandidates = pendingCallIceMap.get(conversationId) || [];
 
         res.json({
+            alreadyAccepted,
             call: {
                 callRequestId: call.id,
                 conversationId: call.conversationId,
                 senderId: call.initiatorId,
                 senderName: call.initiator?.name || 'Unknown',
+                status: call.status,
                 sdp: parsedSdp,
                 iceCandidates,
             }
         });
+    } catch (e: any) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.post('/api/calls/:id/accept', authenticateToken, async (req: any, res: any) => {
+    try {
+        const { id } = req.params;
+        const { sdp } = req.body || {};
+        const call = await prisma.callRequest.findUnique({ where: { id } });
+        if (!call) return res.status(404).json({ error: 'Call not found' });
+        if (call.recipientId !== req.user.id) return res.status(403).json({ error: 'Forbidden' });
+        if (call.status === 'ENDED' || call.status === 'REJECTED') {
+            return res.json({ success: false, status: call.status });
+        }
+        if (call.status === 'PENDING') {
+            await prisma.callRequest.update({
+                where: { id },
+                data: { status: 'ACCEPTED' },
+            });
+        }
+        if (sdp) {
+            wsBroadcastToUser(call.initiatorId, {
+                type: 'CALL_ANSWER',
+                conversationId: call.conversationId,
+                sdp,
+                senderId: req.user.id,
+            });
+        }
+        res.json({ success: true, status: 'ACCEPTED' });
     } catch (e: any) {
         res.status(500).json({ error: e.message });
     }
@@ -3010,19 +3065,70 @@ app.post('/api/items/:id/claim', async (req, res) => {
     }
 });
 
-// Mark item lead as verified (victim passed security questions)
+async function createAutoComplaintForItem(userId: string, foundItem: any, draft?: any) {
+    const cleanContact = (draft?.contactInfo && String(draft.contactInfo).trim()) || null;
+    const canExposePhone = Boolean(draft?.exposePhoneNumber) && Boolean(cleanContact);
+    const draftImages = Array.isArray(draft?.imageUris) ? draft.imageUris : [];
+    const parsedLat = typeof draft?.latitude === 'number'
+        ? draft.latitude
+        : (draft?.latitude ? parseFloat(String(draft.latitude)) : foundItem.latitude);
+    const parsedLon = typeof draft?.longitude === 'number'
+        ? draft.longitude
+        : (draft?.longitude ? parseFloat(String(draft.longitude)) : foundItem.longitude);
+
+    return prisma.complaint.create({
+        data: {
+            name: String(draft?.name || foundItem.name).trim(),
+            category: String(draft?.category || foundItem.category || 'Other').trim(),
+            location: String(draft?.location || foundItem.location || 'Not specified').trim(),
+            date: String(draft?.date || foundItem.date || new Date().toISOString().split('T')[0]),
+            description: String(
+                draft?.description || foundItem.description || `Claimed matching found item "${foundItem.name}"`
+            ),
+            contactInfo: cleanContact,
+            exposePhoneNumber: canExposePhone,
+            imageUris: JSON.stringify(draftImages),
+            userId,
+            status: 'OPEN',
+            cashPrize: draft?.cashPrize ? String(draft.cashPrize).trim() : null,
+            latitude: Number.isFinite(parsedLat) ? parsedLat : null,
+            longitude: Number.isFinite(parsedLon) ? parsedLon : null,
+            notifyRadius: draft?.notifyRadius ? Number(draft.notifyRadius) : 5,
+            targetCommunityId: draft?.targetCommunityId || null,
+            targetOrganizationId: draft?.targetOrganizationId || null,
+        },
+    });
+}
+
+// Mark item lead as verified (victim passed security questions); auto-creates a Complaint if none is linked yet
 app.post('/api/items/:id/mark-verified', authenticateToken, async (req: any, res: any) => {
     try {
         const { id } = req.params;
         const userId = req.user.id;
+        const draft = req.body?.complaintDraft || null;
+
+        const foundItem = await prisma.item.findUnique({ where: { id } });
+        if (!foundItem) {
+            return res.status(404).json({ error: 'Item not found' });
+        }
+
         const notifs = await prisma.notification.findMany({
             where: { userId, type: { in: ['MATCH_ALERT', 'CLAIM_REQUEST'] } },
         });
+
         let updated = 0;
+        let linkedComplaintId: string | null = null;
+        const unlinkedItemNotifs: Array<{ id: string; payload: any }> = [];
+
         for (const n of notifs) {
             try {
                 const payload = n.payload ? JSON.parse(n.payload) : {};
                 if (payload.itemId === id) {
+                    if (payload.complaintId && !linkedComplaintId) {
+                        linkedComplaintId = String(payload.complaintId);
+                    } else if (!payload.complaintId) {
+                        unlinkedItemNotifs.push({ id: n.id, payload });
+                    }
                     await prisma.notification.update({
                         where: { id: n.id },
                         data: { payload: JSON.stringify({ ...payload, verified: true }) },
@@ -3031,7 +3137,52 @@ app.post('/api/items/:id/mark-verified', authenticateToken, async (req: any, res
                 }
             } catch {}
         }
-        res.json({ success: true, updated });
+
+        // Verify linked complaint still exists
+        if (linkedComplaintId) {
+            const exists = await prisma.complaint.findUnique({ where: { id: linkedComplaintId }, select: { id: true } });
+            if (!exists) linkedComplaintId = null;
+        }
+
+        // If no complaint is linked yet (direct claim or claim from search without filing first), file one automatically
+        if (!linkedComplaintId) {
+            const createdComplaint = await createAutoComplaintForItem(userId, foundItem, draft);
+            linkedComplaintId = createdComplaint.id;
+
+            if (unlinkedItemNotifs.length > 0) {
+                for (const unlinked of unlinkedItemNotifs) {
+                    await prisma.notification.update({
+                        where: { id: unlinked.id },
+                        data: {
+                            payload: JSON.stringify({
+                                ...unlinked.payload,
+                                verified: true,
+                                complaintId: linkedComplaintId,
+                            }),
+                        },
+                    });
+                }
+            } else {
+                await prisma.notification.create({
+                    data: {
+                        userId,
+                        title: 'Claim Lead Linked',
+                        message: `Complaint auto-filed for "${createdComplaint.name}" with a verified lead to follow up with the founder.`,
+                        type: 'MATCH_ALERT',
+                        read: true,
+                        payload: JSON.stringify({
+                            itemId: foundItem.id,
+                            complaintId: linkedComplaintId,
+                            verified: true,
+                            url: '/account',
+                        }),
+                    },
+                });
+            }
+            updated = Math.max(updated, 1);
+        }
+
+        res.json({ success: true, updated, complaintId: linkedComplaintId });
     } catch (error: any) {
         res.status(500).json({ error: error.message || 'Failed to mark lead verified' });
     }
@@ -3074,14 +3225,17 @@ app.post('/api/items/:id/lead-feedback', authenticateToken, async (req: any, res
             } catch {}
         }
 
-        // If user claimed via search without an existing MATCH_ALERT notification, attach lead to their latest open complaint
+        // If user somehow lacks a MATCH_ALERT notification for this claimed item, auto-file/link a complaint
         if (updated === 0) {
-            const openComplaint = await prisma.complaint.findFirst({
-                where: { userId, status: { in: ['OPEN', 'NOTIFIED'] } },
-                orderBy: { createdAt: 'desc' },
-            });
             const foundItem = await prisma.item.findUnique({ where: { id } });
-            if (openComplaint && foundItem) {
+            if (foundItem) {
+                let targetComplaint = await prisma.complaint.findFirst({
+                    where: { userId, status: { in: ['OPEN', 'NOTIFIED'] } },
+                    orderBy: { createdAt: 'desc' },
+                });
+                if (!targetComplaint) {
+                    targetComplaint = await createAutoComplaintForItem(userId, foundItem);
+                }
                 await prisma.notification.create({
                     data: {
                         userId,
@@ -3091,10 +3245,11 @@ app.post('/api/items/:id/lead-feedback', authenticateToken, async (req: any, res
                         read: true,
                         payload: JSON.stringify({
                             itemId: foundItem.id,
-                            complaintId: openComplaint.id,
+                            complaintId: targetComplaint.id,
                             verified: true,
                             callFeedback: cleanFeedback,
                             callFeedbackAt: nowIso,
+                            url: '/account',
                         }),
                     },
                 });

@@ -16,6 +16,8 @@ export default function IncomingCallModal() {
     const [incoming, setIncoming] = useState<(WSPayload & { iceCandidates?: any[] }) | null>(null);
     const activeCallRef = useRef(activeCall);
     const pathnameRef = useRef(pathname);
+    activeCallRef.current = activeCall;
+    pathnameRef.current = pathname;
 
     useEffect(() => {
         activeCallRef.current = activeCall;
@@ -104,6 +106,7 @@ export default function IncomingCallModal() {
     const accept = useCallback(() => {
         if (!incoming) return;
         soundEffects.stopRingtone();
+        callNotificationBridge.markCallAnswered(incoming.callRequestId || '');
         callNotificationBridge.dismissIncomingCall();
         const { conversationId, senderName, sdp, callRequestId } = incoming;
         const sdpStr = sdp ? JSON.stringify(sdp) : '';
@@ -116,6 +119,7 @@ export default function IncomingCallModal() {
             duration: 0,
             muted: false,
             incomingSdp: sdpStr,
+            callRequestId,
         });
 
         setIncoming(null);

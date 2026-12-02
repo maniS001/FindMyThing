@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Calendar, ChevronRight, MapPin } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
@@ -89,6 +90,7 @@ export default function SearchResults() {
                 targetCommunityId: params.targetCommunityId || undefined,
                 targetOrganizationId: params.targetOrganizationId || undefined,
             });
+            await AsyncStorage.removeItem('pendingSearchComplaintDraft').catch(() => {});
             router.push({
                 pathname: '/success',
                 params: { type: 'complaint' }
@@ -125,9 +127,35 @@ export default function SearchResults() {
             if (item.imageUri) imageUris = [item.imageUri];
         }
 
+        const handleSelectItemToClaim = async () => {
+            try {
+                let parsedImgs: string[] = [];
+                try {
+                    parsedImgs = params.imageUris ? JSON.parse(params.imageUris) : [];
+                } catch {}
+                await AsyncStorage.setItem('pendingSearchComplaintDraft', JSON.stringify({
+                    name: params.name || '',
+                    category: params.category || '',
+                    location: params.location || '',
+                    date: params.date || new Date().toISOString().split('T')[0],
+                    description: params.description || '',
+                    contactInfo: params.contactInfo?.trim() || undefined,
+                    exposePhoneNumber: params.exposePhoneNumber === 'true' && Boolean(params.contactInfo?.trim()),
+                    latitude: params.latitude ? parseFloat(params.latitude) : undefined,
+                    longitude: params.longitude ? parseFloat(params.longitude) : undefined,
+                    imageUris: parsedImgs,
+                    cashPrize: params.cashPrize?.trim() || undefined,
+                    notifyRadius: params.notifyRadius ? parseInt(params.notifyRadius) : undefined,
+                    targetCommunityId: params.targetCommunityId || undefined,
+                    targetOrganizationId: params.targetOrganizationId || undefined,
+                }));
+            } catch {}
+            router.push(`/victim/claim/${item.id}?fromSearch=1`);
+        };
+
         return (
             <TouchableOpacity
-                onPress={() => router.push(`/victim/claim/${item.id}`)}
+                onPress={handleSelectItemToClaim}
                 activeOpacity={0.9}
                 style={styles.cardWrapper}
             >

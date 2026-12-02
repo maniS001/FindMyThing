@@ -19,6 +19,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -37,7 +38,9 @@ import java.util.concurrent.Executors
 object CallNotificationHelper {
     const val CHANNEL_DEFAULT = "default"
     const val CHANNEL_DEFAULT_V2 = "default_v2"
+    const val CHANNEL_ALERTS_V3 = "alerts_v3"
     const val CHANNEL_INCOMING_CALLS = "calls_v3"
+    const val CHANNEL_INCOMING_CALLS_V4 = "calls_v4"
     const val CHANNEL_ONGOING_CALLS = "ongoing_calls_v1"
 
     const val INCOMING_CALL_NOTIF_ID = 9901
@@ -64,7 +67,13 @@ object CallNotificationHelper {
     private var vibratorRef: Vibrator? = null
 
     @Volatile
+    private var incomingCallWakeLock: PowerManager.WakeLock? = null
+
+    @Volatile
     private var activeIncomingCallId: String? = null
+
+    @Volatile
+    private var lastAnsweredCallId: String? = null
 
     private var autoStopRunnable: Runnable? = null
 
@@ -76,6 +85,8 @@ object CallNotificationHelper {
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL_DEFAULT, "General Notifications", NotificationManager.IMPORTANCE_HIGH).apply {
                     enableVibration(true)
+                    enableLights(true)
+                    lightColor = 0xFF1E3A8A.toInt()
                     lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
                 }
             )
@@ -85,7 +96,30 @@ object CallNotificationHelper {
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL_DEFAULT_V2, "Default Alerts", NotificationManager.IMPORTANCE_HIGH).apply {
                     enableVibration(true)
+                    enableLights(true)
+                    lightColor = 0xFF1E3A8A.toInt()
                     setShowBadge(true)
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                }
+            )
+        }
+
+        if (nm.getNotificationChannel(CHANNEL_ALERTS_V3) == null) {
+            val defaultSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val audioAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_ALERTS_V3, "Messages & Match Alerts", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "High-priority alerts and messages visible on lock screen"
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0, 250, 150, 250)
+                    enableLights(true)
+                    lightColor = 0xFF1E3A8A.toInt()
+                    setSound(defaultSound, audioAttrs)
+                    setShowBadge(true)
+                    setBypassDnd(true)
                     lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
                 }
             )
@@ -104,6 +138,20 @@ object CallNotificationHelper {
             )
         }
 
+        if (nm.getNotificationChannel(CHANNEL_INCOMING_CALLS_V4) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_INCOMING_CALLS_V4, "Incoming Calls (Lockscreen)", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "Wakes screen for incoming FindMyThing voice calls"
+                    setSound(null, null)
+                    enableVibration(false)
+                    enableLights(true)
+                    lightColor = 0xFF10B981.toInt()
+                    setBypassDnd(true)
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                }
+            )
+        }
+
         if (nm.getNotificationChannel(CHANNEL_ONGOING_CALLS) == null) {
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL_ONGOING_CALLS, "Active Voice Call", NotificationManager.IMPORTANCE_LOW).apply {
@@ -113,6 +161,50 @@ object CallNotificationHelper {
                     lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
                 }
             )
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun acquireWakeLock(context: Context, tag: String, timeoutMs: Long): PowerManager.WakeLock? {
+        return try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            val flags = PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                PowerManager.ON_AFTER_RELEASE
+            pm.newWakeLock(flags, "FindMyThing:$tag").apply {
+                setReferenceCounted(false)
+                acquire(timeoutMs)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun wakeScreenBriefly(context: Context, durationMs: Long = 6_000L) {
+        try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            if (!pm.isInteractive) {
+                acquireWakeLock(context, "NotifWake", durationMs)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    @Synchronized
+    private fun acquireCallWakeLock(context: Context) {
+        releaseCallWakeLock()
+        incomingCallWakeLock = acquireWakeLock(context, "IncomingCallWake", 45_000L)
+    }
+
+    @Synchronized
+    private fun releaseCallWakeLock() {
+        try {
+            incomingCallWakeLock?.let { wl ->
+                if (wl.isHeld) wl.release()
+            }
+        } catch (_: Exception) {
+        } finally {
+            incomingCallWakeLock = null
         }
     }
 
@@ -163,6 +255,12 @@ object CallNotificationHelper {
         }
     }
 
+    fun markCallAnswered(callRequestId: String?) {
+        if (!callRequestId.isNullOrBlank()) {
+            lastAnsweredCallId = callRequestId
+        }
+    }
+
     fun showIncomingCall(
         context: Context,
         callerName: String,
@@ -170,7 +268,11 @@ object CallNotificationHelper {
         callRequestId: String,
         callUrl: String
     ) {
+        if (callRequestId.isNotBlank() && lastAnsweredCallId == callRequestId) {
+            return
+        }
         ensureChannels(context)
+        acquireCallWakeLock(context)
         val alreadyRingingSameCall = activeIncomingCallId == callRequestId && callRequestId.isNotBlank() && ringtonePlayer?.isPlaying == true
         activeIncomingCallId = callRequestId
         if (!alreadyRingingSameCall) {
@@ -183,16 +285,25 @@ object CallNotificationHelper {
         val answerSeparator = if (openRingingPath.contains("?")) "&" else "?"
         val answerPath = "${openRingingPath}${answerSeparator}autoAccept=true"
 
+        val fullScreenIntent = createLaunchIntent(context, openRingingPath).apply {
+            putExtra(EXTRA_CONVERSATION_ID, conversationId)
+            putExtra(EXTRA_CALL_REQUEST_ID, callRequestId)
+        }
         val fullScreenPI = PendingIntent.getActivity(
             context,
             9101,
-            createLaunchIntent(context, openRingingPath),
+            fullScreenIntent,
             pendingIntentFlags()
         )
+        val answerIntent = createLaunchIntent(context, answerPath).apply {
+            putExtra("findmything_auto_answer", true)
+            putExtra(EXTRA_CONVERSATION_ID, conversationId)
+            putExtra(EXTRA_CALL_REQUEST_ID, callRequestId)
+        }
         val answerPI = PendingIntent.getActivity(
             context,
             9102,
-            createLaunchIntent(context, answerPath),
+            answerIntent,
             pendingIntentFlags()
         )
         val declineIntent = Intent(context, CallActionReceiver::class.java).apply {
@@ -214,7 +325,7 @@ object CallNotificationHelper {
             .setAnswerButtonColorHint(0xFF10B981.toInt())
             .setDeclineButtonColorHint(0xFFEF4444.toInt())
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_INCOMING_CALLS)
+        val notification = NotificationCompat.Builder(context, CHANNEL_INCOMING_CALLS_V4)
             .setSmallIcon(context.applicationInfo.icon)
             .setContentTitle(callerName.ifBlank { "Incoming Call" })
             .setContentText("Audio call")
@@ -234,6 +345,7 @@ object CallNotificationHelper {
 
     fun dismissIncomingCall(context: Context) {
         activeIncomingCallId = null
+        releaseCallWakeLock()
         stopLoopingRingtone()
         NotificationManagerCompat.from(context).cancel(INCOMING_CALL_NOTIF_ID)
     }
@@ -301,12 +413,15 @@ object CallNotificationHelper {
         title: String,
         message: String,
         urlPath: String,
-        requestedChannelId: String?
+        requestedChannelId: String?,
+        notifType: String? = null
     ) {
         ensureChannels(context)
         if (!canPostNotifications(context)) return
 
-        val channel = if (requestedChannelId == CHANNEL_DEFAULT) CHANNEL_DEFAULT else CHANNEL_DEFAULT_V2
+        wakeScreenBriefly(context, 6_000L)
+
+        val channel = CHANNEL_ALERTS_V3
         val targetPath = if (urlPath.isNotBlank()) urlPath else "/notifications"
         val notifId = (System.currentTimeMillis() % Int.MAX_VALUE).toInt().coerceAtLeast(1000)
 
@@ -317,12 +432,19 @@ object CallNotificationHelper {
             pendingIntentFlags()
         )
 
+        val category = if (notifType == "CHAT_MESSAGE") {
+            NotificationCompat.CATEGORY_MESSAGE
+        } else {
+            NotificationCompat.CATEGORY_SOCIAL
+        }
+
         val notification = NotificationCompat.Builder(context, channel)
             .setSmallIcon(context.applicationInfo.icon)
             .setContentTitle(title.ifBlank { "FindMyThing" })
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(category)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setDefaults(NotificationCompat.DEFAULT_ALL)

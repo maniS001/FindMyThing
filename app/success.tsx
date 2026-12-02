@@ -1,7 +1,7 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { CheckCircle, MessageCircle, Phone } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
-import { BackHandler, Linking, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, BackHandler, Linking, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Button from '../components/Button';
 import PostCallFeedbackModal from '../components/PostCallFeedbackModal';
@@ -19,6 +19,8 @@ export default function Success() {
     const { pendingCallFeedback, clearPendingCallFeedback } = useCall();
     const [feedbackSaving, setFeedbackSaving] = useState(false);
     const [savedCallFeedback, setSavedCallFeedback] = useState<string | null>(null);
+    const [externalCallFeedbackVisible, setExternalCallFeedbackVisible] = useState(false);
+    const awaitingExternalCallRef = useRef(false);
     const params = useLocalSearchParams<{
         type: string;
         message: string;
@@ -49,23 +51,41 @@ export default function Success() {
                 if (fetched?.contactInfo && !params.contactInfo) setResolvedPhone(fetched.contactInfo);
             }).catch(() => {});
         }
+    }, [params.itemId, user]);
 
-        // Handle Android hardware back button
-        const onBackPress = () => {
-            router.dismissAll();
-            router.replace('/');
-            return true; // Prevent default back navigation
-        };
-        const backHandler = BackHandler.addEventListener('hardwareBackPress', onBackPress);
+    useEffect(() => {
+        const sub = AppState.addEventListener('change', (nextState) => {
+            if (nextState === 'active' && awaitingExternalCallRef.current) {
+                awaitingExternalCallRef.current = false;
+                if (params.itemId) {
+                    setExternalCallFeedbackVisible(true);
+                }
+            }
+        });
+        return () => sub.remove();
+    }, [params.itemId]);
 
-        return () => {
-            backHandler.remove();
-        };
-    }, [params.itemId, user, router]);
+    useFocusEffect(
+        useCallback(() => {
+            const onBackPress = () => {
+                if (pendingCallFeedback || externalCallFeedbackVisible) {
+                    clearPendingCallFeedback();
+                    setExternalCallFeedbackVisible(false);
+                    return true;
+                }
+                router.dismissAll();
+                router.replace('/');
+                return true;
+            };
+            const backHandler = BackHandler.addEventListener('hardwareBackPress', onBackPress);
+            return () => backHandler.remove();
+        }, [router, pendingCallFeedback, externalCallFeedbackVisible, clearPendingCallFeedback])
+    );
 
     const handleSelectCallFeedback = async (feedback: string) => {
         if (!params.itemId || !token) {
             clearPendingCallFeedback();
+            setExternalCallFeedbackVisible(false);
             return;
         }
         setFeedbackSaving(true);
@@ -84,6 +104,7 @@ export default function Success() {
         } finally {
             setFeedbackSaving(false);
             clearPendingCallFeedback();
+            setExternalCallFeedbackVisible(false);
         }
     };
 
@@ -216,11 +237,14 @@ export default function Success() {
     return (
         <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['bottom']}>
             <PostCallFeedbackModal
-                visible={Boolean(pendingCallFeedback && params.itemId)}
+                visible={Boolean((pendingCallFeedback || externalCallFeedbackVisible) && params.itemId)}
                 otherName={pendingCallFeedback?.otherName || resolvedFounderName}
                 loading={feedbackSaving}
                 onSelectFeedback={handleSelectCallFeedback}
-                onClose={clearPendingCallFeedback}
+                onClose={() => {
+                    clearPendingCallFeedback();
+                    setExternalCallFeedbackVisible(false);
+                }}
             />
 
             {/* Complaint Closure Modal */}
@@ -299,6 +323,7 @@ export default function Success() {
                                     title="Call Phone Number"
                                     onPress={() => {
                                         const phone = resolvedPhone.replace(/[^0-9+]/g, '');
+                                        awaitingExternalCallRef.current = true;
                                         Linking.openURL(`tel:${phone}`);
                                     }}
                                     style={{ marginTop: 12 }}

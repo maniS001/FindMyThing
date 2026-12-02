@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { AlertCircle, Calendar, MapPin } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
@@ -18,7 +19,7 @@ import { showAlert } from '../../../utils/alert';
 import { useRef } from 'react';
 
 export default function ClaimItem() {
-    const { id } = useLocalSearchParams<{ id: string }>();
+    const { id, fromSearch } = useLocalSearchParams<{ id: string; fromSearch?: string }>();
     const { colors } = useTheme();
     const { token } = useAuth();
     const router = useRouter();
@@ -123,7 +124,7 @@ export default function ClaimItem() {
                     if (CONFIG.ENABLE_PAYMENT) {
                         setShowPaymentModal(true);
                     } else {
-                        handlePaymentSuccess();
+                        await handlePaymentSuccess();
                     }
                 } else {
                     showAlert('Verification Failed', resultData.reason || 'Answers are incorrect.');
@@ -168,7 +169,7 @@ export default function ClaimItem() {
                 if (CONFIG.ENABLE_PAYMENT) {
                     setShowPaymentModal(true);
                 } else {
-                    handlePaymentSuccess();
+                    await handlePaymentSuccess();
                 }
             } else if (resultData.status === 'semantic') {
                 setFollowUpQuestions(resultData.followUpQuestions || []);
@@ -188,7 +189,7 @@ export default function ClaimItem() {
                 if (CONFIG.ENABLE_PAYMENT) {
                     setShowPaymentModal(true);
                 } else {
-                    handlePaymentSuccess();
+                    await handlePaymentSuccess();
                 }
             } else {
                 showAlert('❌ Incorrect Answer', 'One or more answers are incorrect. Please try again.');
@@ -198,14 +199,37 @@ export default function ClaimItem() {
         }
     };
 
-    const handlePaymentSuccess = () => {
+    const handlePaymentSuccess = async () => {
         setShowPaymentModal(false);
         setIsPaid(true);
 
         if (item?.id && token) {
-            fetch(`${API_URL}/items/${item.id}/mark-verified`, {
+            let complaintDraft: any = null;
+            if (fromSearch === '1') {
+                try {
+                    const rawDraft = await AsyncStorage.getItem('pendingSearchComplaintDraft');
+                    if (rawDraft) {
+                        complaintDraft = JSON.parse(rawDraft);
+                        if (Array.isArray(complaintDraft?.imageUris) && complaintDraft.imageUris.length > 0) {
+                            try {
+                                const { convertImagesToBase64 } = await import('../../../utils/imageUtils');
+                                complaintDraft.imageUris = await convertImagesToBase64(complaintDraft.imageUris);
+                            } catch {
+                                complaintDraft.imageUris = [];
+                            }
+                        }
+                    }
+                    await AsyncStorage.removeItem('pendingSearchComplaintDraft');
+                } catch {}
+            }
+
+            await fetch(`${API_URL}/items/${item.id}/mark-verified`, {
                 method: 'POST',
-                headers: { Authorization: `Bearer ${token}` },
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify(complaintDraft ? { complaintDraft } : {}),
             }).catch(() => {});
         }
 

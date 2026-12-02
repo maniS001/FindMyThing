@@ -14,11 +14,13 @@ class CallActionReceiver : BroadcastReceiver() {
 
         when (intent.action) {
             CallNotificationHelper.ACTION_DECLINE_CALL -> {
+                CallNotificationHelper.markCallAnswered(callRequestId)
                 CallNotificationHelper.dismissIncomingCall(context)
                 CallNotificationHelper.notifyBackendCallAction(context, callRequestId, "reject")
                 emitJsEvent(context, "DECLINE", conversationId, callRequestId)
             }
             CallNotificationHelper.ACTION_HANGUP_CALL -> {
+                CallNotificationHelper.markCallAnswered(callRequestId)
                 CallNotificationHelper.dismissIncomingCall(context)
                 CallNotificationHelper.dismissOngoingCall(context)
                 CallNotificationHelper.notifyBackendCallAction(context, callRequestId, "end")
