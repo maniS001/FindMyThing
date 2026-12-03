@@ -1,16 +1,28 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import {
-    View, Text, TextInput, TouchableOpacity, FlatList,
+    View, Text, TextInput, TouchableOpacity, FlatList, Image, Modal, Linking,
     StyleSheet, KeyboardAvoidingView, Platform, ActivityIndicator, Keyboard
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Phone, Send, ArrowLeft, Check, CheckCheck, Clock } from 'lucide-react-native';
+import {
+    Phone, Send, ArrowLeft, Check, CheckCheck, Clock,
+    Plus, X, Camera, Image as ImageIcon, MapPin, ExternalLink
+} from 'lucide-react-native';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL } from '../../constants/api';
 import chatService, { WSPayload } from '../../services/chatService';
 import soundEffects from '../../utils/soundEffects';
+import { pickImageFromGallery, takePhotoWithCamera } from '../../services/ImagePickerService';
+import { convertImageToBase64 } from '../../utils/imageUtils';
+import {
+    buildGoogleMapsUrl,
+    encodeChatMessagePayload,
+    parseChatMessageContent,
+} from '../../utils/chatMessagePayload';
+import ChatLocationModal from '../../components/ChatLocationModal';
+import { showAlert } from '../../utils/alert';
 
 interface Message {
     id: string;
@@ -50,6 +62,11 @@ export default function ChatScreen() {
     const [text, setText] = useState('');
     const [loading, setLoading] = useState(true);
     const [keyboardHeight, setKeyboardHeight] = useState(0);
+    const [showAttachMenu, setShowAttachMenu] = useState(false);
+    const [pendingImageUri, setPendingImageUri] = useState<string | null>(null);
+    const [sendingAttachment, setSendingAttachment] = useState(false);
+    const [locationModalVisible, setLocationModalVisible] = useState(false);
+    const [previewImageUri, setPreviewImageUri] = useState<string | null>(null);
     const flatListRef = useRef<FlatList>(null);
     const inputRef = useRef<TextInput>(null);
 
@@ -170,25 +187,134 @@ export default function ChatScreen() {
         };
     }, [handleIncoming, handleDelivered, handleRead]);
 
-    const sendMessage = () => {
-        if (!text.trim()) return;
-        const content = text.trim();
-        setText('');
+    const sendViaRest = useCallback(async (content: string, tempId: string) => {
+        if (!token) {
+            setMessages(prev => prev.filter(m => m.id !== tempId));
+            showAlert('Not signed in', 'Please log in again to send attachments.');
+            return;
+        }
+        try {
+            const res = await fetch(`${API_URL}/conversations/${conversationId}/messages`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify({ content }),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                throw new Error(data?.error || 'Failed to send message');
+            }
+            setMessages(prev => prev.map(m =>
+                m.id === tempId
+                    ? {
+                        id: data.id,
+                        content: data.content,
+                        senderId: data.senderId,
+                        senderName: data.sender?.name || user?.name || 'You',
+                        createdAt: data.createdAt,
+                        read: !!data.read,
+                        delivered: true,
+                    }
+                    : m
+            ));
+        } catch (err: any) {
+            setMessages(prev => prev.filter(m => m.id !== tempId));
+            showAlert('Send failed', err?.message || 'Could not send attachment. Please try again.');
+        }
+    }, [conversationId, token, user?.name]);
 
+    const appendOptimisticMessage = useCallback((content: string): string => {
+        const tempId = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         const optimistic: Message = {
-            id: `pending-${Date.now()}`,
+            id: tempId,
             content,
             senderId: user?.id || '',
             senderName: user?.name || 'You',
             createdAt: new Date().toISOString(),
             read: false,
             delivered: false,
-            pending: true
+            pending: true,
         };
         setMessages(prev => [...prev, optimistic]);
         setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 100);
+        return tempId;
+    }, [user?.id, user?.name]);
 
-        chatService.sendMessage(conversationId, content);
+    const sendMessage = async () => {
+        if (sendingAttachment) return;
+        const captionOrText = text.trim();
+
+        if (pendingImageUri) {
+            const localUri = pendingImageUri;
+            setPendingImageUri(null);
+            setText('');
+            setShowAttachMenu(false);
+            setSendingAttachment(true);
+            let tempId = '';
+            try {
+                const compressedUri = await convertImageToBase64(localUri, { maxWidth: 800, compress: 0.45 });
+                const encoded = encodeChatMessagePayload({
+                    kind: 'image',
+                    uri: compressedUri,
+                    caption: captionOrText || undefined,
+                });
+                tempId = appendOptimisticMessage(encoded);
+                await sendViaRest(encoded, tempId);
+            } catch (err: any) {
+                if (tempId) {
+                    setMessages(prev => prev.filter(m => m.id !== tempId));
+                }
+                showAlert('Media error', err?.message || 'Could not process image.');
+            } finally {
+                setSendingAttachment(false);
+            }
+            return;
+        }
+
+        if (!captionOrText) return;
+        setText('');
+        setShowAttachMenu(false);
+        appendOptimisticMessage(captionOrText);
+        chatService.sendMessage(conversationId, captionOrText);
+    };
+
+    const handlePickCamera = async () => {
+        setShowAttachMenu(false);
+        const uri = await takePhotoWithCamera();
+        if (uri) {
+            setPendingImageUri(uri);
+        }
+    };
+
+    const handlePickGallery = async () => {
+        setShowAttachMenu(false);
+        const uris = await pickImageFromGallery(false);
+        if (uris.length > 0) {
+            setPendingImageUri(uris[0]);
+        }
+    };
+
+    const handleSendLocation = (loc: { latitude: number; longitude: number; label: string }) => {
+        setShowAttachMenu(false);
+        const encoded = encodeChatMessagePayload({
+            kind: 'location',
+            latitude: loc.latitude,
+            longitude: loc.longitude,
+            label: loc.label,
+        });
+        appendOptimisticMessage(encoded);
+        chatService.sendMessage(conversationId, encoded);
+    };
+
+    const handleOpenLocation = async (latitude: number, longitude: number) => {
+        const url = buildGoogleMapsUrl(latitude, longitude);
+        try {
+            await Linking.openURL(url);
+        } catch {
+            showAlert('Maps unavailable', 'Could not open map application for this location.');
+        }
     };
 
     const startCall = () => {
@@ -204,6 +330,7 @@ export default function ChatScreen() {
         const prevItem = index > 0 ? messages[index - 1] : null;
         const isNewDate = !prevItem ||
             new Date(item.createdAt).toDateString() !== new Date(prevItem.createdAt).toDateString();
+        const parsed = parseChatMessageContent(item.content);
 
         return (
             <View>
@@ -226,7 +353,52 @@ export default function ChatScreen() {
                             ? { backgroundColor: colors.primary }
                             : { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1 }
                     ]}>
-                        <Text style={[styles.msgText, { color: isMine ? '#FFF' : colors.text }]}>{item.content}</Text>
+                        {parsed.kind === 'image' ? (
+                            <View style={styles.attachmentContent}>
+                                <TouchableOpacity activeOpacity={0.85} onPress={() => setPreviewImageUri(parsed.uri)}>
+                                    <Image source={{ uri: parsed.uri }} style={styles.msgImage} resizeMode="cover" />
+                                </TouchableOpacity>
+                                {!!parsed.caption && (
+                                    <Text style={[styles.msgText, { color: isMine ? '#FFF' : colors.text, marginTop: 6 }]}>
+                                        {parsed.caption}
+                                    </Text>
+                                )}
+                            </View>
+                        ) : parsed.kind === 'location' ? (
+                            <TouchableOpacity
+                                activeOpacity={0.85}
+                                style={[
+                                    styles.locationCard,
+                                    {
+                                        backgroundColor: isMine ? 'rgba(255,255,255,0.16)' : colors.background,
+                                        borderColor: isMine ? 'rgba(255,255,255,0.28)' : colors.border,
+                                    }
+                                ]}
+                                onPress={() => handleOpenLocation(parsed.latitude, parsed.longitude)}
+                            >
+                                <View style={styles.locationHeader}>
+                                    <View style={[styles.locationPinBadge, { backgroundColor: isMine ? 'rgba(255,255,255,0.25)' : colors.primary + '20' }]}>
+                                        <MapPin size={18} color={isMine ? '#FFF' : colors.primary} />
+                                    </View>
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={[styles.locationTitle, { color: isMine ? '#FFF' : colors.text }]} numberOfLines={2}>
+                                            {parsed.label}
+                                        </Text>
+                                        <Text style={[styles.locationCoords, { color: isMine ? 'rgba(255,255,255,0.78)' : colors.textSecondary }]}>
+                                            {parsed.latitude.toFixed(4)}, {parsed.longitude.toFixed(4)}
+                                        </Text>
+                                    </View>
+                                </View>
+                                <View style={styles.locationFooter}>
+                                    <ExternalLink size={13} color={isMine ? '#FFF' : colors.primary} />
+                                    <Text style={[styles.locationAction, { color: isMine ? '#FFF' : colors.primary }]}>
+                                        Open in Maps
+                                    </Text>
+                                </View>
+                            </TouchableOpacity>
+                        ) : (
+                            <Text style={[styles.msgText, { color: isMine ? '#FFF' : colors.text }]}>{parsed.text}</Text>
+                        )}
                         <View style={styles.metaRow}>
                             <Text style={[styles.msgTime, { color: isMine ? 'rgba(255,255,255,0.7)' : colors.textSecondary }]}>
                                 {formatMessageTime(item.createdAt)}
@@ -294,23 +466,76 @@ export default function ChatScreen() {
                 />
             )}
 
+            {/* Pending Photo Preview */}
+            {pendingImageUri && (
+                <View style={[styles.pendingBar, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
+                    <Image source={{ uri: pendingImageUri }} style={styles.pendingThumb} />
+                    <View style={{ flex: 1 }}>
+                        <Text style={[styles.pendingTitle, { color: colors.text }]}>Photo ready to send</Text>
+                        <Text style={[styles.pendingSub, { color: colors.textSecondary }]}>Add an optional caption or tap Send</Text>
+                    </View>
+                    <TouchableOpacity onPress={() => setPendingImageUri(null)} style={styles.pendingClose}>
+                        <X size={18} color={colors.textSecondary} />
+                    </TouchableOpacity>
+                </View>
+            )}
+
+            {/* Attachment Tray (Camera / Gallery / Location) */}
+            {showAttachMenu && (
+                <View style={[styles.attachTray, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
+                    {Platform.OS !== 'web' && (
+                        <TouchableOpacity style={styles.attachOption} onPress={handlePickCamera}>
+                            <View style={[styles.attachIconCircle, { backgroundColor: '#10B98120' }]}>
+                                <Camera size={20} color="#10B981" />
+                            </View>
+                            <Text style={[styles.attachLabel, { color: colors.text }]}>Camera</Text>
+                        </TouchableOpacity>
+                    )}
+                    <TouchableOpacity style={styles.attachOption} onPress={handlePickGallery}>
+                        <View style={[styles.attachIconCircle, { backgroundColor: '#6366F120' }]}>
+                            <ImageIcon size={20} color="#6366F1" />
+                        </View>
+                        <Text style={[styles.attachLabel, { color: colors.text }]}>Photo</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={styles.attachOption}
+                        onPress={() => {
+                            setShowAttachMenu(false);
+                            setLocationModalVisible(true);
+                        }}
+                    >
+                        <View style={[styles.attachIconCircle, { backgroundColor: '#F59E0B20' }]}>
+                            <MapPin size={20} color="#F59E0B" />
+                        </View>
+                        <Text style={[styles.attachLabel, { color: colors.text }]}>Location</Text>
+                    </TouchableOpacity>
+                </View>
+            )}
+
             {/* Input Bar (pushed above virtual keyboard) */}
             <View style={[
                 styles.inputBar,
                 { backgroundColor: colors.surface, borderTopColor: colors.border },
                 keyboardHeight > 0 && { marginBottom: keyboardHeight }
             ]}>
+                <TouchableOpacity
+                    style={[styles.attachBtn, { backgroundColor: showAttachMenu ? colors.primary + '20' : colors.background, borderColor: colors.border }]}
+                    onPress={() => setShowAttachMenu(prev => !prev)}
+                >
+                    {showAttachMenu ? <X size={20} color={colors.primary} /> : <Plus size={20} color={colors.primary} />}
+                </TouchableOpacity>
                 <TextInput
                     ref={inputRef}
                     style={[styles.input, { backgroundColor: colors.background, color: colors.text, borderColor: colors.border }]}
                     value={text}
                     onChangeText={setText}
-                    placeholder="Type a message..."
+                    placeholder={pendingImageUri ? 'Add a caption...' : 'Type a message...'}
                     placeholderTextColor={colors.textSecondary}
                     multiline
                     maxLength={1000}
                     returnKeyType="send"
                     onFocus={() => {
+                        setShowAttachMenu(false);
                         setTimeout(() => {
                             flatListRef.current?.scrollToEnd({ animated: true });
                             if (Platform.OS === 'web' && inputRef.current) {
@@ -321,13 +546,34 @@ export default function ChatScreen() {
                     onSubmitEditing={sendMessage}
                 />
                 <TouchableOpacity
-                    style={[styles.sendBtn, { backgroundColor: text.trim() ? colors.primary : colors.border }]}
+                    style={[styles.sendBtn, { backgroundColor: (text.trim() || pendingImageUri) && !sendingAttachment ? colors.primary : colors.border }]}
                     onPress={sendMessage}
-                    disabled={!text.trim()}
+                    disabled={(!text.trim() && !pendingImageUri) || sendingAttachment}
                 >
-                    <Send size={20} color="#FFF" />
+                    {sendingAttachment ? (
+                        <ActivityIndicator size="small" color="#FFF" />
+                    ) : (
+                        <Send size={20} color="#FFF" />
+                    )}
                 </TouchableOpacity>
             </View>
+
+            <ChatLocationModal
+                visible={locationModalVisible}
+                onClose={() => setLocationModalVisible(false)}
+                onSelectLocation={handleSendLocation}
+            />
+
+            <Modal visible={!!previewImageUri} transparent animationType="fade" onRequestClose={() => setPreviewImageUri(null)}>
+                <View style={styles.lightboxOverlay}>
+                    <TouchableOpacity style={styles.lightboxClose} onPress={() => setPreviewImageUri(null)}>
+                        <X size={26} color="#FFF" />
+                    </TouchableOpacity>
+                    {!!previewImageUri && (
+                        <Image source={{ uri: previewImageUri }} style={styles.lightboxImage} resizeMode="contain" />
+                    )}
+                </View>
+            </Modal>
         </SafeAreaView>
     );
 }
@@ -391,6 +637,70 @@ const styles = StyleSheet.create({
         flexDirection: 'row', alignItems: 'flex-end',
         paddingHorizontal: 12, paddingVertical: 8, borderTopWidth: 1, gap: 10
     },
+    attachBtn: {
+        width: 44, height: 44, borderRadius: 22, borderWidth: 1,
+        justifyContent: 'center', alignItems: 'center'
+    },
+    attachTray: {
+        flexDirection: 'row',
+        justifyContent: 'space-around',
+        paddingVertical: 12,
+        paddingHorizontal: 16,
+        borderTopWidth: 1,
+    },
+    attachOption: { alignItems: 'center', gap: 6, minWidth: 72 },
+    attachIconCircle: {
+        width: 46, height: 46, borderRadius: 23,
+        justifyContent: 'center', alignItems: 'center',
+    },
+    attachLabel: { fontSize: 12, fontWeight: '600' },
+    pendingBar: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 14,
+        paddingVertical: 8,
+        borderTopWidth: 1,
+        gap: 12,
+    },
+    pendingThumb: { width: 48, height: 48, borderRadius: 8 },
+    pendingTitle: { fontSize: 13, fontWeight: '700' },
+    pendingSub: { fontSize: 12 },
+    pendingClose: { padding: 6 },
+    attachmentContent: { maxWidth: 230 },
+    msgImage: { width: 220, height: 170, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.08)' },
+    locationCard: {
+        borderRadius: 12,
+        borderWidth: 1,
+        padding: 10,
+        minWidth: 200,
+        gap: 8,
+    },
+    locationHeader: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    locationPinBadge: {
+        width: 34, height: 34, borderRadius: 17,
+        justifyContent: 'center', alignItems: 'center',
+    },
+    locationTitle: { fontSize: 14, fontWeight: '700' },
+    locationCoords: { fontSize: 11, marginTop: 2 },
+    locationFooter: { flexDirection: 'row', alignItems: 'center', gap: 5, justifyContent: 'flex-end' },
+    locationAction: { fontSize: 12, fontWeight: '700' },
+    lightboxOverlay: {
+        flex: 1,
+        backgroundColor: 'rgba(0,0,0,0.92)',
+        justifyContent: 'center',
+        alignItems: 'center',
+        padding: 16,
+    },
+    lightboxClose: {
+        position: 'absolute',
+        top: 48,
+        right: 20,
+        zIndex: 10,
+        padding: 8,
+        borderRadius: 20,
+        backgroundColor: 'rgba(255,255,255,0.16)',
+    },
+    lightboxImage: { width: '100%', height: '80%' },
     input: {
         flex: 1, borderRadius: 20, borderWidth: 1,
         paddingHorizontal: 16, paddingVertical: 10, fontSize: 15,

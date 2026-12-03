@@ -15,6 +15,7 @@ import { initializeApp, cert } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getMessaging } from 'firebase-admin/messaging';
 import { findMatchingComplaints } from './matching';
+import { summarizeChatMessageContent } from './chatPayload';
 
 // Load environment variables
 dotenv.config();
@@ -128,13 +129,16 @@ wss.on('connection', (ws) => {
                 // Send to receiver
                 wsBroadcastToUser(otherUserId, payload);
 
+                const notifPreview = summarizeChatMessageContent(content, 80);
+                const pushPreview = summarizeChatMessageContent(content, 100);
+
                 // Create persistent in-app notification in DB for recipient
                 try {
                     await prisma.notification.create({
                         data: {
                             userId: otherUserId,
                             title: `New message from ${senderUser?.name || 'Someone'}`,
-                            message: content.length > 80 ? content.slice(0, 77) + '...' : content,
+                            message: notifPreview,
                             type: 'CHAT_MESSAGE',
                             payload: JSON.stringify({
                                 conversationId,
@@ -154,7 +158,7 @@ wss.on('connection', (ws) => {
                         await sendPushToUser(
                             recipient,
                             `New message from ${senderUser?.name || 'Someone'}`,
-                            content.length > 100 ? content.slice(0, 97) + '...' : content,
+                            pushPreview,
                             { url: `/chat/${conversationId}`, type: 'CHAT_MESSAGE', conversationId }
                         );
                     }
@@ -4089,6 +4093,9 @@ app.post('/api/conversations/:id/messages', authenticateToken, async (req: any, 
         const userId = req.user.id;
         const { id } = req.params;
         const { content } = req.body;
+        if (typeof content !== 'string' || !content.trim()) {
+            return res.status(400).json({ error: 'Message content is required' });
+        }
         const conv = await prisma.conversation.findFirst({ where: { id, OR: [{ initiatorId: userId }, { recipientId: userId }] } });
         if (!conv) return res.status(403).json({ error: 'Not in this conversation' });
 
@@ -4114,7 +4121,7 @@ app.post('/api/conversations/:id/messages', authenticateToken, async (req: any, 
         await notifyUserAction({
             userId: otherUserId,
             title: `New message from ${senderName}`,
-            message: String(content || '').length > 100 ? String(content).slice(0, 97) + '...' : String(content || ''),
+            message: summarizeChatMessageContent(content, 100),
             type: 'CHAT_MESSAGE',
             url: `/chat/${id}`,
             payload: { conversationId: id, senderId: userId, senderName },

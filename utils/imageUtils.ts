@@ -1,20 +1,30 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Manipulator from 'expo-image-manipulator';
 
+export interface ImageCompressionOptions {
+    maxWidth?: number;
+    compress?: number;
+}
+
 /**
  * Converts an image URI to a compressed base64 string
  * @param uri - The local file URI of the image
+ * @param options - Optional resize width and JPEG quality settings
  * @returns Base64 encoded string with data URI prefix
  */
-export const convertImageToBase64 = async (uri: string): Promise<string> => {
+export const convertImageToBase64 = async (
+    uri: string,
+    options: ImageCompressionOptions = {}
+): Promise<string> => {
+    const maxWidth = options.maxWidth ?? 400;
+    const compress = options.compress ?? 0.2;
     try {
         // Compress and resize image to reduce payload size
-        // Reverted to 400px/0.2 to avoid 413 Payload Too Large errors
         const manipulatedResult = await Manipulator.manipulateAsync(
             uri,
-            [{ resize: { width: 400 } }], // Resize to max width 400px
+            [{ resize: { width: maxWidth } }],
             {
-                compress: 0.2, // Compress to 20% quality
+                compress,
                 format: Manipulator.SaveFormat.JPEG,
                 base64: true
             }
@@ -24,12 +34,15 @@ export const convertImageToBase64 = async (uri: string): Promise<string> => {
             return `data:image/jpeg;base64,${manipulatedResult.base64}`;
         }
 
-        // Fallback if base64 is missing (shouldn't happen with base64: true)
+        // Fallback if base64 is missing
         const base64 = await FileSystem.readAsStringAsync(manipulatedResult.uri, {
             encoding: 'base64',
         });
         return `data:image/jpeg;base64,${base64}`;
     } catch (error) {
+        if (uri.startsWith('data:image/')) {
+            return uri;
+        }
         console.error('Error converting image to base64:', error);
         throw error;
     }

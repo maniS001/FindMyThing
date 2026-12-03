@@ -6,6 +6,7 @@ import { MessageCircle } from 'lucide-react-native';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL } from '../../constants/api';
+import { formatChatMessagePreview } from '../../utils/chatMessagePayload';
 
 
 interface Conversation {
@@ -59,7 +60,7 @@ export default function ChatInbox() {
                         </Text>
                     </View>
                     <Text style={[styles.preview, { color: colors.textSecondary }]} numberOfLines={1}>
-                        {lastMsg ? lastMsg.content : 'Start the conversation'}
+                        {lastMsg ? formatChatMessagePreview(lastMsg.content) : 'Start the conversation'}
                     </Text>
                 </View>
             </TouchableOpacity>
