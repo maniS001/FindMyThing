@@ -245,7 +245,7 @@ export default function Login() {
                         ) : (
                             <>
                                 <Text style={[styles.infoText, { color: colors.textSecondary }]}>
-                                    Enter the 6-digit code sent to {phone}
+                                    Enter the 6-digit code sent to {phone}. If no alert appears, search &quot;Firebase&quot; or check Spam &amp; blocked / Archived in your Messages app.
                                 </Text>
                                 <Input
                                     label="OTP"
@@ -253,6 +253,8 @@ export default function Login() {
                                     onChangeText={(v) => { setOtp(v.replace(/[^0-9]/g, '')); setError(''); }}
                                     placeholder="Enter 6-digit OTP"
                                     keyboardType="number-pad"
+                                    textContentType="oneTimeCode"
+                                    autoComplete="sms-otp"
                                     maxLength={6}
                                 />
                                 <Button
