@@ -283,7 +283,10 @@ export default function CallScreenWeb() {
             if (payload.conversationId !== conversationId) return;
             soundEffects.stopRingback();
             try {
-                await pcRef.current?.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+                const pc = pcRef.current;
+                if (pc && payload.sdp && pc.signalingState === 'have-local-offer') {
+                    await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+                }
                 setCallState('active');
                 updateCall({ status: 'active' });
             } catch (err) {

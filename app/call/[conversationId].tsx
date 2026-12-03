@@ -332,8 +332,15 @@ export default function CallScreen() {
 
         const handleAnswer = async (payload: WSPayload) => {
             if (payload.conversationId !== conversationId) return;
-            await pcRef.current?.setRemoteDescription(new RTCSessionDescription(payload.sdp) as any);
             stopRinging();
+            try {
+                const pc = pcRef.current;
+                if (pc && payload.sdp && pc.signalingState === 'have-local-offer') {
+                    await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp) as any);
+                }
+            } catch (err) {
+                console.warn('[WebRTC Native] setRemoteDescription error on answer:', err);
+            }
             setCallState('active');
             updateCall({ status: 'active' });
         };

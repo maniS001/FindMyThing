@@ -319,28 +319,52 @@ object CallNotificationHelper {
             pendingIntentFlags()
         )
 
-        val person = buildCallerPerson(callerName)
-        val callStyle = NotificationCompat.CallStyle
-            .forIncomingCall(person, declinePI, answerPI)
-            .setAnswerButtonColorHint(0xFF10B981.toInt())
-            .setDeclineButtonColorHint(0xFFEF4444.toInt())
+        val displayName = callerName.ifBlank { "Incoming Call" }
+        try {
+            val person = buildCallerPerson(displayName)
+            val callStyle = NotificationCompat.CallStyle
+                .forIncomingCall(person, declinePI, answerPI)
+                .setAnswerButtonColorHint(0xFF10B981.toInt())
+                .setDeclineButtonColorHint(0xFFEF4444.toInt())
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_INCOMING_CALLS_V4)
-            .setSmallIcon(context.applicationInfo.icon)
-            .setContentTitle(callerName.ifBlank { "Incoming Call" })
-            .setContentText("Audio call")
-            .setSubText("FindMyThing")
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setOngoing(true)
-            .setAutoCancel(false)
-            .setContentIntent(fullScreenPI)
-            .setFullScreenIntent(fullScreenPI, true)
-            .setStyle(callStyle)
-            .build()
+            val notification = NotificationCompat.Builder(context, CHANNEL_INCOMING_CALLS_V4)
+                .setSmallIcon(com.manikandan.findmything.R.drawable.ic_stat_findmything)
+                .setContentTitle(displayName)
+                .setContentText("Audio call")
+                .setSubText("FindMyThing")
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .setContentIntent(fullScreenPI)
+                .setFullScreenIntent(fullScreenPI, true)
+                .setStyle(callStyle)
+                .build()
 
-        NotificationManagerCompat.from(context).notify(INCOMING_CALL_NOTIF_ID, notification)
+            NotificationManagerCompat.from(context).notify(INCOMING_CALL_NOTIF_ID, notification)
+        } catch (_: Exception) {
+            try {
+                val fallback = NotificationCompat.Builder(context, CHANNEL_INCOMING_CALLS_V4)
+                    .setSmallIcon(com.manikandan.findmything.R.drawable.ic_stat_findmything)
+                    .setContentTitle(displayName)
+                    .setContentText("Incoming audio call")
+                    .setSubText("FindMyThing")
+                    .setPriority(NotificationCompat.PRIORITY_MAX)
+                    .setCategory(NotificationCompat.CATEGORY_CALL)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .setOngoing(true)
+                    .setAutoCancel(false)
+                    .setContentIntent(fullScreenPI)
+                    .setFullScreenIntent(fullScreenPI, true)
+                    .addAction(0, "Decline", declinePI)
+                    .addAction(0, "Answer", answerPI)
+                    .build()
+
+                NotificationManagerCompat.from(context).notify(INCOMING_CALL_NOTIF_ID, fallback)
+            } catch (_: Exception) {
+            }
+        }
     }
 
     fun dismissIncomingCall(context: Context) {
@@ -381,27 +405,29 @@ object CallNotificationHelper {
             pendingIntentFlags()
         )
 
-        val person = buildCallerPerson(callerName)
-        val callStyle = NotificationCompat.CallStyle
-            .forOngoingCall(person, hangupPI)
-            .setDeclineButtonColorHint(0xFFEF4444.toInt())
+        // Avoid CallStyle.forOngoingCall and setColorized(true) outside a ForegroundService,
+        // which throws IllegalArgumentException on Android 14-16 (targetSdk 36) when answered.
+        try {
+            val displayName = callerName.ifBlank { "FindMyThing" }
+            val notification = NotificationCompat.Builder(context, CHANNEL_ONGOING_CALLS)
+                .setSmallIcon(com.manikandan.findmything.R.drawable.ic_stat_findmything)
+                .setContentTitle("Audio call • $displayName")
+                .setContentText("Tap to return to call")
+                .setSubText("Ongoing call")
+                .setUsesChronometer(true)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setColor(0xFF10B981.toInt())
+                .setContentIntent(contentPI)
+                .addAction(0, "Hang up", hangupPI)
+                .build()
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ONGOING_CALLS)
-            .setSmallIcon(context.applicationInfo.icon)
-            .setContentTitle("Audio call")
-            .setContentText("Tap to return to call")
-            .setSubText(callerName.ifBlank { "FindMyThing" })
-            .setUsesChronometer(true)
-            .setOngoing(true)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setColorized(true)
-            .setColor(0xFF2563EB.toInt())
-            .setContentIntent(contentPI)
-            .setStyle(callStyle)
-            .build()
-
-        NotificationManagerCompat.from(context).notify(ONGOING_CALL_NOTIF_ID, notification)
+            NotificationManagerCompat.from(context).notify(ONGOING_CALL_NOTIF_ID, notification)
+        } catch (_: Exception) {
+        }
     }
 
     fun dismissOngoingCall(context: Context) {
