@@ -1,8 +1,8 @@
 import auth, { FirebaseAuthTypes } from '@react-native-firebase/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View, Modal, TouchableOpacity, FlatList, TextInput } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { DeviceEventEmitter, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View, Modal, TouchableOpacity, FlatList, TextInput } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ChevronDown } from 'lucide-react-native';
 import Button from '../../components/Button';
@@ -11,6 +11,7 @@ import { API_URL } from '../../constants/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useKeyboardVisible } from '../../hooks/useKeyboardVisible';
+import callNotificationBridge from '../../utils/callNotificationBridge';
 import { authWeb } from '../../utils/firebaseWeb';
 import { RecaptchaVerifier, signInWithPhoneNumber as signInWithPhoneNumberWeb } from 'firebase/auth';
 export default function Login() {
@@ -39,6 +40,11 @@ export default function Login() {
     const [message, setMessage] = useState('');
     const [timer, setTimer] = useState(0);
     const [confirmation, setConfirmation] = useState<FirebaseAuthTypes.ConfirmationResult | null>(null);
+    const verificationIdRef = useRef<string | null>(null);
+    const isVerifyingRef = useRef(false);
+    const lastFormattedPhoneRef = useRef('');
+    const phoneRef = useRef(phone);
+    phoneRef.current = phone;
 
     useEffect(() => {
         let interval: ReturnType<typeof setInterval>;
@@ -48,23 +54,72 @@ export default function Login() {
         return () => clearInterval(interval);
     }, [timer]);
 
+    const mapFirebaseAuthError = (e: any): string => {
+        if (e?.code === 'auth/missing-client-identifier' || e?.message?.includes('missing-client-identifier') || e?.code === 'auth/missing-app-credential') {
+            return 'Verification failed. Please ensure your internet connection is stable and try again.';
+        }
+        if (e?.code === 'auth/too-many-requests') {
+            return 'Too many attempts. Please wait a few minutes and try again.';
+        }
+        if (e?.code === 'auth/invalid-phone-number') {
+            return 'Invalid phone number. Please check and try again.';
+        }
+        return e?.message || 'Failed to send OTP. Please try again.';
+    };
+
+    const exchangeFirebaseUserAndLogin = useCallback(async (firebaseUser: any) => {
+        if (!firebaseUser) return;
+        const firebaseIdToken = await firebaseUser.getIdToken();
+        const pushToken = await AsyncStorage.getItem('expoPushToken');
+
+        const response = await fetch(`${API_URL}/auth/phone-login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ firebaseIdToken, pushToken }),
+        });
+
+        const responseText = await response.text();
+        let data: any = {};
+        try {
+            data = JSON.parse(responseText);
+        } catch {
+            console.error('Non-JSON server response:', responseText);
+            throw new Error(`Server returned error (${response.status}): ${responseText.substring(0, 100)}`);
+        }
+
+        if (!response.ok) {
+            if (data.error && data.error.includes('Name is required to register')) {
+                callNotificationBridge.stopSmsUserConsent();
+                router.replace({
+                    pathname: '/onboarding',
+                    params: { firebaseIdToken, phone: phoneRef.current.trim() }
+                });
+                return;
+            }
+            const errorMessage = data.details ? `${data.error}: ${data.details}` : (data.error || 'Login failed');
+            throw new Error(errorMessage);
+        }
+
+        callNotificationBridge.stopSmsUserConsent();
+        await login(data.token, data.user);
+    }, [login, router]);
 
     const handleSendOtp = async () => {
         setError('');
         setMessage('');
         // Format to strict Firebase E.164 format by stripping all spaces
         const formattedPhone = (selectedCountry.code + phone).replace(/\s+/g, '');
-        
+
         if (phone.trim().length < 5) {
             setError('Please enter a valid phone number');
             return;
         }
 
         setLoading(true);
-        try {
-            if (Platform.OS === 'web') {
+        if (Platform.OS === 'web') {
+            try {
                 console.log('Web platform detected. Using Firebase Web SDK.');
-                
+
                 // Always recreate to avoid stale DOM node references in React
                 if ((window as any).recaptchaVerifier) {
                     try { (window as any).recaptchaVerifier.clear(); } catch (e) {}
@@ -73,92 +128,146 @@ export default function Login() {
                     size: 'invisible'
                 });
                 const appVerifier = (window as any).recaptchaVerifier;
-                
+
                 const confirmationResult = await signInWithPhoneNumberWeb(authWeb, formattedPhone, appVerifier);
                 setConfirmation(confirmationResult as any);
                 setStep('otp');
                 setTimer(60);
                 setMessage('OTP sent successfully to your phone!');
-            } else {
-                const confirmationResult = await auth().signInWithPhoneNumber(formattedPhone);
-                setConfirmation(confirmationResult);
-                setStep('otp');
-                setTimer(60);
-                setMessage('OTP sent successfully!');
+            } catch (e: any) {
+                console.error('OTP Send Error:', e);
+                setError(mapFirebaseAuthError(e));
+            } finally {
+                setLoading(false);
             }
+            return;
+        }
+
+        if (Platform.OS === 'android') {
+            const isResend = lastFormattedPhoneRef.current === formattedPhone && verificationIdRef.current !== null;
+            lastFormattedPhoneRef.current = formattedPhone;
+            callNotificationBridge.startSmsUserConsent();
+            try {
+                auth()
+                    .verifyPhoneNumber(formattedPhone, 60, isResend)
+                    .on('state_changed', (snapshot) => {
+                        if (snapshot.verificationId) {
+                            verificationIdRef.current = snapshot.verificationId;
+                        }
+                        if (snapshot.state === auth.PhoneAuthState.CODE_SENT) {
+                            setStep('otp');
+                            setTimer(60);
+                            setLoading(false);
+                            setMessage('OTP sent! Waiting for automatic SMS detection...');
+                        } else if (snapshot.state === auth.PhoneAuthState.AUTO_VERIFIED) {
+                            if (snapshot.code) {
+                                setOtp(snapshot.code);
+                            }
+                            setStep('otp');
+                            setMessage('Phone verified automatically! Signing you in...');
+                            (async () => {
+                                if (isVerifyingRef.current) return;
+                                isVerifyingRef.current = true;
+                                try {
+                                    const credInput = auth.PhoneAuthProvider.credential(
+                                        (snapshot.verificationId ?? verificationIdRef.current ?? null) as any,
+                                        (snapshot.code ?? null) as any
+                                    );
+                                    const userCredential = await auth().signInWithCredential(credInput);
+                                    await exchangeFirebaseUserAndLogin(userCredential.user);
+                                } catch (autoErr: any) {
+                                    if (auth().currentUser) {
+                                        try {
+                                            await exchangeFirebaseUserAndLogin(auth().currentUser);
+                                            return;
+                                        } catch {}
+                                    }
+                                    setLoading(false);
+                                    if (!verificationIdRef.current) {
+                                        setError(mapFirebaseAuthError(autoErr));
+                                    }
+                                } finally {
+                                    isVerifyingRef.current = false;
+                                }
+                            })();
+                        } else if (snapshot.state === auth.PhoneAuthState.ERROR) {
+                            setLoading(false);
+                            setError(mapFirebaseAuthError(snapshot.error));
+                        }
+                    });
+            } catch (e: any) {
+                console.error('OTP Send Error:', e);
+                setError(mapFirebaseAuthError(e));
+                setLoading(false);
+            }
+            return;
+        }
+
+        try {
+            const confirmationResult = await auth().signInWithPhoneNumber(formattedPhone);
+            setConfirmation(confirmationResult);
+            setStep('otp');
+            setTimer(60);
+            setMessage('OTP sent successfully!');
         } catch (e: any) {
             console.error('OTP Send Error:', e);
-            
-            // Deeply analyzed Firebase Error Handling
-            if (e.code === 'auth/missing-client-identifier' || e.message?.includes('missing-client-identifier') || e.code === 'auth/missing-app-credential') {
-                setError('Verification failed. Please ensure your internet connection is stable and try again.');
-            } else if (e.code === 'auth/too-many-requests') {
-                setError('Too many attempts. Please wait a few minutes and try again.');
-            } else if (e.code === 'auth/invalid-phone-number') {
-                setError('Invalid phone number. Please check and try again.');
-            } else {
-                setError(e.message || 'Failed to send OTP. Please try again.');
-            }
+            setError(mapFirebaseAuthError(e));
         } finally {
             setLoading(false);
         }
     };
 
-    const handleVerifyOtp = async () => {
+    const handleVerifyOtp = useCallback(async (overrideCode?: string) => {
+        const code = typeof overrideCode === 'string' ? overrideCode : otp;
         setError('');
-        if (otp.length !== 6) {
+        if (code.length !== 6) {
             setError('Please enter the 6-digit OTP');
             return;
         }
-        if (!confirmation) {
+        if (!confirmation && !verificationIdRef.current) {
             setError('Session expired. Please resend OTP.');
             return;
         }
+        if (isVerifyingRef.current) return;
 
+        isVerifyingRef.current = true;
         setLoading(true);
         try {
-            const userCredential = await confirmation.confirm(otp);
-            const firebaseIdToken = await (userCredential as any).user.getIdToken();
-            const pushToken = await AsyncStorage.getItem('expoPushToken');
-
-            // Send to backend
-            const response = await fetch(`${API_URL}/auth/phone-login`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ firebaseIdToken, pushToken }),
-            });
-
-            const responseText = await response.text();
-            let data: any = {};
-            try {
-                data = JSON.parse(responseText);
-            } catch (pErr) {
-                console.error('Non-JSON server response:', responseText);
-                throw new Error(`Server returned error (${response.status}): ${responseText.substring(0, 100)}`);
+            let userCredential: any;
+            if (confirmation) {
+                userCredential = await confirmation.confirm(code);
+            } else if (verificationIdRef.current) {
+                const credential = auth.PhoneAuthProvider.credential(verificationIdRef.current, code);
+                userCredential = await auth().signInWithCredential(credential);
             }
-
-            if (!response.ok) {
-                if (data.error && data.error.includes('Name is required to register')) {
-                    // New user! Navigate to onboarding
-                    router.replace({
-                        pathname: '/onboarding',
-                        params: { firebaseIdToken, phone: phone.trim() }
-                    });
-                    return;
-                }
-                const errorMessage = data.details ? `${data.error}: ${data.details}` : (data.error || 'Login failed');
-                throw new Error(errorMessage);
-            }
-
-            // Existing user, log them in (AuthContext will auto-redirect to home)
-            await login(data.token, data.user);
+            await exchangeFirebaseUserAndLogin(userCredential?.user);
         } catch (e: any) {
             console.error('OTP Verify Error:', e);
             setError(e.message || 'Invalid OTP or Login Failed.');
         } finally {
+            isVerifyingRef.current = false;
             setLoading(false);
         }
-    };
+    }, [confirmation, exchangeFirebaseUserAndLogin, otp]);
+
+    useEffect(() => {
+        if (Platform.OS !== 'android') return;
+        const sub = DeviceEventEmitter.addListener('FindMyThingSmsOtpReceived', (ev: any) => {
+            const code = typeof ev?.code === 'string' ? ev.code.replace(/[^0-9]/g, '') : '';
+            if (code.length === 6) {
+                setOtp(code);
+                setError('');
+                setMessage('OTP detected! Verifying...');
+                if (verificationIdRef.current) {
+                    handleVerifyOtp(code);
+                }
+            }
+        });
+        return () => {
+            sub.remove();
+            callNotificationBridge.stopSmsUserConsent();
+        };
+    }, [handleVerifyOtp]);
 
     const formatTime = (seconds: number) => {
         const mins = Math.floor(seconds / 60);

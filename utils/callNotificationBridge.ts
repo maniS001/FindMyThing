@@ -49,6 +49,16 @@ export const callNotificationBridge = {
             nativeModule?.clearAuthContext?.();
         } catch {}
     },
+    startSmsUserConsent() {
+        try {
+            nativeModule?.startSmsUserConsent?.();
+        } catch {}
+    },
+    stopSmsUserConsent() {
+        try {
+            nativeModule?.stopSmsUserConsent?.();
+        } catch {}
+    },
 };
 
 export default callNotificationBridge;

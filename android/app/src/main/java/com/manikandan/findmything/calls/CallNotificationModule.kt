@@ -49,4 +49,14 @@ class CallNotificationModule(private val reactContext: ReactApplicationContext) 
     fun clearAuthContext() {
         CallNotificationHelper.clearAuthContext(reactContext)
     }
+
+    @ReactMethod
+    fun startSmsUserConsent() {
+        SmsConsentHelper.start(reactContext)
+    }
+
+    @ReactMethod
+    fun stopSmsUserConsent() {
+        SmsConsentHelper.stop(reactContext)
+    }
 }
