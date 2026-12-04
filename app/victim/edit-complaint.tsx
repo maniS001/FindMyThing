@@ -121,6 +121,9 @@ export default function EditComplaint() {
                 setContactInfo(data.contactInfo || '');
                 setExposePhoneNumber(Boolean(data.contactInfo?.trim()));
                 setDate(new Date(data.date));
+                if (typeof data.latitude === 'number' && typeof data.longitude === 'number') {
+                    setLocationCoords({ lat: data.latitude, lon: data.longitude });
+                }
 
                 if (data.targetCommunityId) {
                     setNotificationType('COMMUNITY');
@@ -207,6 +210,8 @@ export default function EditComplaint() {
                 notifyRadius: notificationType === 'RADIUS' ? parseInt(notifyRadius) || 1 : undefined,
                 targetCommunityId: notificationType === 'COMMUNITY' ? targetCommunityId || undefined : undefined,
                 targetOrganizationId: notificationType === 'ORGANIZATION' ? targetOrganizationId || undefined : undefined,
+                latitude: locationCoords?.lat,
+                longitude: locationCoords?.lon,
             });
 
             showAlert('Success', 'Report updated successfully.', [

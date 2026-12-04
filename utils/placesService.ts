@@ -31,6 +31,17 @@ export function getDistanceKm(lat1: number, lon1: number, lat2: number, lon2: nu
     return R * c;
 }
 
+export function formatLandmarkLabel(name: string, distanceKm?: number): string {
+    const cleaned = String(name || '')
+        .replace(/^(near|beside|opposite(?:\s+to)?|nearby)\s+/i, '')
+        .replace(/^["']+|["']+$/g, '')
+        .trim();
+    if (!cleaned) return '';
+    return typeof distanceKm === 'number' && distanceKm <= 0.035
+        ? `Beside "${cleaned}"`
+        : `Near "${cleaned}"`;
+}
+
 /**
  * Reverse geocode coords via backend (Google Geocoding + Nearby POI first, OSM fallback)
  */
@@ -46,6 +57,16 @@ export async function fetchAddressForCoords(lat: number, lon: number): Promise<s
     } catch {}
 
     // Direct client fallback if backend unreachable or returned coords
+    let nearbyLabel = '';
+    try {
+        const nearby = await fetchNearbyPlaces(lat, lon);
+        if (nearby.length > 0 && nearby[0].display_name) {
+            const top = nearby[0];
+            const topName = top.display_name.split(',')[0].trim() || top.display_name;
+            nearbyLabel = formatLandmarkLabel(topName, top.distanceKm);
+        }
+    } catch {}
+
     try {
         const nomRes = await fetch(
             `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json&zoom=18&addressdetails=1`,
@@ -55,34 +76,36 @@ export async function fetchAddressForCoords(lat: number, lon: number): Promise<s
             const data = await nomRes.json();
             if (data?.address) {
                 const a = data.address;
+                const directPoi = data.name || a.amenity || a.building || a.shop || a.place;
+                const hasHouseNumber = Boolean(a.house_number && (a.road || a.street));
+                const streetLine = hasHouseNumber ? `${a.house_number}, ${a.road || a.street}` : (a.road || a.street);
                 const parts = [
-                    data.name || a.amenity || a.building || a.shop || a.place,
-                    a.road || a.street,
+                    directPoi || (!hasHouseNumber ? nearbyLabel : ''),
+                    streetLine,
                     a.neighbourhood || a.quarter || a.residential,
                     a.suburb || a.village,
                     a.city_district,
                     a.town || a.city || a.county,
+                    a.state,
                     a.postcode,
                 ].filter(Boolean);
                 const uniq: string[] = [];
                 for (const p of parts) {
-                    if (!uniq.includes(p)) uniq.push(p);
+                    if (!uniq.some(u => u.toLowerCase() === String(p).toLowerCase())) uniq.push(p);
                 }
                 if (uniq.length >= 2) return uniq.join(', ');
-                if (data.display_name) return data.display_name;
+                if (data.display_name) {
+                    return !directPoi && !hasHouseNumber && nearbyLabel
+                        ? `${nearbyLabel}, ${data.display_name}`
+                        : data.display_name;
+                }
             }
         }
     } catch {}
 
-    try {
-        const nearby = await fetchNearbyPlaces(lat, lon);
-        if (nearby.length > 0 && nearby[0].display_name) {
-            const top = nearby[0];
-            return top.distanceKm !== undefined && top.distanceKm <= 0.15
-                ? top.display_name
-                : `Nearby ${top.display_name}`;
-        }
-    } catch {}
+    if (nearbyLabel) {
+        return nearbyLabel;
+    }
 
     return `Location (${lat.toFixed(4)}, ${lon.toFixed(4)})`;
 }

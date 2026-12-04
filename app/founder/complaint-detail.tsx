@@ -1,5 +1,5 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Calendar, Lock, MapPin, Phone, PhoneCall, MessageCircle } from 'lucide-react-native';
+import { Calendar, ExternalLink, Lock, MapPin, Phone, PhoneCall, MessageCircle } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { Image, Linking, ScrollView, StyleSheet, Text, useWindowDimensions, View, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -12,6 +12,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { Complaint, getComplaintById, Item, notifyOwner, updateComplaintStatus } from '../../store';
 import { showAlert } from '../../utils/alert';
+import { buildGoogleMapsUrl } from '../../utils/chatMessagePayload';
 
 export default function ComplaintDetail() {
     const { id, prefillFromItemId } = useLocalSearchParams<{ id: string; prefillFromItemId?: string }>();
@@ -106,6 +107,17 @@ export default function ComplaintDetail() {
                 showAlert('Call Failed', `Unable to launch dialer. Number: ${complaint.contactInfo}`);
             });
         }
+    };
+
+    const handleOpenMap = () => {
+        if (!complaint) return;
+        const hasCoords = typeof complaint.latitude === 'number' && typeof complaint.longitude === 'number';
+        const url = hasCoords
+            ? buildGoogleMapsUrl(complaint.latitude!, complaint.longitude!)
+            : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(complaint.location || '')}`;
+        Linking.openURL(url).catch(() => {
+            showAlert('Map Unavailable', 'Could not open map application for this location.');
+        });
     };
 
     const handleCall = async () => {
@@ -214,6 +226,28 @@ export default function ComplaintDetail() {
                             <View style={styles.infoContent}>
                                 <Text style={[styles.infoLabel, { color: colors.textSecondary }]}>Location</Text>
                                 <Text style={[styles.infoValue, { color: colors.text }]}>{complaint.location}</Text>
+                                <TouchableOpacity
+                                    style={[
+                                        styles.seeMapBtn,
+                                        {
+                                            backgroundColor: colors.primary + '14',
+                                            borderColor: colors.primary + '40',
+                                        },
+                                    ]}
+                                    onPress={handleOpenMap}
+                                    activeOpacity={0.8}
+                                >
+                                    <MapPin size={14} color={colors.primary} />
+                                    <Text style={[styles.seeMapBtnText, { color: colors.primary }]}>
+                                        See on Map
+                                    </Text>
+                                    <ExternalLink size={13} color={colors.primary} />
+                                </TouchableOpacity>
+                                {typeof complaint.latitude === 'number' && typeof complaint.longitude === 'number' && (
+                                    <Text style={{ fontSize: 11, color: colors.textSecondary, marginTop: 4 }}>
+                                        Exact pinned GPS: {complaint.latitude.toFixed(5)}, {complaint.longitude.toFixed(5)}
+                                    </Text>
+                                )}
                             </View>
                         </View>
 
@@ -423,6 +457,21 @@ const styles = StyleSheet.create({
     infoValue: {
         fontSize: 16,
         fontWeight: '600',
+    },
+    seeMapBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        alignSelf: 'flex-start',
+        gap: 6,
+        marginTop: 8,
+        paddingHorizontal: 12,
+        paddingVertical: 7,
+        borderRadius: 10,
+        borderWidth: 1,
+    },
+    seeMapBtnText: {
+        fontSize: 13,
+        fontWeight: '700',
     },
     description: {
         fontSize: 16,

@@ -1,3 +1,10 @@
+import {
+    filterAndSortNearbyPois,
+    formatLandmarkPrefix,
+    resolveGoogleGeocodeAddress,
+    resolveOsmGeocodeAddress,
+} from '../backend/src/placesHelper';
+
 /**
  * Location and Proximity Test Suite
  * Tests Haversine distance, boundary filtering, and reverse geocoding formatting.
@@ -103,5 +110,142 @@ describe('Address Formatting and Deduplication', () => {
         });
 
         expect(formatted).toBe('Chidambaram, 608002');
+    });
+});
+
+describe('Reverse Geocoding Pincode & Nearby Landmark Resolution', () => {
+    const lat = 13.1055;
+    const lng = 80.2495;
+
+    test('formats Beside when <= 35m and Near when farther', () => {
+        expect(formatLandmarkPrefix('Arun Bakery', 0.02)).toBe('Beside "Arun Bakery"');
+        expect(formatLandmarkPrefix('Nearby Arun Bakery', 0.12)).toBe('Near "Arun Bakery"');
+    });
+
+    test('filters political area entries and sorts nearest registered POI first', () => {
+        const pois = filterAndSortNearbyPois(
+            [
+                {
+                    name: 'Chennai',
+                    types: ['locality', 'political'],
+                    geometry: { location: { lat, lng } },
+                },
+                {
+                    name: 'Farther Shop',
+                    vicinity: 'Perambur',
+                    types: ['store', 'point_of_interest'],
+                    geometry: { location: { lat: lat + 0.004, lng } },
+                },
+                {
+                    name: 'Arun Bakery',
+                    vicinity: 'Konnur High Rd, Otteri',
+                    types: ['bakery', 'store', 'point_of_interest'],
+                    geometry: { location: { lat: lat + 0.0005, lng } },
+                },
+            ],
+            lat,
+            lng
+        );
+
+        expect(pois).toHaveLength(2);
+        expect(pois[0].name).toBe('Arun Bakery');
+        expect(pois[1].name).toBe('Farther Shop');
+    });
+
+    test('prefers authoritative 600012 postal_code/plus_code over multi-pincode route 600011 and prepends Near landmark when exact street address missing', () => {
+        const geocodeResults = [
+            {
+                types: ['plus_code'],
+                formatted_address: '464X+6R Chennai, Tamil Nadu 600012, India',
+                geometry: { location: { lat, lng } },
+                address_components: [
+                    { long_name: 'Otteri', types: ['sublocality_level_2', 'sublocality', 'political'] },
+                    { long_name: 'Perambur', types: ['sublocality_level_1', 'sublocality', 'political'] },
+                    { long_name: 'Chennai', types: ['locality', 'political'] },
+                    { long_name: 'Tamil Nadu', types: ['administrative_area_level_1', 'political'] },
+                    { long_name: '600012', types: ['postal_code'] },
+                ],
+            },
+            {
+                types: ['route'],
+                formatted_address: 'Konnur High Rd, Perambur, Chennai, Tamil Nadu 600011, India',
+                geometry: { location: { lat: lat + 0.005, lng: lng + 0.005 } },
+                address_components: [
+                    { long_name: 'Konnur High Rd', types: ['route'] },
+                    { long_name: 'Perambur', types: ['sublocality_level_1', 'sublocality', 'political'] },
+                    { long_name: 'Chennai', types: ['locality', 'political'] },
+                    { long_name: 'Tamil Nadu', types: ['administrative_area_level_1', 'political'] },
+                    { long_name: '600011', types: ['postal_code'] },
+                ],
+            },
+        ];
+
+        const nearbyPois = filterAndSortNearbyPois(
+            [
+                {
+                    name: 'Arun Bakery',
+                    vicinity: 'Konnur High Rd, Otteri, Chennai 600011',
+                    types: ['bakery', 'food', 'point_of_interest', 'establishment'],
+                    geometry: { location: { lat: lat + 0.0006, lng } },
+                },
+            ],
+            lat,
+            lng
+        );
+
+        const resolved = resolveGoogleGeocodeAddress({ geocodeResults, nearbyPois, lat, lng });
+        expect(resolved).not.toBeNull();
+        expect(resolved!.isExact).toBe(false);
+        expect(resolved!.postalCode).toBe('600012');
+        expect(resolved!.address).toContain('Near "Arun Bakery"');
+        expect(resolved!.address).toContain('600012');
+        expect(resolved!.address).not.toContain('600011');
+    });
+
+    test('keeps exact street_address without landmark prefix and enforces authoritative postal_code', () => {
+        const geocodeResults = [
+            {
+                types: ['street_address'],
+                formatted_address: '14, Anderson Rd, Jamalia, Chennai, Tamil Nadu 600012, India',
+                geometry: { location: { lat: lat + 0.0001, lng } },
+                address_components: [
+                    { long_name: '14', types: ['street_number'] },
+                    { long_name: 'Anderson Rd', types: ['route'] },
+                    { long_name: 'Jamalia', types: ['sublocality_level_2', 'sublocality', 'political'] },
+                    { long_name: 'Chennai', types: ['locality', 'political'] },
+                    { long_name: '600012', types: ['postal_code'] },
+                ],
+            },
+        ];
+
+        const resolved = resolveGoogleGeocodeAddress({
+            geocodeResults,
+            nearbyPois: [],
+            lat,
+            lng,
+        });
+        expect(resolved?.isExact).toBe(true);
+        expect(resolved?.address).toContain('14, Anderson Rd');
+        expect(resolved?.address).toContain('600012');
+    });
+
+    test('OSM fallback uses Overpass landmark Near prefix when house_number missing', () => {
+        const resolved = resolveOsmGeocodeAddress({
+            nomData: {
+                address: {
+                    road: 'Strahans Road',
+                    suburb: 'Otteri',
+                    city: 'Chennai',
+                    postcode: '600012',
+                },
+            },
+            overpassLandmark: {
+                name: 'Arun Bakery',
+                vicinity: 'Strahans Road, Otteri',
+                distanceKm: 0.08,
+            },
+        });
+        expect(resolved?.isExact).toBe(false);
+        expect(resolved?.address).toBe('Near "Arun Bakery", Strahans Road, Otteri, Chennai, 600012');
     });
 });

@@ -21,6 +21,7 @@ import {
     LocationResult,
     fetchAddressForCoords,
     fetchNearbyPlaces,
+    formatLandmarkLabel,
     resolveGooglePlaceDetails,
     searchPlacesWithFallback,
 } from '../utils/placesService';
@@ -152,9 +153,9 @@ export default function LocationPicker({
                     const nearby = await fetchNearbyPlaces(location.coords.latitude, location.coords.longitude);
                     if (nearby.length > 0 && nearby[0].display_name) {
                         const top = nearby[0];
-                        address = top.distanceKm !== undefined && top.distanceKm <= 0.15
-                            ? top.display_name
-                            : `Nearby ${top.display_name}`;
+                        const [topName, ...rest] = top.display_name.split(',');
+                        const prefix = formatLandmarkLabel(topName || top.display_name, top.distanceKm);
+                        address = rest.length > 0 ? `${prefix}, ${rest.join(',').trim()}` : prefix;
                     }
                 } catch {}
             }
@@ -188,9 +189,13 @@ export default function LocationPicker({
     const handleMapConfirm = async () => {
         if (!markerCoord) return;
         setLoading(true);
+        const resolved = await fetchAddressForCoords(markerCoord.latitude, markerCoord.longitude);
+        const cleanedResolved = resolved.startsWith('Location (') ? '' : resolved;
         const address = selectedPoiName
-            ? `${selectedPoiName} (${await fetchAddressForCoords(markerCoord.latitude, markerCoord.longitude)})`
-            : await fetchAddressForCoords(markerCoord.latitude, markerCoord.longitude);
+            ? (cleanedResolved && cleanedResolved.toLowerCase().includes(selectedPoiName.toLowerCase())
+                ? cleanedResolved
+                : [selectedPoiName, cleanedResolved].filter(Boolean).join(', '))
+            : resolved;
         onChange(address, { latitude: markerCoord.latitude, longitude: markerCoord.longitude });
         setUserCoords({ lat: markerCoord.latitude, lon: markerCoord.longitude });
         setSelectedPoiName(null);

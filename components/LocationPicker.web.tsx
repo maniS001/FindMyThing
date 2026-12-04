@@ -243,9 +243,19 @@ export default function LocationPicker({
         setMapModalVisible(true);
     };
 
-    const confirmMapSelection = () => {
+    const confirmMapSelection = async () => {
         if (!pinnedCoords) return;
-        const address = pinAddress || `Location (${pinnedCoords.lat.toFixed(4)}, ${pinnedCoords.lon.toFixed(4)})`;
+        let address = pinAddress;
+        if (!address || pinLoading || address.startsWith('Location (')) {
+            setPinLoading(true);
+            try {
+                address = await fetchAddressForCoords(pinnedCoords.lat, pinnedCoords.lon);
+            } catch {
+                address = `Location (${pinnedCoords.lat.toFixed(4)}, ${pinnedCoords.lon.toFixed(4)})`;
+            } finally {
+                setPinLoading(false);
+            }
+        }
         onChange(address, { latitude: pinnedCoords.lat, longitude: pinnedCoords.lon });
         setQuery(address);
         setUserCoords(pinnedCoords);
