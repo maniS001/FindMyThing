@@ -35,6 +35,7 @@ object SmsConsentHelper {
                 val message = data.getStringExtra(SmsRetriever.EXTRA_SMS_MESSAGE) ?: return
                 val code = OTP_REGEX.find(message)?.groupValues?.getOrNull(1) ?: return
                 val reactCtx = appContextRef ?: return
+                if (!reactCtx.hasActiveReactInstance()) return
                 val params = Arguments.createMap().apply {
                     putString("code", code)
                     putString("message", message)
@@ -42,7 +43,7 @@ object SmsConsentHelper {
                 reactCtx
                     .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
                     .emit("FindMyThingSmsOtpReceived", params)
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
         }
     }
@@ -60,6 +61,7 @@ object SmsConsentHelper {
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context, intent: Intent) {
                     if (intent.action != SmsRetriever.SMS_RETRIEVED_ACTION) return
+                    stop(appContextRef ?: context)
                     try {
                         val extras = intent.extras ?: return
                         @Suppress("DEPRECATION")
@@ -78,8 +80,15 @@ object SmsConsentHelper {
                         } ?: return
 
                         val activity = appContextRef?.currentActivity ?: return
-                        activity.startActivityForResult(consentIntent, REQ_USER_CONSENT)
-                    } catch (_: Exception) {
+                        activity.runOnUiThread {
+                            try {
+                                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                                if (consentIntent.resolveActivity(activity.packageManager) == null) return@runOnUiThread
+                                activity.startActivityForResult(consentIntent, REQ_USER_CONSENT)
+                            } catch (_: Throwable) {
+                            }
+                        }
+                    } catch (_: Throwable) {
                     }
                 }
             }
@@ -98,8 +107,9 @@ object SmsConsentHelper {
             }
             activeReceiver = receiver
 
-            SmsRetriever.getClient(reactContext).startSmsUserConsent(null)
-        } catch (_: Exception) {
+            val clientContext: Context = reactContext.currentActivity ?: reactContext
+            SmsRetriever.getClient(clientContext).startSmsUserConsent(null)
+        } catch (_: Throwable) {
         }
     }
 
@@ -108,7 +118,7 @@ object SmsConsentHelper {
         activeReceiver = null
         try {
             context.unregisterReceiver(receiver)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
     }
 }

@@ -2564,36 +2564,49 @@ app.get('/api/complaints', async (req, res) => {
             orderBy: { createdAt: 'desc' },
         });
 
-        // Apply radius filter if provided and not filtering by community/org
-        if (radius !== undefined && !communityId && !orgId) {
-            const searchRadius = parseFloat(String(radius));
-            const rawLat = lat !== undefined ? parseFloat(String(lat)) : currentUser?.latitude;
-            const rawLng = lng !== undefined ? parseFloat(String(lng)) : currentUser?.longitude;
+        const rawLat = lat !== undefined ? parseFloat(String(lat)) : currentUser?.latitude;
+        const rawLng = lng !== undefined ? parseFloat(String(lng)) : currentUser?.longitude;
+        const hasValidCoords =
+            typeof rawLat === 'number' &&
+            Number.isFinite(rawLat) &&
+            typeof rawLng === 'number' &&
+            Number.isFinite(rawLng);
 
-            if (
-                Number.isFinite(searchRadius) &&
-                searchRadius > 0 &&
-                typeof rawLat === 'number' &&
-                Number.isFinite(rawLat) &&
-                typeof rawLng === 'number' &&
-                Number.isFinite(rawLng)
-            ) {
-                complaints = complaints.filter((complaint: any) => {
-                    if (
-                        typeof complaint.latitude === 'number' &&
-                        Number.isFinite(complaint.latitude) &&
-                        typeof complaint.longitude === 'number' &&
-                        Number.isFinite(complaint.longitude)
-                    ) {
-                        const distance = calculateDistance(rawLat, rawLng, complaint.latitude, complaint.longitude);
-                        return distance <= searchRadius;
-                    }
-                    return false;
-                });
+        let enrichedComplaints = complaints.map((complaint: any) => {
+            const hasComplaintCoords =
+                typeof complaint.latitude === 'number' &&
+                Number.isFinite(complaint.latitude) &&
+                typeof complaint.longitude === 'number' &&
+                Number.isFinite(complaint.longitude);
+            const distanceKm = hasValidCoords && hasComplaintCoords
+                ? Number(calculateDistance(rawLat, rawLng, complaint.latitude, complaint.longitude).toFixed(2))
+                : null;
+            return { ...complaint, distanceKm };
+        });
+
+        // Apply radius filter if provided and not filtering by community/org
+        if (radius !== undefined && !communityId && !orgId && hasValidCoords) {
+            const searchRadius = parseFloat(String(radius));
+            if (Number.isFinite(searchRadius) && searchRadius > 0) {
+                enrichedComplaints = enrichedComplaints.filter(
+                    (c: any) => c.distanceKm !== null && c.distanceKm <= searchRadius
+                );
             }
         }
 
-        const sanitizedComplaints = complaints.map((c: any) => ({
+        // Order by nearest distance first when caller coordinates are available
+        if (hasValidCoords) {
+            enrichedComplaints.sort((a: any, b: any) => {
+                if (a.distanceKm !== null && b.distanceKm !== null) {
+                    return a.distanceKm - b.distanceKm;
+                }
+                if (a.distanceKm !== null) return -1;
+                if (b.distanceKm !== null) return 1;
+                return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+            });
+        }
+
+        const sanitizedComplaints = enrichedComplaints.map((c: any) => ({
             ...c,
             contactInfo: (c.exposePhoneNumber || (currentUser && c.userId === currentUser.id)) ? c.contactInfo : null,
         }));

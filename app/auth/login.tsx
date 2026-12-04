@@ -42,9 +42,13 @@ export default function Login() {
     const [confirmation, setConfirmation] = useState<FirebaseAuthTypes.ConfirmationResult | null>(null);
     const verificationIdRef = useRef<string | null>(null);
     const isVerifyingRef = useRef(false);
+    const handleVerifyOtpRef = useRef<(overrideCode?: string) => void>(() => {});
+    const exchangeRef = useRef<(fbUser: any) => Promise<void>>(async () => {});
+    const stepRef = useRef<'phone' | 'otp'>('phone');
     const lastFormattedPhoneRef = useRef('');
     const phoneRef = useRef(phone);
     phoneRef.current = phone;
+    stepRef.current = step;
 
     useEffect(() => {
         let interval: ReturnType<typeof setInterval>;
@@ -144,60 +148,24 @@ export default function Login() {
         }
 
         if (Platform.OS === 'android') {
-            const isResend = lastFormattedPhoneRef.current === formattedPhone && verificationIdRef.current !== null;
+            const isResend = lastFormattedPhoneRef.current === formattedPhone && confirmation !== null;
             lastFormattedPhoneRef.current = formattedPhone;
             callNotificationBridge.startSmsUserConsent();
             try {
-                auth()
-                    .verifyPhoneNumber(formattedPhone, 60, isResend)
-                    .on('state_changed', (snapshot) => {
-                        if (snapshot.verificationId) {
-                            verificationIdRef.current = snapshot.verificationId;
-                        }
-                        if (snapshot.state === auth.PhoneAuthState.CODE_SENT) {
-                            setStep('otp');
-                            setTimer(60);
-                            setLoading(false);
-                            setMessage('OTP sent! Waiting for automatic SMS detection...');
-                        } else if (snapshot.state === auth.PhoneAuthState.AUTO_VERIFIED) {
-                            if (snapshot.code) {
-                                setOtp(snapshot.code);
-                            }
-                            setStep('otp');
-                            setMessage('Phone verified automatically! Signing you in...');
-                            (async () => {
-                                if (isVerifyingRef.current) return;
-                                isVerifyingRef.current = true;
-                                try {
-                                    const credInput = auth.PhoneAuthProvider.credential(
-                                        (snapshot.verificationId ?? verificationIdRef.current ?? null) as any,
-                                        (snapshot.code ?? null) as any
-                                    );
-                                    const userCredential = await auth().signInWithCredential(credInput);
-                                    await exchangeFirebaseUserAndLogin(userCredential.user);
-                                } catch (autoErr: any) {
-                                    if (auth().currentUser) {
-                                        try {
-                                            await exchangeFirebaseUserAndLogin(auth().currentUser);
-                                            return;
-                                        } catch {}
-                                    }
-                                    setLoading(false);
-                                    if (!verificationIdRef.current) {
-                                        setError(mapFirebaseAuthError(autoErr));
-                                    }
-                                } finally {
-                                    isVerifyingRef.current = false;
-                                }
-                            })();
-                        } else if (snapshot.state === auth.PhoneAuthState.ERROR) {
-                            setLoading(false);
-                            setError(mapFirebaseAuthError(snapshot.error));
-                        }
-                    });
+                // Ensure no stale Firebase session triggers onAuthStateChanged prematurely
+                await auth().signOut().catch(() => {});
+                // Use signInWithPhoneNumber instead of verifyPhoneNumber to avoid
+                // RNFBAuthModule.verifyPhoneNumber's fragile Parcel offset crash on Android.
+                const confirmationResult = await (auth().signInWithPhoneNumber as any)(formattedPhone, isResend);
+                setConfirmation(confirmationResult);
+                verificationIdRef.current = confirmationResult?.verificationId || null;
+                setStep('otp');
+                setTimer(60);
+                setMessage('OTP sent! Waiting for automatic SMS detection...');
             } catch (e: any) {
                 console.error('OTP Send Error:', e);
                 setError(mapFirebaseAuthError(e));
+            } finally {
                 setLoading(false);
             }
             return;
@@ -250,24 +218,42 @@ export default function Login() {
         }
     }, [confirmation, exchangeFirebaseUserAndLogin, otp]);
 
+    handleVerifyOtpRef.current = handleVerifyOtp;
+    exchangeRef.current = exchangeFirebaseUserAndLogin;
+
     useEffect(() => {
         if (Platform.OS !== 'android') return;
-        const sub = DeviceEventEmitter.addListener('FindMyThingSmsOtpReceived', (ev: any) => {
+        const smsSub = DeviceEventEmitter.addListener('FindMyThingSmsOtpReceived', (ev: any) => {
             const code = typeof ev?.code === 'string' ? ev.code.replace(/[^0-9]/g, '') : '';
             if (code.length === 6) {
                 setOtp(code);
                 setError('');
                 setMessage('OTP detected! Verifying...');
-                if (verificationIdRef.current) {
-                    handleVerifyOtp(code);
+                setTimeout(() => {
+                    handleVerifyOtpRef.current(code);
+                }, 150);
+            }
+        });
+        const authSub = auth().onAuthStateChanged(async (fbUser) => {
+            if (fbUser && stepRef.current === 'otp' && !isVerifyingRef.current) {
+                isVerifyingRef.current = true;
+                setLoading(true);
+                try {
+                    await exchangeRef.current(fbUser);
+                } catch (err: any) {
+                    setError(err?.message || 'Verification failed. Please try again.');
+                } finally {
+                    isVerifyingRef.current = false;
+                    setLoading(false);
                 }
             }
         });
         return () => {
-            sub.remove();
+            smsSub.remove();
+            authSub();
             callNotificationBridge.stopSmsUserConsent();
         };
-    }, [handleVerifyOtp]);
+    }, []);
 
     const formatTime = (seconds: number) => {
         const mins = Math.floor(seconds / 60);

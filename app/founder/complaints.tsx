@@ -1,7 +1,7 @@
 import { useRouter } from 'expo-router';
-import { Calendar, MapPin, Search, SlidersHorizontal, X } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, FlatList, Image, KeyboardAvoidingView, Platform, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from 'react-native';
+import { Calendar, MapPin, Navigation, Search, SlidersHorizontal } from 'lucide-react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, FlatList, Image, KeyboardAvoidingView, Linking, Platform, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Card from '../../components/Card';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -9,6 +9,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { API_URL } from '../../constants/api';
 import { Complaint, searchComplaints } from '../../store';
 import * as Location from 'expo-location';
+import { showAlert } from '../../utils/alert';
 
 export default function ViewComplaints() {
     const router = useRouter();
@@ -31,6 +32,8 @@ export default function ViewComplaints() {
     const [orgs, setOrgs] = useState<any[]>([]);
 
     const [locationHint, setLocationHint] = useState<string | null>(null);
+    const [locationIssue, setLocationIssue] = useState<'services_disabled' | 'permission_denied' | 'unavailable' | null>(null);
+    const hasPromptedLocationRef = useRef(false);
 
     useEffect(() => {
         if (token) {
@@ -46,47 +49,89 @@ export default function ViewComplaints() {
     }, [token]);
 
     useEffect(() => {
-        handleSearch();
+        handleSearch({ promptIfLocationOff: !hasPromptedLocationRef.current });
+        hasPromptedLocationRef.current = true;
     }, [token]);
 
     const activeFilterLabel = () => {
         if (filterType === 'COMMUNITY' && selectedCommunity) return `👥 ${selectedCommunity.name}`;
         if (filterType === 'ORGANIZATION' && selectedOrg) return `🏢 ${selectedOrg.name}`;
-        return filterRadius === 'All' ? '📍 All locations' : `📍 ${filterRadius} km radius`;
+        return filterRadius === 'All' ? '📍 All locations (Nearest first)' : `📍 ${filterRadius} km radius`;
     };
 
-    const getDeviceCoords = async (): Promise<{ lat?: number; lng?: number }> => {
+    const getDeviceCoords = async (): Promise<{
+        lat?: number;
+        lng?: number;
+        issue?: 'services_disabled' | 'permission_denied' | 'unavailable';
+    }> => {
         try {
             if (Platform.OS === 'web') {
                 if (typeof navigator !== 'undefined' && navigator.geolocation) {
-                    const pos = await new Promise<GeolocationPosition | null>((resolve) => {
+                    const res = await new Promise<{ lat?: number; lng?: number; issue?: 'services_disabled' | 'permission_denied' }>((resolve) => {
                         navigator.geolocation.getCurrentPosition(
-                            (p) => resolve(p),
-                            () => resolve(null),
-                            { enableHighAccuracy: false, timeout: 6000, maximumAge: 60000 }
+                            (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
+                            (err) => resolve({ issue: err?.code === 1 ? 'permission_denied' : 'services_disabled' }),
+                            { enableHighAccuracy: false, timeout: 7000, maximumAge: 60000 }
                         );
                     });
-                    if (pos) {
-                        return { lat: pos.coords.latitude, lng: pos.coords.longitude };
-                    }
+                    return res;
                 }
-                return {};
+                return { issue: 'unavailable' };
+            }
+
+            const servicesEnabled = await Location.hasServicesEnabledAsync();
+            if (!servicesEnabled) {
+                return { issue: 'services_disabled' };
             }
 
             const { status } = await Location.requestForegroundPermissionsAsync();
-            if (status === 'granted') {
-                let loc = null;
+            if (status !== 'granted') {
+                return { issue: 'permission_denied' };
+            }
+
+            let loc = null;
+            try {
+                loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+            } catch {
+                loc = await Location.getLastKnownPositionAsync({});
+            }
+            if (loc) {
+                return { lat: loc.coords.latitude, lng: loc.coords.longitude };
+            }
+            return { issue: 'unavailable' };
+        } catch {
+            return { issue: 'unavailable' };
+        }
+    };
+
+    const requestTurnOnLocation = async (issueType?: 'services_disabled' | 'permission_denied' | 'unavailable') => {
+        if (Platform.OS === 'android') {
+            if (issueType === 'services_disabled') {
                 try {
-                    loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-                } catch {
-                    loc = await Location.getLastKnownPositionAsync({});
-                }
-                if (loc) {
-                    return { lat: loc.coords.latitude, lng: loc.coords.longitude };
+                    await Location.enableNetworkProviderAsync();
+                } catch {}
+            } else if (issueType === 'permission_denied') {
+                const { status } = await Location.requestForegroundPermissionsAsync();
+                if (status !== 'granted') {
+                    await Linking.openSettings().catch(() => {});
+                    return;
                 }
             }
-        } catch {}
-        return {};
+            await handleSearch();
+            return;
+        }
+
+        if (Platform.OS === 'ios') {
+            if (issueType === 'permission_denied' || issueType === 'services_disabled') {
+                await Linking.openSettings().catch(() => {});
+            } else {
+                await handleSearch();
+            }
+            return;
+        }
+
+        // Web retry triggers browser geolocation prompt again
+        await handleSearch();
     };
 
     const handleSearch = async (overrides?: {
@@ -94,6 +139,7 @@ export default function ViewComplaints() {
         radius?: string;
         community?: any;
         org?: any;
+        promptIfLocationOff?: boolean;
     }) => {
         const activeType = overrides?.type ?? filterType;
         const activeRadius = overrides?.radius ?? filterRadius;
@@ -102,18 +148,39 @@ export default function ViewComplaints() {
 
         setLoading(true);
         setLocationHint(null);
+        setLocationIssue(null);
         try {
             let lat: number | undefined;
             let lng: number | undefined;
             let radiusNum: number | undefined;
 
-            if (activeType === 'RADIUS' && activeRadius !== 'All') {
-                radiusNum = parseFloat(activeRadius);
+            if (activeType === 'RADIUS') {
+                if (activeRadius !== 'All') {
+                    radiusNum = parseFloat(activeRadius);
+                }
                 const coords = await getDeviceCoords();
                 lat = coords.lat;
                 lng = coords.lng;
                 if (lat === undefined || lng === undefined) {
-                    setLocationHint('Using saved account location because live GPS is unavailable.');
+                    const issue = coords.issue || 'services_disabled';
+                    setLocationIssue(issue);
+                    setLocationHint(
+                        issue === 'permission_denied'
+                            ? 'Location permission is off. Enable location to sort and filter nearby complaints.'
+                            : 'Device location is turned off. Turn on location to sort and filter nearby complaints.'
+                    );
+                    if (overrides?.promptIfLocationOff) {
+                        showAlert(
+                            'Turn On Location',
+                            Platform.OS === 'web'
+                                ? 'Location access is off or blocked. Please enable location in your browser/device settings to see complaints near your current location.'
+                                : 'Your location is turned off. Please turn on device location to filter and sort complaints near you.',
+                            [
+                                { text: 'Not Now', style: 'cancel' },
+                                { text: 'Turn On Location', onPress: () => requestTurnOnLocation(issue) },
+                            ]
+                        );
+                    }
                 }
             }
 
@@ -187,7 +254,14 @@ export default function ViewComplaints() {
 
                     <View style={styles.row}>
                         <MapPin size={16} color={colors.textSecondary} />
-                        <Text style={[styles.itemMeta, { color: colors.textSecondary }]}>{item.location}</Text>
+                        <Text style={[styles.itemMeta, { color: colors.textSecondary, flex: 1 }]}>{item.location}</Text>
+                        {typeof item.distanceKm === 'number' && (
+                            <View style={[styles.distanceBadge, { backgroundColor: colors.primary + '18' }]}>
+                                <Text style={[styles.distanceBadgeText, { color: colors.primary }]}>
+                                    {item.distanceKm < 1 ? `${Math.round(item.distanceKm * 1000)} m away` : `${item.distanceKm.toFixed(1)} km away`}
+                                </Text>
+                            </View>
+                        )}
                     </View>
 
                     <View style={styles.row}>
@@ -256,8 +330,17 @@ export default function ViewComplaints() {
                                 <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '600' }}>{activeFilterLabel()}</Text>
                             </View>
                         </View>
-                        {locationHint && filterType === 'RADIUS' && filterRadius !== 'All' && (
-                            <Text style={{ color: colors.textSecondary, fontSize: 11 }}>{locationHint}</Text>
+                        {locationHint && filterType === 'RADIUS' && (
+                            <View style={[styles.locationBanner, { backgroundColor: '#F59E0B18', borderColor: '#F59E0B60' }]}>
+                                <Navigation size={15} color="#D97706" />
+                                <Text style={[styles.locationBannerText, { color: colors.text }]}>{locationHint}</Text>
+                                <TouchableOpacity
+                                    style={[styles.turnOnBtn, { backgroundColor: colors.primary }]}
+                                    onPress={() => requestTurnOnLocation(locationIssue || 'services_disabled')}
+                                >
+                                    <Text style={styles.turnOnBtnText}>Turn On</Text>
+                                </TouchableOpacity>
+                            </View>
                         )}
 
                     {/* Expanded Filter Panel */}
@@ -305,7 +388,7 @@ export default function ViewComplaints() {
                                                 onPress={() => {
                                                     setFilterRadius(r);
                                                     setShowFilters(false);
-                                                    handleSearch({ type: 'RADIUS', radius: r });
+                                                    handleSearch({ type: 'RADIUS', radius: r, promptIfLocationOff: true });
                                                 }}
                                             >
                                                 <Text style={{ color: filterRadius === r ? 'white' : colors.text, fontWeight: '600', fontSize: 13 }}>{r === 'All' ? 'All' : r + ' km'}</Text>
@@ -349,7 +432,7 @@ export default function ViewComplaints() {
 
                             <TouchableOpacity
                                 style={[styles.applyBtn, { backgroundColor: colors.primary }]}
-                                onPress={() => { setShowFilters(false); handleSearch(); }}
+                                onPress={() => { setShowFilters(false); handleSearch({ promptIfLocationOff: filterType === 'RADIUS' }); }}
                             >
                                 <Text style={{ color: 'white', fontWeight: '700', fontSize: 14 }}>Apply Filter & Search</Text>
                             </TouchableOpacity>
@@ -490,12 +573,46 @@ const styles = StyleSheet.create({
         gap: 4,
     },
     filterTypeTxt: { fontSize: 12, fontWeight: '600' },
-    radiusRow: { flexDirection: 'row', gap: 8 },
+    radiusRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
     radiusChip: {
-        paddingHorizontal: 16,
+        paddingHorizontal: 14,
         paddingVertical: 8,
         borderRadius: 20,
         borderWidth: 1.5,
+    },
+    locationBanner: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        paddingHorizontal: 10,
+        paddingVertical: 8,
+        borderRadius: 10,
+        borderWidth: 1,
+        marginTop: 4,
+    },
+    locationBannerText: {
+        flex: 1,
+        fontSize: 12,
+        lineHeight: 16,
+    },
+    turnOnBtn: {
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        borderRadius: 8,
+    },
+    turnOnBtnText: {
+        color: '#FFF',
+        fontSize: 11,
+        fontWeight: '700',
+    },
+    distanceBadge: {
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        borderRadius: 10,
+    },
+    distanceBadgeText: {
+        fontSize: 11,
+        fontWeight: '700',
     },
     selectItem: {
         flexDirection: 'row',

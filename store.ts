@@ -50,6 +50,7 @@ export interface Complaint {
     targetOrganizationId?: string;
     latitude?: number;
     longitude?: number;
+    distanceKm?: number | null;
 }
 
 export interface Notification {
