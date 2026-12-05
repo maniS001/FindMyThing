@@ -11,7 +11,8 @@
     "web": "expo start --web",
     "build:web": "expo export -p web && node scripts/post-build.js",
     "lint": "expo lint",
-    "test": "jest"
+    "test": "jest",
+    "update-icon": "python scripts/update-app-icon.py"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.3",

@@ -54,6 +54,38 @@ export default function Header({ forceShow = false }: { forceShow?: boolean } = 
         { icon: <HelpCircle size={20} color={colors.text} />, label: 'Help & Support', route: '/help' },
     ];
 
+    const goHome = () => {
+        if (Platform.OS === 'web') {
+            try {
+                router.navigate('/' as never);
+            } catch {
+                try { router.replace('/'); } catch {}
+            }
+            if (typeof window !== 'undefined') {
+                setTimeout(() => {
+                    if (window.location.pathname !== '/') {
+                        window.location.assign('/');
+                    }
+                }, 120);
+            }
+            return;
+        }
+        try {
+            if (router.canDismiss()) {
+                router.dismissAll();
+            }
+        } catch {}
+        router.replace('/');
+    };
+
+    const handleBackPress = () => {
+        if (router.canGoBack()) {
+            router.back();
+        } else {
+            goHome();
+        }
+    };
+
     const handleMenuItemPress = (route: string) => {
         setMenuVisible(false);
         if (pathname !== route) {
@@ -84,19 +116,16 @@ export default function Header({ forceShow = false }: { forceShow?: boolean } = 
                     {pathname !== '/' && (
                         <>
                             {pathname !== '/' && pathname !== '/account' && pathname !== '/settings' && pathname !== '/about' && pathname !== '/notifications' && (
-                                <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+                                <TouchableOpacity
+                                    onPress={handleBackPress}
+                                    style={[styles.backButton, Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : undefined]}
+                                    activeOpacity={0.7}
+                                >
                                     <ArrowLeft size={24} color={colors.headerText} />
                                 </TouchableOpacity>
                             )}
                             <TouchableOpacity
-                                onPress={() => {
-                                    try {
-                                        if (router.canDismiss()) {
-                                            router.dismissAll();
-                                        }
-                                    } catch {}
-                                    router.replace('/');
-                                }}
+                                onPress={goHome}
                                 activeOpacity={0.7}
                                 style={Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : undefined}
                             >

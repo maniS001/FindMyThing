@@ -52,7 +52,11 @@ export default function CommunityDetailScreen() {
             setCommunity(data);
         } catch (e: any) {
             showAlert('Error', e.message);
-            router.back();
+            if (router.canGoBack()) {
+                router.back();
+            } else {
+                router.replace('/');
+            }
         } finally {
             setLoading(false);
             setRefreshing(false);
@@ -81,7 +85,11 @@ export default function CommunityDetailScreen() {
                 const data = await res.json();
                 if (!res.ok) throw new Error(data.error || 'Failed to delete community');
                 showAlert('Deleted', 'Community deleted successfully.');
-                router.back();
+                if (router.canGoBack()) {
+                    router.back();
+                } else {
+                    router.replace('/');
+                }
             } catch (e: any) {
                 showAlert('Error', e.message);
             }

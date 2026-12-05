@@ -2,22 +2,16 @@ import React, { useState, useEffect } from 'react';
 import {
     View,
     Text,
-    TextInput,
     TouchableOpacity,
-    FlatList,
     StyleSheet,
     ActivityIndicator,
     Modal,
 } from 'react-native';
-import { MapPin, Search, Navigation, X, Check, CornerDownLeft } from 'lucide-react-native';
+import { MapPin, Navigation, X, Check } from 'lucide-react-native';
 import { useTheme } from '../contexts/ThemeContext';
 import {
     GOOGLE_MAPS_CLIENT_KEY,
-    LocationResult,
     fetchAddressForCoords,
-    fetchNearbyPlaces,
-    resolveGooglePlaceDetails,
-    searchPlacesWithFallback,
 } from '../utils/placesService';
 
 interface LocationPickerProps {
@@ -87,14 +81,9 @@ export default function LocationPicker({
     label,
     value,
     onChange,
-    placeholder = 'Search location or enter your own...',
+    placeholder = 'Choose Current Location or Select on Map',
 }: LocationPickerProps) {
     const { colors } = useTheme();
-    const [isFocused, setIsFocused] = useState(false);
-    const [query, setQuery] = useState(value || '');
-    const [results, setResults] = useState<LocationResult[]>([]);
-    const [nearbyResults, setNearbyResults] = useState<LocationResult[]>([]);
-    const [loading, setLoading] = useState(false);
     const [locating, setLocating] = useState(false);
 
     const [userCoords, setUserCoords] = useState<{ lat: number; lon: number } | null>(null);
@@ -104,19 +93,11 @@ export default function LocationPicker({
     const [pinAddress, setPinAddress] = useState<string>('');
     const [pinLoading, setPinLoading] = useState(false);
 
-    useEffect(() => {
-        if (value !== undefined && value !== query) {
-            setQuery(value);
-        }
-    }, [value]);
-
-    // Silently detect device GPS on mount and preload nearby landmarks
+    // Silently detect device GPS on mount
     useEffect(() => {
         getWebHighAccuracyGPS(8000)
             .then((pos) => {
-                const coords = { lat: pos.lat, lon: pos.lon };
-                setUserCoords(coords);
-                fetchNearbyPlaces(pos.lat, pos.lon).then(setNearbyResults);
+                setUserCoords({ lat: pos.lat, lon: pos.lon });
             })
             .catch(() => {});
     }, []);
@@ -129,7 +110,7 @@ export default function LocationPicker({
                 const lon = parseFloat(e.data.lon);
                 const poiName = e.data.poiName ? String(e.data.poiName).trim() : '';
                 setPinnedCoords({ lat, lon });
-                if (poiName) {
+                if (poiName && /\b\d{6}\b/.test(poiName)) {
                     setPinAddress(poiName);
                     setPinLoading(false);
                     return;
@@ -137,9 +118,17 @@ export default function LocationPicker({
                 setPinLoading(true);
                 try {
                     const address = await fetchAddressForCoords(lat, lon);
-                    setPinAddress(address);
+                    if (poiName && !address.startsWith('Location (')) {
+                        const normalizedPoi = poiName.split(',')[0].trim();
+                        const combined = address.toLowerCase().includes(normalizedPoi.toLowerCase())
+                            ? address
+                            : `${normalizedPoi}, ${address}`;
+                        setPinAddress(combined);
+                    } else {
+                        setPinAddress(poiName || address);
+                    }
                 } catch {
-                    setPinAddress(`Location (${lat.toFixed(4)}, ${lon.toFixed(4)})`);
+                    setPinAddress(poiName || `Location (${lat.toFixed(4)}, ${lon.toFixed(4)})`);
                 } finally {
                     setPinLoading(false);
                 }
@@ -152,61 +141,14 @@ export default function LocationPicker({
         }
     }, []);
 
-    const searchPlaces = async (text: string) => {
-        setQuery(text);
-        onChange(text, userCoords ? { latitude: userCoords.lat, longitude: userCoords.lon } : undefined);
-
-        const trimmed = text.trim();
-        if (trimmed.length < 2) {
-            setResults([]);
-            return;
-        }
-
-        setLoading(true);
-        try {
-            const list = await searchPlacesWithFallback(trimmed, userCoords);
-            setResults(list);
-        } catch (error) {
-            console.error('Search error', error);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const handleSelectResult = async (item: LocationResult) => {
-        if (item.googlePlaceId) {
-            setLoading(true);
-            const details = await resolveGooglePlaceDetails(item.googlePlaceId);
-            setLoading(false);
-            if (details) {
-                const display = details.display_name || item.display_name;
-                setQuery(display);
-                onChange(display, { latitude: details.lat, longitude: details.lon });
-                setResults([]);
-                setIsFocused(false);
-                return;
-            }
-        }
-
-        setQuery(item.display_name);
-        const lat = parseFloat(item.lat);
-        const lon = parseFloat(item.lon);
-        onChange(item.display_name, { latitude: lat, longitude: lon });
-        setResults([]);
-        setIsFocused(false);
-    };
-
     const useCurrentLocation = async () => {
         setLocating(true);
         try {
             const gps = await getWebHighAccuracyGPS(12000);
             setUserCoords({ lat: gps.lat, lon: gps.lon });
-            fetchNearbyPlaces(gps.lat, gps.lon).then(setNearbyResults);
 
             const resolvedAddress = await fetchAddressForCoords(gps.lat, gps.lon);
             onChange(resolvedAddress, { latitude: gps.lat, longitude: gps.lon });
-            setQuery(resolvedAddress);
-            setIsFocused(false);
         } catch {
             if (typeof navigator !== 'undefined' && navigator.geolocation) {
                 navigator.geolocation.getCurrentPosition(
@@ -214,11 +156,8 @@ export default function LocationPicker({
                         const lat = position.coords.latitude;
                         const lon = position.coords.longitude;
                         setUserCoords({ lat, lon });
-                        fetchNearbyPlaces(lat, lon).then(setNearbyResults);
                         const resolvedAddress = await fetchAddressForCoords(lat, lon);
                         onChange(resolvedAddress, { latitude: lat, longitude: lon });
-                        setQuery(resolvedAddress);
-                        setIsFocused(false);
                         setLocating(false);
                     },
                     () => {
@@ -257,7 +196,6 @@ export default function LocationPicker({
             }
         }
         onChange(address, { latitude: pinnedCoords.lat, longitude: pinnedCoords.lon });
-        setQuery(address);
         setUserCoords(pinnedCoords);
         setMapModalVisible(false);
     };
@@ -410,44 +348,37 @@ export default function LocationPicker({
     </html>
     `;
 
-    const displayedResults = query.trim().length >= 2 ? results : nearbyResults;
-
     return (
         <View style={styles.wrapper}>
             {label ? <Text style={[styles.label, { color: colors.text }]}>{label}</Text> : null}
 
             <View style={{ position: 'relative', zIndex: 20 }}>
-            <View style={[styles.inputContainer, { borderColor: isFocused ? colors.primary : colors.border, backgroundColor: colors.surface }]}>
-                <Search size={20} color={colors.textSecondary} style={[styles.icon, { marginTop: 2 }]} />
-                <TextInput
-                    style={[styles.input, { color: colors.text, height: Math.max(26, Math.min(132, Math.ceil(Math.max(1, query.length) / 34) * 22)) }]}
-                    placeholder={placeholder}
-                    placeholderTextColor={colors.textSecondary}
-                    value={query}
-                    onChangeText={searchPlaces}
-                    multiline
-                    onFocus={() => {
-                        setIsFocused(true);
-                        if (query.trim().length >= 2 && results.length === 0) {
-                            searchPlaces(query);
-                        } else if (userCoords && nearbyResults.length === 0) {
-                            fetchNearbyPlaces(userCoords.lat, userCoords.lon).then(setNearbyResults);
-                        }
-                    }}
-                    onBlur={() => {
-                        if (query.trim()) {
-                            onChange(query.trim(), userCoords ? { latitude: userCoords.lat, longitude: userCoords.lon } : undefined);
-                        }
-                        setTimeout(() => setIsFocused(false), 250);
-                    }}
-                />
-                {loading && <ActivityIndicator size="small" color={colors.primary} style={styles.icon} />}
-                {query.length > 0 && !loading && (
-                    <TouchableOpacity onPress={() => { setQuery(''); onChange(''); setResults([]); }} style={{ marginTop: 2 }}>
-                        <X size={18} color={colors.textSecondary} style={{ marginRight: 8 }} />
+            <TouchableOpacity
+                onPress={openMapModal}
+                activeOpacity={0.85}
+                style={[styles.inputContainer, { borderColor: colors.border, backgroundColor: colors.surface, cursor: 'pointer' } as any]}
+            >
+                <MapPin size={20} color={value ? colors.primary : colors.textSecondary} style={[styles.icon, { marginTop: 2 }]} />
+                <Text
+                    style={[
+                        styles.input,
+                        { color: value ? colors.text : colors.textSecondary },
+                    ]}
+                >
+                    {value || placeholder}
+                </Text>
+                {!!value && (
+                    <TouchableOpacity
+                        onPress={(e) => {
+                            e.stopPropagation?.();
+                            onChange('');
+                        }}
+                        style={{ marginTop: 2, marginLeft: 8 }}
+                    >
+                        <X size={18} color={colors.textSecondary} />
                     </TouchableOpacity>
                 )}
-            </View>
+            </TouchableOpacity>
 
             <View style={styles.actionRow}>
                 <TouchableOpacity
@@ -470,89 +401,9 @@ export default function LocationPicker({
                     style={[styles.actionBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
                 >
                     <MapPin size={15} color={colors.primary} style={{ marginRight: 6 }} />
-                    <Text style={[styles.actionText, { color: colors.primary }]}>Google Map Pin</Text>
+                    <Text style={[styles.actionText, { color: colors.primary }]}>Select on Map</Text>
                 </TouchableOpacity>
             </View>
-
-            {isFocused && (displayedResults.length > 0 || (query.trim().length >= 2 && !loading)) && (
-                <View style={[styles.dropdown, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                    <View style={[styles.dropdownHeader, { borderBottomColor: colors.border }]}>
-                        <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textSecondary, textTransform: 'uppercase' }}>
-                            {query.trim().length >= 2 ? 'Search Results' : 'Nearby Landmarks & Places'}
-                        </Text>
-                    </View>
-
-                    {displayedResults.length > 0 ? (
-                        <FlatList
-                            data={displayedResults}
-                            keyExtractor={(item, idx) => `${String(item.place_id)}-${idx}`}
-                            keyboardShouldPersistTaps="handled"
-                            renderItem={({ item }) => {
-                                if (item.isCustom) {
-                                    return (
-                                        <TouchableOpacity
-                                            style={[styles.customResultItem, { backgroundColor: colors.primary + '15', borderBottomColor: colors.border }]}
-                                            onPress={() => handleSelectResult(item)}
-                                        >
-                                            <CornerDownLeft size={16} color={colors.primary} style={{ marginRight: 10, marginTop: 2 }} />
-                                            <View style={{ flex: 1 }}>
-                                                <Text style={[styles.resultText, { color: colors.primary, fontWeight: '700' }]} numberOfLines={2}>
-                                                    Use "{item.display_name}"
-                                                </Text>
-                                                <Text style={{ fontSize: 11, color: colors.textSecondary, marginTop: 1 }}>
-                                                    Set custom place name directly
-                                                </Text>
-                                            </View>
-                                        </TouchableOpacity>
-                                    );
-                                }
-
-                                return (
-                                    <TouchableOpacity
-                                        style={[styles.resultItem, { borderBottomColor: colors.border }]}
-                                        onPress={() => handleSelectResult(item)}
-                                    >
-                                        <MapPin size={16} color={colors.primary} style={{ marginRight: 10, marginTop: 3 }} />
-                                        <View style={{ flex: 1 }}>
-                                            <Text style={[styles.resultText, { color: colors.text }]} numberOfLines={2}>
-                                                {item.display_name}
-                                            </Text>
-                                            {item.distanceKm !== undefined && item.distanceKm > 0 && (
-                                                <Text style={{ fontSize: 12, color: colors.primary, marginTop: 2, fontWeight: '700' }}>
-                                                    📍 {item.distanceKm < 1 ? `${Math.round(item.distanceKm * 1000)} m` : `${item.distanceKm.toFixed(1)} km`} away
-                                                </Text>
-                                            )}
-                                        </View>
-                                    </TouchableOpacity>
-                                );
-                            }}
-                            style={{ maxHeight: 280 }}
-                        />
-                    ) : (
-                        query.trim().length >= 2 && !loading ? (
-                            <View style={{ padding: 14 }}>
-                                <TouchableOpacity
-                                    style={[styles.customResultItem, { backgroundColor: colors.primary + '15', borderRadius: 8, padding: 10 }]}
-                                    onPress={() => {
-                                        onChange(query.trim(), userCoords ? { latitude: userCoords.lat, longitude: userCoords.lon } : undefined);
-                                        setIsFocused(false);
-                                    }}
-                                >
-                                    <CornerDownLeft size={16} color={colors.primary} style={{ marginRight: 10, marginTop: 2 }} />
-                                    <View style={{ flex: 1 }}>
-                                        <Text style={[styles.resultText, { color: colors.primary, fontWeight: '700' }]}>
-                                            Use "{query.trim()}"
-                                        </Text>
-                                        <Text style={{ fontSize: 11, color: colors.textSecondary, marginTop: 1 }}>
-                                            Tap to save what you entered
-                                        </Text>
-                                    </View>
-                                </TouchableOpacity>
-                            </View>
-                        ) : null
-                    )}
-                </View>
-            )}
             </View>
 
             <Modal visible={mapModalVisible} animationType="slide" transparent>

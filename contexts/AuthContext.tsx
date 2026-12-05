@@ -1,7 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import auth from '@react-native-firebase/auth';
 import { useRouter, useSegments } from 'expo-router';
 import React, { createContext, useContext, useEffect, useState } from 'react';
+import { Platform } from 'react-native';
 import { API_URL } from '../constants/api';
+import callNotificationBridge from '../utils/callNotificationBridge';
 
 interface User {
     id: string;
@@ -61,6 +64,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(null);
         await AsyncStorage.removeItem('token');
         await AsyncStorage.removeItem('user');
+        if (Platform.OS !== 'web') {
+            callNotificationBridge.clearAuthContext();
+            try { await auth().signOut(); } catch {}
+        }
     };
 
     // Protected Route Logic

@@ -2,7 +2,7 @@ import auth, { FirebaseAuthTypes } from '@react-native-firebase/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { DeviceEventEmitter, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View, Modal, TouchableOpacity, FlatList, TextInput } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View, Modal, TouchableOpacity, FlatList, TextInput } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ChevronDown } from 'lucide-react-native';
 import Button from '../../components/Button';
@@ -11,7 +11,6 @@ import { API_URL } from '../../constants/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useKeyboardVisible } from '../../hooks/useKeyboardVisible';
-import callNotificationBridge from '../../utils/callNotificationBridge';
 import { authWeb } from '../../utils/firebaseWeb';
 import { RecaptchaVerifier, signInWithPhoneNumber as signInWithPhoneNumberWeb } from 'firebase/auth';
 export default function Login() {
@@ -59,13 +58,18 @@ export default function Login() {
     }, [timer]);
 
     const mapFirebaseAuthError = (e: any): string => {
-        if (e?.code === 'auth/missing-client-identifier' || e?.message?.includes('missing-client-identifier') || e?.code === 'auth/missing-app-credential') {
-            return 'Verification failed. Please ensure your internet connection is stable and try again.';
+        const code = e?.code || '';
+        const msg = String(e?.message || '');
+        if (code === 'auth/network-request-failed' || msg.toLowerCase().includes('network error')) {
+            return 'Network error while contacting verification servers. Please check your internet connection and try again.';
         }
-        if (e?.code === 'auth/too-many-requests') {
-            return 'Too many attempts. Please wait a few minutes and try again.';
+        if (code === 'auth/missing-client-identifier' || msg.includes('missing-client-identifier') || code === 'auth/missing-app-credential' || code === 'auth/app-not-authorized') {
+            return 'App verification failed (Play Integrity / reCAPTCHA check did not complete for this build). Ensure this build\'s SHA-256 fingerprint is added in Firebase Console and try again.';
         }
-        if (e?.code === 'auth/invalid-phone-number') {
+        if (code === 'auth/too-many-requests') {
+            return 'Too many OTP attempts for this number. Please wait before trying again or use another phone number.';
+        }
+        if (code === 'auth/invalid-phone-number') {
             return 'Invalid phone number. Please check and try again.';
         }
         return e?.message || 'Failed to send OTP. Please try again.';
@@ -93,7 +97,6 @@ export default function Login() {
 
         if (!response.ok) {
             if (data.error && data.error.includes('Name is required to register')) {
-                callNotificationBridge.stopSmsUserConsent();
                 router.replace({
                     pathname: '/onboarding',
                     params: { firebaseIdToken, phone: phoneRef.current.trim() }
@@ -104,7 +107,6 @@ export default function Login() {
             throw new Error(errorMessage);
         }
 
-        callNotificationBridge.stopSmsUserConsent();
         await login(data.token, data.user);
     }, [login, router]);
 
@@ -150,18 +152,15 @@ export default function Login() {
         if (Platform.OS === 'android') {
             const isResend = lastFormattedPhoneRef.current === formattedPhone && confirmation !== null;
             lastFormattedPhoneRef.current = formattedPhone;
-            callNotificationBridge.startSmsUserConsent();
             try {
                 // Ensure no stale Firebase session triggers onAuthStateChanged prematurely
                 await auth().signOut().catch(() => {});
-                // Use signInWithPhoneNumber instead of verifyPhoneNumber to avoid
-                // RNFBAuthModule.verifyPhoneNumber's fragile Parcel offset crash on Android.
-                const confirmationResult = await (auth().signInWithPhoneNumber as any)(formattedPhone, isResend);
+                const confirmationResult = await auth().signInWithPhoneNumber(formattedPhone, isResend ? true : undefined);
                 setConfirmation(confirmationResult);
                 verificationIdRef.current = confirmationResult?.verificationId || null;
                 setStep('otp');
                 setTimer(60);
-                setMessage('OTP sent! Waiting for automatic SMS detection...');
+                setMessage('OTP sent! Please check your SMS messages and enter the 6-digit code.');
             } catch (e: any) {
                 console.error('OTP Send Error:', e);
                 setError(mapFirebaseAuthError(e));
@@ -223,17 +222,6 @@ export default function Login() {
 
     useEffect(() => {
         if (Platform.OS !== 'android') return;
-        const smsSub = DeviceEventEmitter.addListener('FindMyThingSmsOtpReceived', (ev: any) => {
-            const code = typeof ev?.code === 'string' ? ev.code.replace(/[^0-9]/g, '') : '';
-            if (code.length === 6) {
-                setOtp(code);
-                setError('');
-                setMessage('OTP detected! Verifying...');
-                setTimeout(() => {
-                    handleVerifyOtpRef.current(code);
-                }, 150);
-            }
-        });
         const authSub = auth().onAuthStateChanged(async (fbUser) => {
             if (fbUser && stepRef.current === 'otp' && !isVerifyingRef.current) {
                 isVerifyingRef.current = true;
@@ -249,9 +237,7 @@ export default function Login() {
             }
         });
         return () => {
-            smsSub.remove();
             authSub();
-            callNotificationBridge.stopSmsUserConsent();
         };
     }, []);
 
@@ -348,8 +334,6 @@ export default function Login() {
                                     onChangeText={(v) => { setOtp(v.replace(/[^0-9]/g, '')); setError(''); }}
                                     placeholder="Enter 6-digit OTP"
                                     keyboardType="number-pad"
-                                    textContentType="oneTimeCode"
-                                    autoComplete="sms-otp"
                                     maxLength={6}
                                 />
                                 <Button

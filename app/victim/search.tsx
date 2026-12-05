@@ -197,7 +197,7 @@ export default function SearchLostItem() {
                         <LocationPicker
                             label="Where did you lose it? *"
                             value={form.location}
-                            placeholder="Search location or choose on map..."
+                            placeholder="Choose Current Location or Select on Map"
                             onChange={(location, coords) => {
                                 setForm({ ...form, location });
                                 setLocationCoords(coords ? { lat: coords.latitude, lon: coords.longitude } : null);
