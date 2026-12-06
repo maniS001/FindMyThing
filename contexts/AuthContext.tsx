@@ -74,10 +74,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     useEffect(() => {
         if (isLoading) return;
 
+        const PUBLIC_ROUTES = ['delete-account', 'privacy', 'terms', 'about', 'manual'];
         const inAuthGroup = segments[0] === 'auth' || segments[0] === 'onboarding';
+        const inPublicRoute = PUBLIC_ROUTES.includes(String(segments[0] || ''));
 
-        if (!user && !inAuthGroup) {
-            // Redirect to login if not authenticated and not in auth group
+        if (!user && !inAuthGroup && !inPublicRoute) {
+            // Redirect to login if not authenticated and not on an auth or public info route
             router.replace('/auth/login');
         } else if (user && inAuthGroup) {
             // If user logged in after opening a community invite link, resume that join flow

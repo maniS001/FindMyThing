@@ -371,6 +371,7 @@ function RootLayoutContent() {
               <Stack.Screen name="manual" options={{ headerShown: false }} />
               <Stack.Screen name="privacy" options={{ headerShown: false }} />
               <Stack.Screen name="terms" options={{ headerShown: false }} />
+              <Stack.Screen name="delete-account" options={{ headerShown: false }} />
               <Stack.Screen name="notifications" options={{ headerShown: false }} />
               <Stack.Screen name="chat/index" options={{ headerShown: false }} />
               <Stack.Screen name="chat/[conversationId]" options={{ headerShown: false }} />

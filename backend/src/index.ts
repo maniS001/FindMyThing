@@ -429,6 +429,65 @@ app.use(express.json({ limit: '50mb' }));
 app.get('/health', (req, res) => res.json({ status: 'ok', app: 'FindMyThing Backend', time: new Date() }));
 app.get('/api/health', (req, res) => res.json({ status: 'ok', app: 'FindMyThing Backend', time: new Date() }));
 
+// Public Google Play Console Account & Data Deletion Policy Page (zero-JS static HTML)
+app.get('/delete-account', (_req, res) => {
+    res.status(200).type('html').send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>FindMyThing – Account &amp; Data Deletion</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 24px 16px; line-height: 1.6; }
+    .container { max-width: 720px; margin: 0 auto; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 20px 24px; margin-bottom: 16px; }
+    h1 { margin: 0 0 8px; font-size: 24px; color: #fff; }
+    h2 { margin: 0 0 10px; font-size: 18px; color: #e2e8f0; }
+    p, li { color: #cbd5e1; font-size: 15px; }
+    ol, ul { padding-left: 20px; margin: 8px 0 0; }
+    li { margin-bottom: 6px; }
+    .badge { display: inline-block; background: rgba(239, 68, 68, 0.16); color: #f87171; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; margin-bottom: 10px; }
+    a { color: #60a5fa; }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <section class="card">
+      <div class="badge">FindMyThing</div>
+      <h1>Account &amp; Data Deletion</h1>
+      <p>You can permanently delete your <strong>FindMyThing</strong> account and all associated personal data directly inside the app or via the web app.</p>
+    </section>
+    <section class="card">
+      <h2>Steps to Delete Your Account</h2>
+      <ol>
+        <li>Open the <strong>FindMyThing</strong> Android app or go to <a href="https://findmything.in">findmything.in</a> and sign in with your phone number.</li>
+        <li>Tap the menu icon (&#9776;) and open <strong>Settings</strong>.</li>
+        <li>Scroll to <strong>Account Security</strong> and select <strong>Delete Account</strong>.</li>
+        <li>Confirm <strong>Delete</strong> in the dialog. Your account is deleted immediately and you are signed out.</li>
+      </ol>
+    </section>
+    <section class="card">
+      <h2>Data Deleted Immediately</h2>
+      <ul>
+        <li>User profile information (name, phone number, saved location, and push tokens)</li>
+        <li>Lost item complaints and found item reports submitted by your account</li>
+        <li>Uploaded item photos and verification questions/answers</li>
+        <li>Chat conversations, messages, call history, and notifications</li>
+        <li>Community memberships, communities created by you, and organization admin records</li>
+      </ul>
+    </section>
+    <section class="card">
+      <h2>Data Retained &amp; Retention Period</h2>
+      <ul>
+        <li><strong>Personal &amp; account data:</strong> 0 days retained after confirmation (immediately purged from active databases).</li>
+        <li><strong>Server &amp; security logs:</strong> Transient diagnostic logs expire automatically within up to 30 days and contain no recoverable account profiles.</li>
+      </ul>
+    </section>
+  </main>
+</body>
+</html>`);
+});
+
 // Helper function to calculate distance between two coordinates (Haversine formula)
 function calculateDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
     const R = 6371; // Earth's radius in km
