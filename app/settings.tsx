@@ -1,7 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
 import {
-    AlertTriangle,
     ArrowLeft,
     BookOpen,
     ChevronRight,
@@ -15,8 +14,6 @@ import {
 } from 'lucide-react-native';
 import React, { useState } from 'react';
 import {
-    Alert,
-    Platform,
     ScrollView,
     StyleSheet,
     Switch,
@@ -25,49 +22,44 @@ import {
     View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import ConfirmModal from '../components/ConfirmModal';
 import { API_URL } from '../constants/api';
+import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
+import { showAlert } from '../utils/alert';
 
 export default function SettingsScreen() {
     const router = useRouter();
     const { theme, toggleTheme, colors } = useTheme();
+    const { token: authToken, logout } = useAuth();
     const [deleting, setDeleting] = useState(false);
+    const [deleteModalVisible, setDeleteModalVisible] = useState(false);
 
     const handleDeleteAccount = () => {
-        const confirmMessage = 'Are you sure you want to delete your account? This will permanently delete your profile, complaints, images, and chat history. This action cannot be undone.';
-        
-        if (Platform.OS === 'web') {
-            if (window.confirm(confirmMessage)) {
-                executeDelete();
-            }
-        } else {
-            Alert.alert(
-                'Delete Account',
-                confirmMessage,
-                [
-                    { text: 'Cancel', style: 'cancel' },
-                    { text: 'Delete', style: 'destructive', onPress: executeDelete },
-                ]
-            );
-        }
+        setDeleteModalVisible(true);
     };
 
     const executeDelete = async () => {
         try {
             setDeleting(true);
-            const token = await AsyncStorage.getItem('token');
-            if (token) {
-                await fetch(`${API_URL}/auth/account`, {
+            const activeToken = authToken || (await AsyncStorage.getItem('token'));
+            if (activeToken) {
+                const res = await fetch(`${API_URL}/auth/account`, {
                     method: 'DELETE',
-                    headers: { Authorization: `Bearer ${token}` },
+                    headers: { Authorization: `Bearer ${activeToken}` },
                 });
+                if (!res.ok) {
+                    const errBody = await res.json().catch(() => ({}));
+                    throw new Error(errBody?.error || 'Failed to delete account');
+                }
             }
+            setDeleteModalVisible(false);
+            await logout();
             await AsyncStorage.clear();
             router.replace('/auth/login' as never);
-        } catch (error) {
+        } catch (error: any) {
             console.error('Delete account error:', error);
-            await AsyncStorage.clear();
-            router.replace('/auth/login' as never);
+            showAlert('Delete Failed', error?.message || 'Could not delete your account. Please try again.');
         } finally {
             setDeleting(false);
         }
@@ -224,7 +216,7 @@ export default function SettingsScreen() {
                 </View>
 
                 {/* Account Actions */}
-                <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <View style={[styles.card, { backgroundColor: colors.surface, borderColor: '#EF444455' }]}>
                     <Text style={[styles.cardTitle, { color: colors.text }]}>
                         Account Security
                     </Text>
@@ -238,7 +230,7 @@ export default function SettingsScreen() {
                         <View style={styles.menuLeft}>
                             <Trash2 size={20} color="#EF4444" />
                             <View>
-                                <Text style={[styles.menuLabel, { color: "#EF4444" }]}>
+                                <Text style={[styles.menuLabel, { color: '#EF4444' }]}>
                                     {deleting ? 'Deleting Account...' : 'Delete Account'}
                                 </Text>
                                 <Text style={[styles.menuSubtext, { color: colors.textSecondary }]}>
@@ -246,9 +238,22 @@ export default function SettingsScreen() {
                                 </Text>
                             </View>
                         </View>
+                        <ChevronRight size={20} color="#EF444480" />
                     </TouchableOpacity>
                 </View>
             </ScrollView>
+
+            <ConfirmModal
+                visible={deleteModalVisible}
+                title="Delete Account?"
+                message="Do you want to permanently delete your account? This removes your profile, complaints, items, and chat history and cannot be undone."
+                confirmText="Delete"
+                cancelText="Cancel"
+                type="danger"
+                loading={deleting}
+                onCancel={() => { if (!deleting) setDeleteModalVisible(false); }}
+                onConfirm={executeDelete}
+            />
         </SafeAreaView>
     );
 }
@@ -274,6 +279,7 @@ const styles = StyleSheet.create({
     },
     content: {
         padding: 16,
+        paddingBottom: 32,
         gap: 16,
     },
     card: {

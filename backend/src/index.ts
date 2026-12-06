@@ -1328,19 +1328,74 @@ app.post('/api/auth/update-push-token', authenticateToken, async (req: any, res:
 app.delete('/api/auth/account', authenticateToken, async (req: any, res: any) => {
     try {
         const userId = req.user.id;
-        await prisma.notification.deleteMany({ where: { userId } });
-        await prisma.message.deleteMany({ where: { senderId: userId } });
-        await prisma.callRequest.deleteMany({ where: { OR: [{ initiatorId: userId }, { recipientId: userId }] } });
-        await prisma.communityMember.deleteMany({ where: { userId } });
-        await prisma.organizationAdmin.deleteMany({ where: { userId } });
-        await prisma.complaint.deleteMany({ where: { userId } });
-        const userItems = await prisma.item.findMany({ where: { userId }, select: { id: true } });
-        const itemIds = userItems.map(i => i.id);
-        if (itemIds.length > 0) {
-            await prisma.question.deleteMany({ where: { itemId: { in: itemIds } } });
-            await prisma.item.deleteMany({ where: { id: { in: itemIds } } });
-        }
-        await prisma.user.delete({ where: { id: userId } });
+        await prisma.$transaction(async (tx) => {
+            const userComplaints = await tx.complaint.findMany({
+                where: { userId },
+                select: { id: true },
+            });
+            const complaintIds = userComplaints.map(c => c.id);
+
+            const convFilters: any[] = [{ initiatorId: userId }, { recipientId: userId }];
+            if (complaintIds.length > 0) {
+                convFilters.push({ complaintId: { in: complaintIds } });
+            }
+            const userConvs = await tx.conversation.findMany({
+                where: { OR: convFilters },
+                select: { id: true },
+            });
+            const convIds = userConvs.map(c => c.id);
+
+            if (convIds.length > 0) {
+                await tx.message.deleteMany({ where: { conversationId: { in: convIds } } });
+                await tx.callRequest.deleteMany({ where: { conversationId: { in: convIds } } });
+                await tx.conversation.deleteMany({ where: { id: { in: convIds } } });
+            }
+
+            await tx.message.deleteMany({ where: { senderId: userId } });
+            await tx.callRequest.deleteMany({ where: { OR: [{ initiatorId: userId }, { recipientId: userId }] } });
+            await tx.notification.deleteMany({ where: { userId } });
+
+            const ownedOrgs = await tx.organization.findMany({
+                where: { creatorId: userId },
+                select: { id: true },
+            });
+            const orgIds = ownedOrgs.map(o => o.id);
+
+            const commFilters: any[] = [{ creatorId: userId }];
+            if (orgIds.length > 0) {
+                commFilters.push({ organizationId: { in: orgIds } });
+            }
+            const ownedComms = await tx.community.findMany({
+                where: { OR: commFilters },
+                select: { id: true },
+            });
+            const commIds = ownedComms.map(c => c.id);
+
+            await tx.communityMember.deleteMany({
+                where: { OR: [{ userId }, ...(commIds.length > 0 ? [{ communityId: { in: commIds } }] : [])] },
+            });
+            if (commIds.length > 0) {
+                await tx.community.deleteMany({ where: { id: { in: commIds } } });
+            }
+
+            await tx.organizationAdmin.deleteMany({
+                where: { OR: [{ userId }, ...(orgIds.length > 0 ? [{ organizationId: { in: orgIds } }] : [])] },
+            });
+            if (orgIds.length > 0) {
+                await tx.organization.deleteMany({ where: { id: { in: orgIds } } });
+            }
+
+            await tx.complaint.deleteMany({ where: { userId } });
+
+            const userItems = await tx.item.findMany({ where: { userId }, select: { id: true } });
+            const itemIds = userItems.map(i => i.id);
+            if (itemIds.length > 0) {
+                await tx.question.deleteMany({ where: { itemId: { in: itemIds } } });
+                await tx.item.deleteMany({ where: { id: { in: itemIds } } });
+            }
+
+            await tx.user.delete({ where: { id: userId } });
+        });
         res.json({ success: true });
     } catch (error) {
         console.error('Error deleting account:', error);

@@ -1,8 +1,9 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { View, Text, TouchableOpacity, FlatList, StyleSheet, ActivityIndicator, Alert, Platform } from 'react-native';
+import { View, Text, TouchableOpacity, FlatList, StyleSheet, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { MessageCircle, Trash2 } from 'lucide-react-native';
+import ConfirmModal from '../../components/ConfirmModal';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL } from '../../constants/api';
@@ -27,7 +28,10 @@ export default function ChatInbox() {
     const router = useRouter();
     const [conversations, setConversations] = useState<Conversation[]>([]);
     const [loading, setLoading] = useState(true);
+    const [deleteTarget, setDeleteTarget] = useState<Conversation | null>(null);
+    const [deleting, setDeleting] = useState(false);
     const navLockRef = useRef(false);
+    const longPressGuardRef = useRef(false);
 
     const fetchConversations = useCallback(() => {
         if (!token) return;
@@ -48,6 +52,7 @@ export default function ChatInbox() {
         conv.initiatorId === user?.id ? conv.recipient : conv.initiator;
 
     const handleOpenConversation = (conv: Conversation) => {
+        if (longPressGuardRef.current || deleteTarget) return;
         if (navLockRef.current) return;
         navLockRef.current = true;
         const other = getOther(conv);
@@ -60,6 +65,7 @@ export default function ChatInbox() {
 
     const deleteConversation = async (convId: string) => {
         if (!token) return;
+        setDeleting(true);
         try {
             const res = await fetch(`${API_URL}/conversations/${convId}`, {
                 method: 'DELETE',
@@ -67,27 +73,18 @@ export default function ChatInbox() {
             });
             if (!res.ok) throw new Error('Failed to delete chat');
             setConversations(prev => prev.filter(c => c.id !== convId));
+            setDeleteTarget(null);
         } catch (err: any) {
             showAlert('Error', err?.message || 'Could not delete chat.');
+        } finally {
+            setDeleting(false);
         }
     };
 
     const confirmDeleteConversation = (conv: Conversation) => {
-        const other = getOther(conv);
-        if (Platform.OS === 'web') {
-            if (typeof window !== 'undefined' && window.confirm(`Delete chat with ${other.name}?`)) {
-                deleteConversation(conv.id);
-            }
-            return;
-        }
-        Alert.alert(
-            'Delete Chat',
-            `Delete all messages with ${other.name}?`,
-            [
-                { text: 'Cancel', style: 'cancel' },
-                { text: 'Delete', style: 'destructive', onPress: () => deleteConversation(conv.id) },
-            ]
-        );
+        longPressGuardRef.current = true;
+        setTimeout(() => { longPressGuardRef.current = false; }, 500);
+        setDeleteTarget(conv);
     };
 
     const renderItem = ({ item }: { item: Conversation }) => {
@@ -146,6 +143,18 @@ export default function ChatInbox() {
                     }
                 />
             )}
+
+            <ConfirmModal
+                visible={!!deleteTarget}
+                title="Delete Chat?"
+                message={deleteTarget ? `Do you want to delete your chat with ${getOther(deleteTarget).name}?` : ''}
+                confirmText="Delete"
+                cancelText="Cancel"
+                type="danger"
+                loading={deleting}
+                onCancel={() => { if (!deleting) setDeleteTarget(null); }}
+                onConfirm={() => { if (deleteTarget) deleteConversation(deleteTarget.id); }}
+            />
         </SafeAreaView>
     );
 }

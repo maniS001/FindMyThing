@@ -1,7 +1,7 @@
-import React, { useEffect, useState, useRef, useCallback } from 'react';
+import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import {
     View, Text, TextInput, TouchableOpacity, FlatList, Image, Modal, Linking,
-    StyleSheet, KeyboardAvoidingView, Platform, ActivityIndicator, Keyboard, Alert, BackHandler
+    StyleSheet, KeyboardAvoidingView, Platform, ActivityIndicator, Keyboard, BackHandler
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -22,6 +22,7 @@ import {
     parseChatMessageContent,
 } from '../../utils/chatMessagePayload';
 import ChatLocationModal from '../../components/ChatLocationModal';
+import ConfirmModal from '../../components/ConfirmModal';
 import { showAlert } from '../../utils/alert';
 
 interface Message {
@@ -67,10 +68,17 @@ export default function ChatScreen() {
     const [sendingAttachment, setSendingAttachment] = useState(false);
     const [locationModalVisible, setLocationModalVisible] = useState(false);
     const [previewImageUri, setPreviewImageUri] = useState<string | null>(null);
+    const [deleteMessageTarget, setDeleteMessageTarget] = useState<Message | null>(null);
+    const [deletingMessage, setDeletingMessage] = useState(false);
     const flatListRef = useRef<FlatList>(null);
     const inputRef = useRef<TextInput>(null);
-    const hasInitialScrolledRef = useRef(false);
     const callLockRef = useRef(false);
+
+    const invertedMessages = useMemo(() => [...messages].reverse(), [messages]);
+
+    const scrollToBottom = useCallback((animated = true) => {
+        flatListRef.current?.scrollToOffset({ offset: 0, animated });
+    }, []);
 
     const handleGoBack = useCallback(() => {
         if (router.canGoBack()) {
@@ -99,7 +107,7 @@ export default function ChatScreen() {
 
         const showSub = Keyboard.addListener(showEvent, (e) => {
             setKeyboardHeight(e.endCoordinates.height);
-            setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 100);
+            setTimeout(() => scrollToBottom(true), 100);
         });
         const hideSub = Keyboard.addListener(hideEvent, () => {
             setKeyboardHeight(0);
@@ -119,7 +127,7 @@ export default function ChatScreen() {
                     const diff = window.innerHeight - window.visualViewport.height;
                     // If height decreased by more than 80px, the soft keyboard is open
                     setKeyboardHeight(diff > 80 ? diff : 0);
-                    setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 100);
+                    setTimeout(() => scrollToBottom(true), 100);
                 }
             };
             window.visualViewport.addEventListener('resize', handleViewportChange);
@@ -151,8 +159,8 @@ export default function ChatScreen() {
                     })));
                     chatService.sendReadReceipt(conversationId);
                     setTimeout(() => {
-                        flatListRef.current?.scrollToEnd({ animated: false });
-                    }, 80);
+                        scrollToBottom(false);
+                    }, 50);
                 }
             })
             .finally(() => setLoading(false));
@@ -183,8 +191,8 @@ export default function ChatScreen() {
             chatService.sendReadReceipt(conversationId);
         }
 
-        setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 100);
-    }, [conversationId, user?.id]);
+        setTimeout(() => scrollToBottom(true), 100);
+    }, [conversationId, scrollToBottom, user?.id]);
 
     const handleDelivered = useCallback((payload: WSPayload) => {
         if (payload.conversationId !== conversationId) return;
@@ -270,9 +278,9 @@ export default function ChatScreen() {
             pending: true,
         };
         setMessages(prev => [...prev, optimistic]);
-        setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 100);
+        setTimeout(() => scrollToBottom(true), 100);
         return tempId;
-    }, [user?.id, user?.name]);
+    }, [scrollToBottom, user?.id, user?.name]);
 
     const sendMessage = async () => {
         if (sendingAttachment) return;
@@ -363,9 +371,11 @@ export default function ChatScreen() {
     const deleteMessage = async (msgId: string) => {
         if (msgId.startsWith('pending-')) {
             setMessages(prev => prev.filter(m => m.id !== msgId));
+            setDeleteMessageTarget(null);
             return;
         }
         if (!token) return;
+        setDeletingMessage(true);
         try {
             const res = await fetch(`${API_URL}/messages/${msgId}`, {
                 method: 'DELETE',
@@ -373,31 +383,22 @@ export default function ChatScreen() {
             });
             if (!res.ok) throw new Error('Failed to delete message');
             setMessages(prev => prev.filter(m => m.id !== msgId));
+            setDeleteMessageTarget(null);
         } catch (err: any) {
             showAlert('Error', err?.message || 'Could not delete message.');
+        } finally {
+            setDeletingMessage(false);
         }
     };
 
     const confirmDeleteMessage = (item: Message) => {
-        if (Platform.OS === 'web') {
-            if (typeof window !== 'undefined' && window.confirm('Delete this message?')) {
-                deleteMessage(item.id);
-            }
-            return;
-        }
-        Alert.alert(
-            'Delete Message',
-            'Delete this message from the conversation?',
-            [
-                { text: 'Cancel', style: 'cancel' },
-                { text: 'Delete', style: 'destructive', onPress: () => deleteMessage(item.id) },
-            ]
-        );
+        setDeleteMessageTarget(item);
     };
 
     const renderMessage = ({ item, index }: { item: Message; index: number }) => {
         const isMine = item.senderId === user?.id;
-        const prevItem = index > 0 ? messages[index - 1] : null;
+        // Data is inverted (newest first), so chronologically previous message is at index + 1
+        const prevItem = index < invertedMessages.length - 1 ? invertedMessages[index + 1] : null;
         const isNewDate = !prevItem ||
             new Date(item.createdAt).toDateString() !== new Date(prevItem.createdAt).toDateString();
         const parsed = parseChatMessageContent(item.content);
@@ -430,7 +431,12 @@ export default function ChatScreen() {
                     >
                         {parsed.kind === 'image' ? (
                             <View style={styles.attachmentContent}>
-                                <TouchableOpacity activeOpacity={0.85} onPress={() => setPreviewImageUri(parsed.uri)}>
+                                <TouchableOpacity
+                                    activeOpacity={0.85}
+                                    onPress={() => setPreviewImageUri(parsed.uri)}
+                                    onLongPress={() => confirmDeleteMessage(item)}
+                                    delayLongPress={350}
+                                >
                                     <Image source={{ uri: parsed.uri }} style={styles.msgImage} resizeMode="cover" />
                                 </TouchableOpacity>
                                 {!!parsed.caption && (
@@ -450,6 +456,8 @@ export default function ChatScreen() {
                                     }
                                 ]}
                                 onPress={() => handleOpenLocation(parsed.latitude, parsed.longitude)}
+                                onLongPress={() => confirmDeleteMessage(item)}
+                                delayLongPress={350}
                             >
                                 <View style={styles.locationHeader}>
                                     <View style={[styles.locationPinBadge, { backgroundColor: isMine ? 'rgba(255,255,255,0.25)' : colors.primary + '20' }]}>
@@ -523,31 +531,23 @@ export default function ChatScreen() {
             {/* Messages List */}
             {loading ? (
                 <View style={styles.center}><ActivityIndicator color={colors.primary} /></View>
+            ) : messages.length === 0 ? (
+                <View style={styles.emptyContainer}>
+                    <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+                        No messages yet. Say hi! 👋
+                    </Text>
+                </View>
             ) : (
                 <FlatList
                     ref={flatListRef}
-                    data={messages}
+                    data={invertedMessages}
+                    inverted
                     keyExtractor={m => m.id}
                     renderItem={renderMessage}
                     contentContainerStyle={styles.list}
-                    onContentSizeChange={() => {
-                        if (messages.length > 0 && !hasInitialScrolledRef.current) {
-                            hasInitialScrolledRef.current = true;
-                            flatListRef.current?.scrollToEnd({ animated: false });
-                        }
-                    }}
-                    onLayout={() => {
-                        if (messages.length > 0) {
-                            flatListRef.current?.scrollToEnd({ animated: false });
-                        }
-                    }}
-                    ListEmptyComponent={
-                        <View style={styles.emptyContainer}>
-                            <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
-                                No messages yet. Say hi! 👋
-                            </Text>
-                        </View>
-                    }
+                    keyboardShouldPersistTaps="handled"
+                    initialNumToRender={20}
+                    maxToRenderPerBatch={20}
                 />
             )}
 
@@ -659,6 +659,18 @@ export default function ChatScreen() {
                     )}
                 </View>
             </Modal>
+
+            <ConfirmModal
+                visible={!!deleteMessageTarget}
+                title="Delete Message?"
+                message="Do you want to delete this message?"
+                confirmText="Delete"
+                cancelText="Cancel"
+                type="danger"
+                loading={deletingMessage}
+                onCancel={() => { if (!deletingMessage) setDeleteMessageTarget(null); }}
+                onConfirm={() => { if (deleteMessageTarget) deleteMessage(deleteMessageTarget.id); }}
+            />
         </SafeAreaView>
     );
 }
