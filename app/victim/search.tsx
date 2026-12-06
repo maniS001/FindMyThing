@@ -1,5 +1,6 @@
 import { useRouter } from 'expo-router';
-import { useState, useEffect } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useState, useEffect, useCallback } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Button from '../../components/Button';
@@ -8,17 +9,20 @@ import DatePicker from '../../components/DatePicker';
 import TimePicker from '../../components/TimePicker';
 import CustomImagePicker from '../../components/ImagePicker';
 import ContactPhoneCard from '../../components/ContactPhoneCard';
+import ComplaintAdModal from '../../components/ComplaintAdModal';
 import Input from '../../components/Input';
 import LocationPicker from '../../components/LocationPicker';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL } from '../../constants/api';
+import { addComplaint, aiSearchItems } from '../../store';
 import { combineDateAndTime } from '../../utils/dateTimeHelpers';
+import { setPrefetchedSearchResults } from '../../utils/searchCache';
 
 export default function SearchLostItem() {
     const router = useRouter();
     const { colors } = useTheme();
-    const { token } = useAuth();
+    const { token, user } = useAuth();
 
     const [form, setForm] = useState({
         name: '',
@@ -34,6 +38,8 @@ export default function SearchLostItem() {
     const [date, setDate] = useState(new Date());
     const [lostTime, setLostTime] = useState('');
     const [aiLoading, setAiLoading] = useState(false);
+    const [adModalVisible, setAdModalVisible] = useState(false);
+    const [autoFiling, setAutoFiling] = useState(false);
     const [aiFeedback, setAiFeedback] = useState<{ issues: string[]; suggestions: string[] } | null>(null);
     const [isGeneratingDesc, setIsGeneratingDesc] = useState(false);
 
@@ -49,6 +55,9 @@ export default function SearchLostItem() {
     const [selectedOrg, setSelectedOrg] = useState<any | null>(null);
 
     useEffect(() => {
+        AsyncStorage.getItem('findmything_preferred_radius').then((r) => {
+            if (r && ['1', '2', '5', '10'].includes(r)) setNotifyRadius(r);
+        }).catch(() => {});
         if (token) {
             fetch(`${API_URL}/users/me/communities`, { headers: { Authorization: `Bearer ${token}` } })
                 .then(r => { if (!r.ok) throw new Error(); return r.json(); })
@@ -140,29 +149,95 @@ export default function SearchLostItem() {
         } catch {
             // AI unavailable — allow search
         }
-        setAiLoading(false);
-
-        const trimmedPhone = form.contactInfo.trim();
-        router.push({
-            pathname: '/victim/results',
-            params: {
-                ...form,
+        // Search found items directly before navigating so we skip the results page cleanly when 0 items match
+        try {
+            const items = await aiSearchItems({
                 name: form.name.trim(),
+                category: form.category,
                 location: form.location.trim(),
                 description: form.description.trim(),
-                contactInfo: trimmedPhone,
-                exposePhoneNumber: trimmedPhone ? 'true' : 'false',
-                latitude: locationCoords ? String(locationCoords.lat) : '',
-                longitude: locationCoords ? String(locationCoords.lon) : '',
-                date: combineDateAndTime(date, lostTime),
-                imageUris: JSON.stringify(form.imageUris),
-                cashPrize: cashPrize.trim() || '',
-                notifyRadius: notificationType === 'RADIUS' ? notifyRadius : '',
-                targetCommunityId: notificationType === 'COMMUNITY' ? selectedCommunity?.id || '' : '',
-                targetOrganizationId: notificationType === 'ORGANIZATION' ? selectedOrg?.id || '' : '',
+            });
+
+            if (items.length === 0) {
+                setAiLoading(false);
+                setAdModalVisible(true);
+                return;
             }
-        });
+
+            const cacheKey = `search_${Date.now()}`;
+            setPrefetchedSearchResults(cacheKey, items);
+            setAiLoading(false);
+
+            const trimmedPhone = form.contactInfo.trim();
+            router.push({
+                pathname: '/victim/results',
+                params: {
+                    ...form,
+                    name: form.name.trim(),
+                    location: form.location.trim(),
+                    description: form.description.trim(),
+                    contactInfo: trimmedPhone,
+                    exposePhoneNumber: trimmedPhone ? 'true' : 'false',
+                    latitude: locationCoords ? String(locationCoords.lat) : '',
+                    longitude: locationCoords ? String(locationCoords.lon) : '',
+                    date: combineDateAndTime(date, lostTime),
+                    imageUris: JSON.stringify(form.imageUris),
+                    cashPrize: cashPrize.trim() || '',
+                    notifyRadius: notificationType === 'RADIUS' ? notifyRadius : '',
+                    targetCommunityId: notificationType === 'COMMUNITY' ? selectedCommunity?.id || '' : '',
+                    targetOrganizationId: notificationType === 'ORGANIZATION' ? selectedOrg?.id || '' : '',
+                    searchCacheKey: cacheKey,
+                }
+            });
+        } catch {
+            setAiLoading(false);
+            Alert.alert('Search Error', 'Could not search found items right now. Please try again.');
+        }
     };
+
+    const completeAutoComplaint = useCallback(async () => {
+        if (autoFiling) return;
+        setAutoFiling(true);
+        try {
+            const { convertImagesToBase64 } = await import('../../utils/imageUtils');
+            const base64Images = form.imageUris.length > 0
+                ? await convertImagesToBase64(form.imageUris)
+                : [];
+            const trimmedPhone = form.contactInfo.trim();
+
+            await addComplaint({
+                name: form.name.trim(),
+                category: form.category || '',
+                location: form.location.trim(),
+                date: combineDateAndTime(date, lostTime),
+                description: form.description.trim(),
+                contactInfo: trimmedPhone || undefined,
+                exposePhoneNumber: Boolean(trimmedPhone),
+                latitude: locationCoords ? locationCoords.lat : undefined,
+                longitude: locationCoords ? locationCoords.lon : undefined,
+                imageUris: base64Images,
+                userId: user?.id,
+                cashPrize: cashPrize.trim() || undefined,
+                notifyRadius: notificationType === 'RADIUS' ? parseInt(notifyRadius, 10) : undefined,
+                targetCommunityId: notificationType === 'COMMUNITY' ? selectedCommunity?.id || undefined : undefined,
+                targetOrganizationId: notificationType === 'ORGANIZATION' ? selectedOrg?.id || undefined : undefined,
+            });
+            await AsyncStorage.removeItem('pendingSearchComplaintDraft').catch(() => {});
+            setAdModalVisible(false);
+            router.replace({
+                pathname: '/success',
+                params: {
+                    type: 'complaint',
+                    message: 'No matching found items were found right now, so your lost-item complaint was automatically filed! We will notify you as soon as someone reports a match.',
+                },
+            });
+        } catch {
+            setAdModalVisible(false);
+            Alert.alert('Error', 'Failed to file complaint. Please try again.');
+        } finally {
+            setAutoFiling(false);
+        }
+    }, [autoFiling, cashPrize, date, form, locationCoords, lostTime, notificationType, notifyRadius, router, selectedCommunity, selectedOrg, user?.id]);
 
     return (
         <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['bottom']}>
@@ -427,7 +502,7 @@ export default function SearchLostItem() {
                         )}
 
                         <Button
-                            title={aiLoading ? 'AI Checking...' : 'Find Item'}
+                            title={aiLoading ? 'Searching...' : 'Find Item'}
                             onPress={handleSearch}
                             loading={aiLoading}
                             style={{ marginTop: 24 }}
@@ -435,6 +510,14 @@ export default function SearchLostItem() {
                     </View>
                 </ScrollView>
             </KeyboardAvoidingView>
+
+            <ComplaintAdModal
+                visible={adModalVisible}
+                submitting={autoFiling}
+                subtitle="No matching found items yet — filing your lost-item complaint right after this short sponsored ad."
+                onAdCompleted={completeAutoComplaint}
+                onCancel={() => { if (!autoFiling) setAdModalVisible(false); }}
+            />
         </SafeAreaView>
     );
 }

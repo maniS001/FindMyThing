@@ -1,5 +1,13 @@
 import { NativeModules, Platform } from 'react-native';
 
+export type AudioRouteType = 'auto' | 'bluetooth' | 'wired' | 'earpiece' | 'speaker';
+
+export interface AudioOutputOption {
+    route: 'bluetooth' | 'wired' | 'earpiece' | 'speaker';
+    label: string;
+    active: boolean;
+}
+
 const nativeModule = Platform.OS === 'android' ? NativeModules.CallNotificationModule : null;
 
 export const callNotificationBridge = {
@@ -38,6 +46,28 @@ export const callNotificationBridge = {
             }
         } catch {}
         return false;
+    },
+    async getAudioOutputs(): Promise<AudioOutputOption[]> {
+        try {
+            if (nativeModule?.getAudioOutputs) {
+                const list = await nativeModule.getAudioOutputs();
+                return Array.isArray(list) ? list : [];
+            }
+        } catch {}
+        return [];
+    },
+    async setAudioOutput(route: AudioRouteType): Promise<string> {
+        try {
+            if (nativeModule?.setAudioOutput) {
+                return await nativeModule.setAudioOutput(route);
+            }
+        } catch {}
+        return route === 'speaker' ? 'speaker' : 'earpiece';
+    },
+    resetAudioRouting() {
+        try {
+            nativeModule?.resetAudioRouting?.();
+        } catch {}
     },
     saveAuthContext(apiUrl: string, token: string) {
         try {

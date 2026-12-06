@@ -16,7 +16,9 @@ import {
     PhoneIncoming,
     PhoneMissed,
     PhoneOutgoing,
+    Trash2,
 } from 'lucide-react-native';
+import ConfirmModal from '../components/ConfirmModal';
 import { API_URL } from '../constants/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -53,6 +55,8 @@ export default function CallHistoryScreen() {
     const [calls, setCalls] = useState<CallHistoryItem[]>([]);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
+    const [deleteTarget, setDeleteTarget] = useState<CallHistoryItem | 'ALL' | null>(null);
+    const [deleting, setDeleting] = useState(false);
     const navLockRef = useRef(false);
 
     const fetchCalls = useCallback(async () => {
@@ -115,6 +119,33 @@ export default function CallHistoryScreen() {
         }, 800);
     };
 
+    const handleConfirmDelete = async () => {
+        if (!deleteTarget || !token) return;
+        setDeleting(true);
+        try {
+            if (deleteTarget === 'ALL') {
+                const res = await fetch(`${API_URL}/calls`, {
+                    method: 'DELETE',
+                    headers: { Authorization: `Bearer ${token}` },
+                });
+                if (!res.ok) throw new Error('Failed to clear call history');
+                setCalls([]);
+            } else {
+                const res = await fetch(`${API_URL}/calls/${deleteTarget.id}`, {
+                    method: 'DELETE',
+                    headers: { Authorization: `Bearer ${token}` },
+                });
+                if (!res.ok) throw new Error('Failed to delete call');
+                setCalls(prev => prev.filter(c => c.id !== deleteTarget.id));
+            }
+            setDeleteTarget(null);
+        } catch (err: any) {
+            showAlert('Error', err?.message || 'Could not delete call history.');
+        } finally {
+            setDeleting(false);
+        }
+    };
+
     const renderItem = ({ item }: { item: CallHistoryItem }) => {
         const isMissed = item.status === 'MISSED' || (item.direction === 'incoming' && item.status === 'PENDING');
         const isRejected = item.status === 'REJECTED';
@@ -129,7 +160,12 @@ export default function CallHistoryScreen() {
         const durText = formatDuration(item.durationSeconds || 0);
 
         return (
-            <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <TouchableOpacity
+                activeOpacity={0.9}
+                onLongPress={() => setDeleteTarget(item)}
+                delayLongPress={350}
+                style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}
+            >
                 <View style={[styles.avatarCircle, { backgroundColor: statusColor + '18' }]}>
                     {isMissed ? (
                         <PhoneMissed size={20} color="#EF4444" />
@@ -168,18 +204,37 @@ export default function CallHistoryScreen() {
                     >
                         <Phone size={17} color="#10B981" />
                     </TouchableOpacity>
+                    <TouchableOpacity
+                        style={[styles.iconActionBtn, { backgroundColor: '#EF444416', borderColor: '#EF444435' }]}
+                        onPress={() => setDeleteTarget(item)}
+                    >
+                        <Trash2 size={16} color="#EF4444" />
+                    </TouchableOpacity>
                 </View>
-            </View>
+            </TouchableOpacity>
         );
     };
 
     return (
         <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['bottom']}>
             <View style={[styles.headerBar, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
-                <Text style={[styles.headerTitle, { color: colors.text }]}>Call History</Text>
-                <Text style={[styles.headerSub, { color: colors.textSecondary }]}>
-                    Tap Call or Message to reach back in-app
-                </Text>
+                <View style={styles.headerRow}>
+                    <View style={{ flex: 1 }}>
+                        <Text style={[styles.headerTitle, { color: colors.text }]}>Call History</Text>
+                        <Text style={[styles.headerSub, { color: colors.textSecondary }]}>
+                            Tap Call or Message to reach back in-app
+                        </Text>
+                    </View>
+                    {calls.length > 0 && (
+                        <TouchableOpacity
+                            style={[styles.clearAllBtn, { borderColor: '#EF444450', backgroundColor: '#EF444415' }]}
+                            onPress={() => setDeleteTarget('ALL')}
+                        >
+                            <Trash2 size={14} color="#EF4444" />
+                            <Text style={styles.clearAllText}>Clear All</Text>
+                        </TouchableOpacity>
+                    )}
+                </View>
             </View>
 
             {loading ? (
@@ -213,6 +268,22 @@ export default function CallHistoryScreen() {
                     }
                 />
             )}
+
+            <ConfirmModal
+                visible={!!deleteTarget}
+                title={deleteTarget === 'ALL' ? 'Clear All Call History?' : 'Delete Call Entry?'}
+                message={
+                    deleteTarget === 'ALL'
+                        ? 'Do you want to delete all entries from your call history?'
+                        : `Do you want to delete this call with ${(deleteTarget as CallHistoryItem | null)?.otherName || 'User'} from your history?`
+                }
+                confirmText={deleteTarget === 'ALL' ? 'Clear All' : 'Delete'}
+                cancelText="Cancel"
+                type="danger"
+                loading={deleting}
+                onCancel={() => { if (!deleting) setDeleteTarget(null); }}
+                onConfirm={handleConfirmDelete}
+            />
         </SafeAreaView>
     );
 }
@@ -220,8 +291,19 @@ export default function CallHistoryScreen() {
 const styles = StyleSheet.create({
     container: { flex: 1 },
     headerBar: { paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: 1 },
+    headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
     headerTitle: { fontSize: 20, fontWeight: '800' },
     headerSub: { fontSize: 12, marginTop: 2 },
+    clearAllBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        borderRadius: 10,
+        borderWidth: 1,
+    },
+    clearAllText: { color: '#EF4444', fontSize: 12, fontWeight: '700' },
     center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
     list: { padding: 16, gap: 10 },
     card: {

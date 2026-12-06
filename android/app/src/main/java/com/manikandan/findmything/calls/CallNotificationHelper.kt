@@ -12,6 +12,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
@@ -74,6 +75,18 @@ object CallNotificationHelper {
 
     @Volatile
     private var lastAnsweredCallId: String? = null
+
+    private val handledCallIds = java.util.Collections.synchronizedSet(HashSet<String>())
+    private const val KEY_NOTIFIED_MISSED_IDS = "notified_missed_call_ids"
+
+    data class AudioOutputOption(
+        val route: String,
+        val label: String,
+        val active: Boolean
+    )
+
+    @Volatile
+    private var selectedAudioRoute: String = "auto"
 
     @Volatile
     private var isAppInForeground: Boolean = false
@@ -272,12 +285,22 @@ object CallNotificationHelper {
     fun markCallAnswered(callRequestId: String?) {
         if (!callRequestId.isNullOrBlank()) {
             lastAnsweredCallId = callRequestId
+            handledCallIds.add(callRequestId)
+            if (handledCallIds.size > 100) {
+                handledCallIds.clear()
+                handledCallIds.add(callRequestId)
+            }
         }
         pendingForegroundCall = null
     }
 
+    private fun isCallHandled(callRequestId: String?): Boolean {
+        if (callRequestId.isNullOrBlank()) return false
+        return lastAnsweredCallId == callRequestId || handledCallIds.contains(callRequestId)
+    }
+
     fun setPendingIncomingCall(callerName: String, conversationId: String, callRequestId: String, callUrl: String) {
-        if (callRequestId.isNotBlank() && lastAnsweredCallId == callRequestId) return
+        if (isCallHandled(callRequestId)) return
         pendingForegroundCall = PendingCallData(
             callerName = callerName,
             conversationId = conversationId,
@@ -287,9 +310,25 @@ object CallNotificationHelper {
         )
     }
 
-    fun clearPendingIncomingCall(context: Context) {
+    fun clearPendingIncomingCall(context: Context, callRequestId: String? = null) {
+        if (!callRequestId.isNullOrBlank()) {
+            handledCallIds.add(callRequestId)
+        }
         pendingForegroundCall = null
         dismissIncomingCall(context)
+    }
+
+    @Synchronized
+    fun shouldNotifyMissedCall(context: Context, callRequestId: String?): Boolean {
+        if (callRequestId.isNullOrBlank()) return true
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_NOTIFIED_MISSED_IDS, "") ?: ""
+        val ids = raw.split(",").filter { it.isNotBlank() }.toMutableList()
+        if (ids.contains(callRequestId)) return false
+        ids.add(callRequestId)
+        val trimmed = if (ids.size > 40) ids.takeLast(40) else ids
+        prefs.edit().putString(KEY_NOTIFIED_MISSED_IDS, trimmed.joinToString(",")).apply()
+        return true
     }
 
     fun setAppInForeground(context: Context, inForeground: Boolean) {
@@ -305,7 +344,7 @@ object CallNotificationHelper {
         val pending = pendingForegroundCall
         if (pending != null &&
             (System.currentTimeMillis() - pending.createdAtMs) < 62_000L &&
-            (pending.callRequestId.isBlank() || pending.callRequestId != lastAnsweredCallId)
+            !isCallHandled(pending.callRequestId)
         ) {
             showIncomingCall(
                 context.applicationContext,
@@ -324,7 +363,7 @@ object CallNotificationHelper {
         callRequestId: String,
         callUrl: String
     ) {
-        if (callRequestId.isNotBlank() && lastAnsweredCallId == callRequestId) {
+        if (isCallHandled(callRequestId)) {
             return
         }
         if (isAppInForeground) {
@@ -343,7 +382,7 @@ object CallNotificationHelper {
         callRequestId: String,
         callUrl: String
     ) {
-        if (callRequestId.isNotBlank() && lastAnsweredCallId == callRequestId) {
+        if (isCallHandled(callRequestId)) {
             return
         }
         ensureChannels(context)
@@ -633,14 +672,174 @@ object CallNotificationHelper {
         }
     }
 
-    fun setInCallSpeakerphone(context: Context, enabled: Boolean) {
+    private fun isBluetoothType(type: Int): Boolean {
+        if (type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (type == AudioDeviceInfo.TYPE_BLE_HEADSET || type == AudioDeviceInfo.TYPE_HEARING_AID) return true
+        }
+        return false
+    }
+
+    private fun isWiredType(type: Int): Boolean {
+        if (type == AudioDeviceInfo.TYPE_WIRED_HEADSET || type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && type == AudioDeviceInfo.TYPE_USB_HEADSET) return true
+        return false
+    }
+
+    fun getAudioOutputs(context: Context): List<AudioOutputOption> {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val options = mutableListOf<AudioOutputOption>()
+
+        var btLabel: String? = null
+        var wiredLabel: String? = null
+
         try {
-            val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            am.mode = AudioManager.MODE_IN_COMMUNICATION
-            @Suppress("DEPRECATION")
-            am.isSpeakerphoneOn = enabled
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                for (dev in am.availableCommunicationDevices) {
+                    if (isBluetoothType(dev.type) && btLabel == null) {
+                        val name = dev.productName?.toString()?.trim()
+                        btLabel = if (!name.isNullOrBlank()) name else "Bluetooth"
+                    } else if (isWiredType(dev.type) && wiredLabel == null) {
+                        val name = dev.productName?.toString()?.trim()
+                        wiredLabel = if (!name.isNullOrBlank()) name else "Wired Headset"
+                    }
+                }
+            }
+            if (btLabel == null || wiredLabel == null) {
+                for (dev in am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                    if (btLabel == null && (isBluetoothType(dev.type) || dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)) {
+                        val name = dev.productName?.toString()?.trim()
+                        btLabel = if (!name.isNullOrBlank()) name else "Bluetooth"
+                    } else if (wiredLabel == null && isWiredType(dev.type)) {
+                        val name = dev.productName?.toString()?.trim()
+                        wiredLabel = if (!name.isNullOrBlank()) name else "Wired Headset"
+                    }
+                }
+            }
         } catch (_: Exception) {
         }
+
+        val activeRoute = getCurrentActiveRoute(am, btLabel != null, wiredLabel != null)
+
+        if (btLabel != null) {
+            options.add(AudioOutputOption("bluetooth", btLabel, activeRoute == "bluetooth"))
+        }
+        if (wiredLabel != null) {
+            options.add(AudioOutputOption("wired", wiredLabel, activeRoute == "wired"))
+        }
+        options.add(AudioOutputOption("earpiece", "Phone Earpiece", activeRoute == "earpiece"))
+        options.add(AudioOutputOption("speaker", "Speaker", activeRoute == "speaker"))
+        return options
+    }
+
+    private fun getCurrentActiveRoute(am: AudioManager, hasBt: Boolean, hasWired: Boolean): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val comm = am.communicationDevice
+            if (comm != null) {
+                if (isBluetoothType(comm.type)) return "bluetooth"
+                if (isWiredType(comm.type)) return "wired"
+                if (comm.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) return "speaker"
+                if (comm.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) return "earpiece"
+            }
+        }
+        @Suppress("DEPRECATION")
+        if (am.isBluetoothScoOn && hasBt) return "bluetooth"
+        @Suppress("DEPRECATION")
+        if (am.isSpeakerphoneOn) return "speaker"
+        if (selectedAudioRoute == "bluetooth" && hasBt) return "bluetooth"
+        if (selectedAudioRoute == "wired" && hasWired) return "wired"
+        return "earpiece"
+    }
+
+    fun setAudioOutputRoute(context: Context, route: String): String {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        var resolved = route.lowercase()
+        try {
+            am.mode = AudioManager.MODE_IN_COMMUNICATION
+            val outputs = getAudioOutputs(context)
+            val hasBt = outputs.any { it.route == "bluetooth" }
+            val hasWired = outputs.any { it.route == "wired" }
+
+            if (resolved == "auto") {
+                resolved = when {
+                    hasBt -> "bluetooth"
+                    hasWired -> "wired"
+                    else -> "earpiece"
+                }
+            } else if (resolved == "bluetooth" && !hasBt) {
+                resolved = if (hasWired) "wired" else "earpiece"
+            } else if (resolved == "wired" && !hasWired) {
+                resolved = if (hasBt) "bluetooth" else "earpiece"
+            }
+
+            selectedAudioRoute = resolved
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val devices = am.availableCommunicationDevices
+                val targetDevice = when (resolved) {
+                    "bluetooth" -> devices.firstOrNull { isBluetoothType(it.type) }
+                    "wired" -> devices.firstOrNull { isWiredType(it.type) }
+                    "speaker" -> devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                    else -> devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+                }
+                if (targetDevice != null) {
+                    am.setCommunicationDevice(targetDevice)
+                } else {
+                    am.clearCommunicationDevice()
+                }
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = (resolved == "speaker")
+            } else {
+                @Suppress("DEPRECATION")
+                when (resolved) {
+                    "bluetooth" -> {
+                        am.isSpeakerphoneOn = false
+                        am.startBluetoothSco()
+                        am.isBluetoothScoOn = true
+                    }
+                    "speaker" -> {
+                        if (am.isBluetoothScoOn) {
+                            am.isBluetoothScoOn = false
+                            am.stopBluetoothSco()
+                        }
+                        am.isSpeakerphoneOn = true
+                    }
+                    else -> {
+                        if (am.isBluetoothScoOn) {
+                            am.isBluetoothScoOn = false
+                            am.stopBluetoothSco()
+                        }
+                        am.isSpeakerphoneOn = false
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return resolved
+    }
+
+    fun resetAudioRouting(context: Context) {
+        selectedAudioRoute = "auto"
+        try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                am.clearCommunicationDevice()
+            } else {
+                @Suppress("DEPRECATION")
+                if (am.isBluetoothScoOn) {
+                    am.isBluetoothScoOn = false
+                    am.stopBluetoothSco()
+                }
+            }
+            @Suppress("DEPRECATION")
+            am.isSpeakerphoneOn = false
+            am.mode = AudioManager.MODE_NORMAL
+        } catch (_: Exception) {
+        }
+    }
+
+    fun setInCallSpeakerphone(context: Context, enabled: Boolean) {
+        setAudioOutputRoute(context, if (enabled) "speaker" else "auto")
     }
 
     fun saveAuthContext(context: Context, apiUrl: String, token: String) {

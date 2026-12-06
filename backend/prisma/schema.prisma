@@ -8,12 +8,14 @@ datasource db {
 }
 
 model User {
-  id          String   @id @default(uuid())
-  email       String?
-  password    String?  // Optional 
-  name        String
-  phone       String   @unique // Primary identifier for login
-  location    String?  // User's current location (e.g. "Chennai")
+  id               String   @id @default(uuid())
+  email            String?
+  password         String?  // Optional 
+  name             String
+  phone            String   @unique // Primary identifier for login
+  publicId         String?  @unique // Unique shareable ID shown when name is hidden
+  showNameToOthers Boolean  @default(true) // Personalization toggle: true = real name, false = publicId
+  location         String?  // User's current location (e.g. "Chennai")
   latitude    Float?   // Latitude coordinate for radius-based notifications
   longitude   Float?   // Longitude coordinate for radius-based notifications
   pushToken   String?  // Latest Expo push notification token
@@ -156,11 +158,12 @@ model Message {
 }
 
 model CallRequest {
-  id             String       @id @default(uuid())
-  status         String       @default("PENDING") // PENDING, ACCEPTED, REJECTED, ENDED
-  sdp            String?      // Stored WebRTC offer SDP so answering from closed/backgrounded notification connects cleanly
-  iceCandidates  String?      // JSON array of buffered caller ICE candidates
-  createdAt      DateTime     @default(now())
+  id              String       @id @default(uuid())
+  status          String       @default("PENDING") // PENDING, ACCEPTED, REJECTED, ENDED
+  sdp             String?      // Stored WebRTC offer SDP so answering from closed/backgrounded notification connects cleanly
+  iceCandidates   String?      // JSON array of buffered caller ICE candidates
+  hiddenByUserIds String[]     @default([]) // Per-user deleted call history entries
+  createdAt       DateTime     @default(now())
   endedAt        DateTime?
 
   conversationId String

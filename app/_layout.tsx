@@ -250,10 +250,16 @@ function RootLayoutContent() {
       const currentChatId = pathname.startsWith('/chat/') ? pathname.replace('/chat/', '') : null;
       if (currentChatId === payload.conversationId) return;
 
+      const senderLabel = payload.senderName || 'User';
       await showLocalOrBrowserNotification(
-        `New message from ${payload.senderName || 'Someone'}`,
+        `New message from ${senderLabel}`,
         payload.content || 'Sent you a message',
-        { url: `/chat/${payload.conversationId}` }
+        {
+          url: `/chat/${payload.conversationId}?otherName=${encodeURIComponent(senderLabel)}`,
+          conversationId: payload.conversationId,
+          senderName: senderLabel,
+          type: 'CHAT_MESSAGE',
+        }
       );
     };
 
@@ -311,11 +317,8 @@ function RootLayoutContent() {
       }
     });
 
-    notificationListener.current = Notifications.addNotificationReceivedListener((notif) => {
-      const data: any = notif.request.content.data || {};
-      if (data.type === 'INCOMING_CALL' && Platform.OS !== 'web') {
-        soundEffects.startRingtone();
-      }
+    notificationListener.current = Notifications.addNotificationReceivedListener((_notif) => {
+      // CallNotificationHelper manages native background ringing; IncomingCallModal manages foreground ringing cleanly without double audio.
     });
 
     responseListener.current = Notifications.addNotificationResponseReceivedListener((response) => {

@@ -25,7 +25,7 @@ export default function ViewComplaints() {
     // Filter state
     const [showFilters, setShowFilters] = useState(false);
     const [filterType, setFilterType] = useState<'RADIUS' | 'COMMUNITY' | 'ORGANIZATION'>('RADIUS');
-    const [filterRadius, setFilterRadius] = useState('1');
+    const [filterRadius, setFilterRadius] = useState('10');
     const [selectedCommunity, setSelectedCommunity] = useState<any | null>(null);
     const [selectedOrg, setSelectedOrg] = useState<any | null>(null);
     const [comms, setComms] = useState<any[]>([]);
@@ -381,7 +381,7 @@ export default function ViewComplaints() {
                                 <View style={{ marginTop: 8 }}>
                                     <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 6 }}>Radius around current location:</Text>
                                     <View style={styles.radiusRow}>
-                                        {['All', '1', '2', '5', '10'].map(r => (
+                                        {['All', '1', '2', '5', '10', '100', '250', '500'].map(r => (
                                             <TouchableOpacity
                                                 key={r}
                                                 style={[styles.radiusChip, { borderColor: filterRadius === r ? colors.primary : colors.border, backgroundColor: filterRadius === r ? colors.primary : 'transparent' }]}

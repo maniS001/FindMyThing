@@ -9,7 +9,10 @@ import callNotificationBridge from '../utils/callNotificationBridge';
 interface User {
     id: string;
     name: string;
-    email: string;
+    email?: string;
+    phone?: string;
+    publicId?: string | null;
+    showNameToOthers?: boolean;
 }
 
 interface AuthContextType {
@@ -17,6 +20,7 @@ interface AuthContextType {
     token: string | null;
     isLoading: boolean;
     login: (token: string, user: User) => Promise<void>;
+    updateUser: (partial: Partial<User>) => Promise<void>;
     logout: () => Promise<void>;
 }
 
@@ -59,6 +63,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         await AsyncStorage.setItem('user', JSON.stringify(newUser));
     };
 
+    const updateUser = async (partial: Partial<User>) => {
+        setUser((prev) => {
+            if (!prev) return prev;
+            const merged = { ...prev, ...partial };
+            AsyncStorage.setItem('user', JSON.stringify(merged)).catch(() => {});
+            return merged;
+        });
+    };
+
     const logout = async () => {
         setToken(null);
         setUser(null);
@@ -97,7 +110,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }, [user, segments, isLoading]);
 
     return (
-        <AuthContext.Provider value={{ user, token, isLoading, login, logout }}>
+        <AuthContext.Provider value={{ user, token, isLoading, login, updateUser, logout }}>
             {children}
         </AuthContext.Provider>
     );

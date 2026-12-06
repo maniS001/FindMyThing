@@ -10,6 +10,7 @@ import DatePicker from '../../components/DatePicker';
 import TimePicker from '../../components/TimePicker';
 import CustomImagePicker from '../../components/ImagePicker';
 import ContactPhoneCard from '../../components/ContactPhoneCard';
+import ComplaintAdModal from '../../components/ComplaintAdModal';
 import Input from '../../components/Input';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -23,6 +24,7 @@ export default function FileComplaint() {
     const { colors } = useTheme();
     const { user, token } = useAuth();
     const [loading, setLoading] = useState(false);
+    const [adModalVisible, setAdModalVisible] = useState(false);
     const [aiLoading, setAiLoading] = useState(false);
     const [isGeneratingDesc, setIsGeneratingDesc] = useState(false);
     const [aiFeedback, setAiFeedback] = useState<{ issues: string[]; suggestions: string[] } | null>(null);
@@ -140,12 +142,13 @@ export default function FileComplaint() {
             // AI unavailable — allow submission
         }
         setAiLoading(false);
+        setAdModalVisible(true);
+    };
 
+    const submitAfterAd = async () => {
+        if (loading) return;
         setLoading(true);
         try {
-            let loc = null;
-            
-
             const { convertImagesToBase64 } = await import('../../utils/imageUtils');
             const base64Images = form.imageUris.length > 0
                 ? await convertImagesToBase64(form.imageUris)
@@ -157,7 +160,7 @@ export default function FileComplaint() {
                 location: form.location,
                 date: combineDateAndTime(date, lostTime),
                 description: form.description,
-                                imageUris: base64Images,
+                imageUris: base64Images,
                 userId: user?.id,
                 contactInfo: contactInfo.trim() || undefined,
                 exposePhoneNumber: Boolean(contactInfo.trim()),
@@ -169,9 +172,11 @@ export default function FileComplaint() {
                 longitude: locationCoords?.lon,
             });
 
-            router.push({ pathname: '/success', params: { type: 'complaint' } });
+            setAdModalVisible(false);
+            router.replace({ pathname: '/success', params: { type: 'complaint' } });
         } catch (error) {
             console.error('Submit error:', error);
+            setAdModalVisible(false);
             showAlert('Error', 'Failed to file complaint. Please try again.');
         } finally {
             setLoading(false);
@@ -419,6 +424,13 @@ export default function FileComplaint() {
                     </View>
                 </ScrollView>
             </KeyboardAvoidingView>
+
+            <ComplaintAdModal
+                visible={adModalVisible}
+                submitting={loading}
+                onAdCompleted={submitAfterAd}
+                onCancel={() => { if (!loading) setAdModalVisible(false); }}
+            />
         </SafeAreaView>
     );
 }

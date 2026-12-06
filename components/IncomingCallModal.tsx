@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Modal, AppState, Platform } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Modal, AppState, Platform, DeviceEventEmitter } from 'react-native';
 import { Phone, PhoneOff } from 'lucide-react-native';
 import { usePathname, useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -25,12 +25,32 @@ export default function IncomingCallModal() {
 
     useEffect(() => {
         pathnameRef.current = pathname;
+        if (pathname.startsWith('/call/')) {
+            soundEffects.stopRingtone();
+            setIncoming(null);
+        }
     }, [pathname]);
+
+    useEffect(() => {
+        if (activeCall) {
+            soundEffects.stopRingtone();
+            setIncoming(null);
+        }
+    }, [activeCall]);
+
+    const clearStaleIncoming = useCallback(() => {
+        soundEffects.stopRingtone();
+        callNotificationBridge.clearPendingIncomingCall();
+        setIncoming(null);
+    }, []);
 
     const checkPendingCalls = useCallback(async () => {
         try {
             // Don't pop modal if already inside a call screen or already has an active call
-            if (activeCallRef.current || pathnameRef.current.startsWith('/call/')) return;
+            if (activeCallRef.current || pathnameRef.current.startsWith('/call/')) {
+                clearStaleIncoming();
+                return;
+            }
             const token = await AsyncStorage.getItem('token');
             if (!token) return;
 
@@ -47,9 +67,12 @@ export default function IncomingCallModal() {
                     data.call.callRequestId || '',
                     callUrl
                 );
+                const isForeground = Platform.OS === 'web' || AppState.currentState === 'active';
                 setIncoming((curr) => {
                     if (curr && curr.callRequestId === data.call.callRequestId) return curr;
-                    soundEffects.startRingtone();
+                    if (isForeground) {
+                        soundEffects.startRingtone();
+                    }
                     return {
                         type: 'CALL_INCOMING',
                         conversationId: data.call.conversationId,
@@ -60,9 +83,12 @@ export default function IncomingCallModal() {
                         iceCandidates: data.call.iceCandidates || [],
                     };
                 });
+            } else {
+                // No pending call on server (answered/declined/ended outside app) -> dismiss any stale popup
+                clearStaleIncoming();
             }
         } catch {}
-    }, []);
+    }, [clearStaleIncoming]);
 
     useEffect(() => {
         const handleIncoming = (payload: WSPayload) => {
@@ -77,9 +103,12 @@ export default function IncomingCallModal() {
                 payload.callRequestId || '',
                 callUrl
             );
+            const isForeground = Platform.OS === 'web' || AppState.currentState === 'active';
             setIncoming((curr) => {
                 if (curr && curr.callRequestId && curr.callRequestId === payload.callRequestId) return curr;
-                soundEffects.startRingtone();
+                if (isForeground) {
+                    soundEffects.startRingtone();
+                }
                 return payload;
             });
         };
@@ -103,6 +132,7 @@ export default function IncomingCallModal() {
         checkPendingCalls();
 
         let sub: any = null;
+        let nativeActionSub: any = null;
         if (Platform.OS !== 'web') {
             sub = AppState.addEventListener('change', (state) => {
                 if (state === 'active') {
@@ -112,6 +142,11 @@ export default function IncomingCallModal() {
                     soundEffects.stopRingtone();
                 }
             });
+            nativeActionSub = DeviceEventEmitter.addListener('FindMyThingCallAction', (ev: any) => {
+                if (ev?.action === 'DECLINE' || ev?.action === 'HANGUP') {
+                    clearStaleIncoming();
+                }
+            });
         }
 
         return () => {
@@ -119,9 +154,10 @@ export default function IncomingCallModal() {
             chatService.off('CALL_ENDED', handleCallerCancel);
             chatService.off('CALL_REJECTED', handleCallerCancel);
             sub?.remove?.();
+            nativeActionSub?.remove?.();
             soundEffects.stopRingtone();
         };
-    }, [checkPendingCalls]);
+    }, [checkPendingCalls, clearStaleIncoming]);
 
     const accept = useCallback(() => {
         if (!incoming) return;

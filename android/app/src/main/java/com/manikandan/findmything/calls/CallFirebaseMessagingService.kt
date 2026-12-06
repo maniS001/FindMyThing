@@ -42,9 +42,34 @@ class CallFirebaseMessagingService : ExpoFirebaseMessagingService() {
             }
 
             "CALL_CANCELLED", "CALL_ENDED", "CALL_REJECTED" -> {
-                CallNotificationHelper.clearPendingIncomingCall(this)
+                val callRequestId = data["callRequestId"]?.takeIf { it.isNotBlank() }
+                    ?: payloadObj?.optString("callRequestId", "") ?: ""
+                CallNotificationHelper.clearPendingIncomingCall(this, callRequestId)
                 if (eventType == "CALL_ENDED") {
                     CallNotificationHelper.dismissOngoingCall(this)
+                }
+                return
+            }
+
+            "MISSED_CALL" -> {
+                val callRequestId = data["callRequestId"]?.takeIf { it.isNotBlank() }
+                    ?: payloadObj?.optString("callRequestId", "") ?: ""
+                CallNotificationHelper.clearPendingIncomingCall(this, callRequestId)
+                if (CallNotificationHelper.shouldNotifyMissedCall(this, callRequestId)) {
+                    val title = data["title"]?.takeIf { it.isNotBlank() } ?: "Missed Call"
+                    val message = data["message"]?.takeIf { it.isNotBlank() }
+                        ?: "Tap to view call history and call or message back."
+                    CallNotificationHelper.showStandardNotification(
+                        this,
+                        title,
+                        message,
+                        "/calls",
+                        CallNotificationHelper.CHANNEL_ALERTS_V3,
+                        "MISSED_CALL"
+                    )
+                }
+                if (callRequestId.isNotBlank()) {
+                    CallNotificationHelper.notifyBackendCallAction(this, callRequestId, "mark-missed-alerted")
                 }
                 return
             }

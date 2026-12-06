@@ -1,5 +1,7 @@
 package com.manikandan.findmything.calls
 
+import com.facebook.react.bridge.Arguments
+import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
@@ -38,6 +40,39 @@ class CallNotificationModule(private val reactContext: ReactApplicationContext) 
     @ReactMethod
     fun setSpeakerphoneOn(enabled: Boolean) {
         CallNotificationHelper.setInCallSpeakerphone(reactContext, enabled)
+    }
+
+    @ReactMethod
+    fun getAudioOutputs(promise: Promise) {
+        try {
+            val list = CallNotificationHelper.getAudioOutputs(reactContext)
+            val arr = Arguments.createArray()
+            for (item in list) {
+                val map = Arguments.createMap()
+                map.putString("route", item.route)
+                map.putString("label", item.label)
+                map.putBoolean("active", item.active)
+                arr.pushMap(map)
+            }
+            promise.resolve(arr)
+        } catch (_: Exception) {
+            promise.resolve(Arguments.createArray())
+        }
+    }
+
+    @ReactMethod
+    fun setAudioOutput(route: String, promise: Promise) {
+        try {
+            val resolved = CallNotificationHelper.setAudioOutputRoute(reactContext, route)
+            promise.resolve(resolved)
+        } catch (_: Exception) {
+            promise.resolve("earpiece")
+        }
+    }
+
+    @ReactMethod
+    fun resetAudioRouting() {
+        CallNotificationHelper.resetAudioRouting(reactContext)
     }
 
     @ReactMethod

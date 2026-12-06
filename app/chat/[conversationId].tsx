@@ -60,6 +60,7 @@ export default function ChatScreen() {
     const router = useRouter();
 
     const [messages, setMessages] = useState<Message[]>([]);
+    const [resolvedOtherName, setResolvedOtherName] = useState(otherName ? String(otherName) : '');
     const [text, setText] = useState('');
     const [loading, setLoading] = useState(true);
     const [keyboardHeight, setKeyboardHeight] = useState(0);
@@ -139,16 +140,33 @@ export default function ChatScreen() {
         }
     }, []);
 
-    // Load history from REST & mark read
+    useEffect(() => {
+        if (otherName && String(otherName).trim()) {
+            setResolvedOtherName(String(otherName));
+        }
+    }, [otherName]);
+
+    // Load conversation metadata (for friend's name when opened from notification without params) & message history
     useEffect(() => {
         if (!token) return;
+        fetch(`${API_URL}/conversations/${conversationId}`, {
+            headers: { Authorization: `Bearer ${token}` }
+        })
+            .then(r => (r.ok ? r.json() : null))
+            .then(meta => {
+                if (meta?.otherName) {
+                    setResolvedOtherName(meta.otherName);
+                }
+            })
+            .catch(() => {});
+
         fetch(`${API_URL}/conversations/${conversationId}/messages`, {
             headers: { Authorization: `Bearer ${token}` }
         })
             .then(r => r.json())
             .then(data => {
                 if (Array.isArray(data)) {
-                    setMessages(data.map((m: any) => ({
+                    const mapped = data.map((m: any) => ({
                         id: m.id,
                         content: m.content,
                         senderId: m.senderId,
@@ -156,7 +174,12 @@ export default function ChatScreen() {
                         createdAt: m.createdAt,
                         read: m.read,
                         delivered: m.read || true
-                    })));
+                    }));
+                    setMessages(mapped);
+                    const peerMsg = mapped.find((m) => m.senderId !== user?.id && m.senderName && m.senderName !== 'Unknown');
+                    if (peerMsg) {
+                        setResolvedOtherName((curr) => curr || peerMsg.senderName);
+                    }
                     chatService.sendReadReceipt(conversationId);
                     setTimeout(() => {
                         scrollToBottom(false);
@@ -164,7 +187,7 @@ export default function ChatScreen() {
                 }
             })
             .finally(() => setLoading(false));
-    }, [conversationId, token]);
+    }, [conversationId, token, scrollToBottom, user?.id]);
 
     // Handle real-time incoming messages & status updates
     const handleIncoming = useCallback((payload: WSPayload) => {
@@ -363,7 +386,7 @@ export default function ChatScreen() {
         soundEffects.startRingback();
         (router as any).push({
             pathname: '/call/[conversationId]',
-            params: { conversationId, otherName, isInitiator: 'true' }
+            params: { conversationId, otherName: resolvedOtherName || otherName || 'User', isInitiator: 'true' }
         });
         setTimeout(() => { callLockRef.current = false; }, 1000);
     };
@@ -519,9 +542,9 @@ export default function ChatScreen() {
                     <ArrowLeft size={22} color={colors.text} />
                 </TouchableOpacity>
                 <View style={styles.headerAvatar}>
-                    <Text style={styles.headerAvatarText}>{(otherName || '?')[0].toUpperCase()}</Text>
+                    <Text style={styles.headerAvatarText}>{(resolvedOtherName || '?')[0].toUpperCase()}</Text>
                 </View>
-                <Text style={[styles.headerName, { color: colors.text }]} numberOfLines={1}>{otherName || 'Chat'}</Text>
+                <Text style={[styles.headerName, { color: colors.text }]} numberOfLines={1}>{resolvedOtherName || 'Chat'}</Text>
                 <View style={{ flex: 1 }} />
                 <TouchableOpacity style={[styles.callBtn, { backgroundColor: colors.primary + '20' }]} onPress={startCall}>
                     <Phone size={20} color={colors.primary} />

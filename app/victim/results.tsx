@@ -6,9 +6,11 @@ import { ActivityIndicator, Alert, FlatList, Image, StyleSheet, Text, TouchableO
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Button from '../../components/Button';
 import Card from '../../components/Card';
+import ComplaintAdModal from '../../components/ComplaintAdModal';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { addComplaint, Item, aiSearchItems } from '../../store';
+import { consumePrefetchedSearchResults } from '../../utils/searchCache';
 
 export default function SearchResults() {
     const params = useLocalSearchParams<{
@@ -26,6 +28,7 @@ export default function SearchResults() {
         notifyRadius: string;
         targetCommunityId: string;
         targetOrganizationId: string;
+        searchCacheKey: string;
     }>();
     const router = useRouter();
     const { colors } = useTheme();
@@ -35,9 +38,11 @@ export default function SearchResults() {
     const [results, setResults] = useState<Item[]>([]);
     const [loading, setLoading] = useState(false);
     const [filing, setFiling] = useState(false);
-    const hasAutoFiledRef = useRef(false);
+    const [adModalVisible, setAdModalVisible] = useState(false);
+    const pendingAutoRef = useRef(false);
+    const hasFetchedRef = useRef(false);
 
-    const handleFileComplaint = useCallback(async (isAuto = false) => {
+    const submitComplaintDirect = useCallback(async (isAuto = false) => {
         if (!params.name || !params.location) {
             Alert.alert('Missing Information', 'Please go back and fill in required fields (item name, location).');
             return;
@@ -72,6 +77,7 @@ export default function SearchResults() {
                 targetOrganizationId: params.targetOrganizationId || undefined,
             });
             await AsyncStorage.removeItem('pendingSearchComplaintDraft').catch(() => {});
+            setAdModalVisible(false);
             router.replace({
                 pathname: '/success',
                 params: {
@@ -82,13 +88,32 @@ export default function SearchResults() {
                 }
             });
         } catch (error) {
+            setAdModalVisible(false);
             Alert.alert('Error', 'Failed to file complaint. Please try again.');
         } finally {
             setFiling(false);
         }
     }, [params, router, user?.id]);
 
+    const handleFileComplaint = useCallback((isAuto = false) => {
+        if (!params.name || !params.location) {
+            Alert.alert('Missing Information', 'Please go back and fill in required fields (item name, location).');
+            return;
+        }
+        pendingAutoRef.current = isAuto;
+        setAdModalVisible(true);
+    }, [params.location, params.name]);
+
     useEffect(() => {
+        if (hasFetchedRef.current) return;
+        hasFetchedRef.current = true;
+        if (params.searchCacheKey) {
+            const pre = consumePrefetchedSearchResults(params.searchCacheKey);
+            if (pre) {
+                setResults(pre);
+                return;
+            }
+        }
         const fetchResults = async () => {
             if (params.name) {
                 setLoading(true);
@@ -100,9 +125,9 @@ export default function SearchResults() {
                         description: params.description?.trim(),
                     });
                     setResults(items);
-                    if (items.length === 0 && !hasAutoFiledRef.current && params.location) {
-                        hasAutoFiledRef.current = true;
-                        await handleFileComplaint(true);
+                    if (items.length === 0 && params.location) {
+                        pendingAutoRef.current = true;
+                        setAdModalVisible(true);
                     }
                 } finally {
                     setLoading(false);
@@ -110,7 +135,7 @@ export default function SearchResults() {
             }
         };
         fetchResults();
-    }, [params.name, params.category, params.location, params.description, handleFileComplaint]);
+    }, [params.name, params.category, params.location, params.description, params.searchCacheKey]);
 
     const renderItem = ({ item }: { item: Item }) => {
         let imageUris: string[] = [];
@@ -260,6 +285,13 @@ export default function SearchResults() {
                     We'll notify you if someone reports finding a matching item
                 </Text>
             </View>
+
+            <ComplaintAdModal
+                visible={adModalVisible}
+                submitting={filing}
+                onAdCompleted={() => submitComplaintDirect(pendingAutoRef.current)}
+                onCancel={() => { if (!filing) setAdModalVisible(false); }}
+            />
         </SafeAreaView>
     );
 }

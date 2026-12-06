@@ -1,9 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
 import {
     ArrowLeft,
     BookOpen,
     ChevronRight,
+    Copy,
+    Eye,
+    EyeOff,
     FileText,
     HelpCircle,
     Info,
@@ -11,13 +15,16 @@ import {
     Shield,
     Sun,
     Trash2,
+    User as UserIcon,
 } from 'lucide-react-native';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+    ActivityIndicator,
     ScrollView,
     StyleSheet,
     Switch,
     Text,
+    TextInput,
     TouchableOpacity,
     View,
 } from 'react-native';
@@ -31,9 +38,125 @@ import { showAlert } from '../utils/alert';
 export default function SettingsScreen() {
     const router = useRouter();
     const { theme, toggleTheme, colors } = useTheme();
-    const { token: authToken, logout } = useAuth();
+    const { user, token: authToken, updateUser, logout } = useAuth();
     const [deleting, setDeleting] = useState(false);
     const [deleteModalVisible, setDeleteModalVisible] = useState(false);
+
+    // Personalization state
+    const [displayName, setDisplayName] = useState(user?.name || '');
+    const [showNameToOthers, setShowNameToOthers] = useState(user?.showNameToOthers !== false);
+    const [publicId, setPublicId] = useState(user?.publicId || '');
+    const [savingProfile, setSavingProfile] = useState(false);
+    const [togglingVisibility, setTogglingVisibility] = useState(false);
+    const [preferredRadius, setPreferredRadius] = useState('10');
+
+    useEffect(() => {
+        if (user?.name) setDisplayName(user.name);
+        if (typeof user?.showNameToOthers === 'boolean') setShowNameToOthers(user.showNameToOthers);
+        if (user?.publicId) setPublicId(user.publicId);
+    }, [user?.name, user?.showNameToOthers, user?.publicId]);
+
+    useEffect(() => {
+        AsyncStorage.getItem('findmything_preferred_radius').then((r) => {
+            if (r) setPreferredRadius(r);
+        }).catch(() => {});
+
+        const loadLatestProfile = async () => {
+            const activeToken = authToken || (await AsyncStorage.getItem('token'));
+            if (!activeToken) return;
+            try {
+                const res = await fetch(`${API_URL}/auth/me?_t=${Date.now()}`, {
+                    headers: { Authorization: `Bearer ${activeToken}` },
+                });
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data?.name) setDisplayName(data.name);
+                    if (data?.publicId) setPublicId(data.publicId);
+                    if (typeof data?.showNameToOthers === 'boolean') {
+                        setShowNameToOthers(data.showNameToOthers);
+                    }
+                    await updateUser({
+                        name: data.name,
+                        publicId: data.publicId,
+                        showNameToOthers: data.showNameToOthers !== false,
+                    });
+                }
+            } catch {}
+        };
+        loadLatestProfile();
+    }, [authToken]);
+
+    const handleSaveDisplayName = async () => {
+        const cleaned = displayName.trim();
+        if (cleaned.length < 2) {
+            showAlert('Invalid Name', 'Please enter a name with at least 2 characters.');
+            return;
+        }
+        const activeToken = authToken || (await AsyncStorage.getItem('token'));
+        if (!activeToken) return;
+        setSavingProfile(true);
+        try {
+            const res = await fetch(`${API_URL}/auth/profile`, {
+                method: 'PATCH',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${activeToken}`,
+                },
+                body: JSON.stringify({ name: cleaned }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data?.error || 'Could not update name');
+            if (data?.user) {
+                setDisplayName(data.user.name);
+                if (data.user.publicId) setPublicId(data.user.publicId);
+                await updateUser(data.user);
+            }
+            showAlert('Saved', 'Your display name has been updated.');
+        } catch (err: any) {
+            showAlert('Error', err?.message || 'Failed to update name.');
+        } finally {
+            setSavingProfile(false);
+        }
+    };
+
+    const handleToggleNameVisibility = async (nextVal: boolean) => {
+        const activeToken = authToken || (await AsyncStorage.getItem('token'));
+        if (!activeToken) return;
+        setShowNameToOthers(nextVal);
+        setTogglingVisibility(true);
+        try {
+            const res = await fetch(`${API_URL}/auth/profile`, {
+                method: 'PATCH',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${activeToken}`,
+                },
+                body: JSON.stringify({ showNameToOthers: nextVal }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data?.error || 'Could not update preference');
+            if (data?.user) {
+                if (data.user.publicId) setPublicId(data.user.publicId);
+                await updateUser(data.user);
+            }
+        } catch (err: any) {
+            setShowNameToOthers(!nextVal);
+            showAlert('Error', err?.message || 'Failed to update name visibility.');
+        } finally {
+            setTogglingVisibility(false);
+        }
+    };
+
+    const handleCopyPublicId = async () => {
+        if (!publicId) return;
+        await Clipboard.setStringAsync(publicId);
+        showAlert('Copied', `Your unique ID (${publicId}) was copied to clipboard.`);
+    };
+
+    const handleSelectPreferredRadius = async (r: string) => {
+        setPreferredRadius(r);
+        await AsyncStorage.setItem('findmything_preferred_radius', r).catch(() => {});
+    };
 
     const handleDeleteAccount = () => {
         setDeleteModalVisible(true);
@@ -75,7 +198,108 @@ export default function SettingsScreen() {
                 <View style={{ width: 32 }} />
             </View>
 
-            <ScrollView contentContainerStyle={styles.content}>
+            <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+                {/* Personalization Section */}
+                <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                    <Text style={[styles.cardTitle, { color: colors.text }]}>
+                        Personalization
+                    </Text>
+
+                    <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Display Name</Text>
+                    <View style={styles.nameEditRow}>
+                        <View style={[styles.nameInputWrap, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                            <UserIcon size={17} color={colors.textSecondary} />
+                            <TextInput
+                                style={[styles.nameInput, { color: colors.text }]}
+                                value={displayName}
+                                onChangeText={setDisplayName}
+                                placeholder="Enter your name"
+                                placeholderTextColor={colors.textSecondary}
+                                maxLength={60}
+                            />
+                        </View>
+                        <TouchableOpacity
+                            style={[styles.saveNameBtn, { backgroundColor: colors.primary, opacity: savingProfile ? 0.7 : 1 }]}
+                            onPress={handleSaveDisplayName}
+                            disabled={savingProfile}
+                        >
+                            {savingProfile ? (
+                                <ActivityIndicator size="small" color="#FFF" />
+                            ) : (
+                                <Text style={styles.saveNameText}>Save</Text>
+                            )}
+                        </TouchableOpacity>
+                    </View>
+
+                    <View style={[styles.divider, { backgroundColor: colors.border, marginVertical: 12 }]} />
+
+                    <View style={styles.settingRow}>
+                        <View style={styles.settingLeft}>
+                            {showNameToOthers ? (
+                                <Eye size={20} color={colors.primary} />
+                            ) : (
+                                <EyeOff size={20} color="#F59E0B" />
+                            )}
+                            <View style={styles.settingTextContainer}>
+                                <Text style={[styles.settingLabel, { color: colors.text }]}>
+                                    Show My Name to Others
+                                </Text>
+                                <Text style={[styles.settingDescription, { color: colors.textSecondary }]}>
+                                    {showNameToOthers
+                                        ? 'Your real name is visible in chats, calls & reports'
+                                        : `Your name is hidden — others see ${publicId || 'your Unique ID'}`}
+                                </Text>
+                            </View>
+                        </View>
+                        <Switch
+                            value={showNameToOthers}
+                            onValueChange={handleToggleNameVisibility}
+                            disabled={togglingVisibility}
+                            trackColor={{ false: colors.border, true: colors.primary }}
+                            thumbColor={showNameToOthers ? '#FFF' : '#F4F3F4'}
+                        />
+                    </View>
+
+                    {!!publicId && (
+                        <TouchableOpacity
+                            style={[styles.uniqueIdBox, { backgroundColor: colors.background, borderColor: colors.border }]}
+                            onPress={handleCopyPublicId}
+                            activeOpacity={0.75}
+                        >
+                            <View style={{ flex: 1 }}>
+                                <Text style={[styles.uniqueIdLabel, { color: colors.textSecondary }]}>Unique User ID</Text>
+                                <Text style={[styles.uniqueIdValue, { color: colors.text }]}>{publicId}</Text>
+                            </View>
+                            <Copy size={16} color={colors.primary} />
+                        </TouchableOpacity>
+                    )}
+
+                    <View style={[styles.divider, { backgroundColor: colors.border, marginVertical: 12 }]} />
+
+                    <Text style={[styles.inputLabel, { color: colors.textSecondary, marginBottom: 8 }]}>
+                        Default Alert Radius
+                    </Text>
+                    <View style={styles.prefRadiusRow}>
+                        {['1', '2', '5', '10'].map((r) => (
+                            <TouchableOpacity
+                                key={r}
+                                style={[
+                                    styles.prefRadiusChip,
+                                    {
+                                        borderColor: preferredRadius === r ? colors.primary : colors.border,
+                                        backgroundColor: preferredRadius === r ? colors.primary : 'transparent',
+                                    },
+                                ]}
+                                onPress={() => handleSelectPreferredRadius(r)}
+                            >
+                                <Text style={{ color: preferredRadius === r ? '#FFF' : colors.text, fontSize: 12, fontWeight: '700' }}>
+                                    {r} km
+                                </Text>
+                            </TouchableOpacity>
+                        ))}
+                    </View>
+                </View>
+
                 {/* Appearance Section */}
                 <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
                     <Text style={[styles.cardTitle, { color: colors.text }]}>
@@ -337,5 +561,73 @@ const styles = StyleSheet.create({
     divider: {
         height: 1,
         marginVertical: 4,
+    },
+    inputLabel: {
+        fontSize: 12,
+        fontWeight: '600',
+        marginBottom: 6,
+    },
+    nameEditRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+    },
+    nameInputWrap: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        borderWidth: 1,
+        borderRadius: 10,
+        paddingHorizontal: 12,
+        height: 44,
+    },
+    nameInput: {
+        flex: 1,
+        fontSize: 15,
+        fontWeight: '600',
+    },
+    saveNameBtn: {
+        height: 44,
+        paddingHorizontal: 16,
+        borderRadius: 10,
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    saveNameText: {
+        color: '#FFF',
+        fontSize: 14,
+        fontWeight: '700',
+    },
+    uniqueIdBox: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        borderRadius: 10,
+        borderWidth: 1,
+        marginTop: 12,
+        gap: 8,
+    },
+    uniqueIdLabel: {
+        fontSize: 11,
+        fontWeight: '600',
+    },
+    uniqueIdValue: {
+        fontSize: 14,
+        fontWeight: '800',
+        letterSpacing: 0.6,
+        marginTop: 2,
+    },
+    prefRadiusRow: {
+        flexDirection: 'row',
+        gap: 8,
+        flexWrap: 'wrap',
+    },
+    prefRadiusChip: {
+        paddingHorizontal: 14,
+        paddingVertical: 7,
+        borderRadius: 18,
+        borderWidth: 1.5,
     },
 });

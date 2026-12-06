@@ -1,6 +1,6 @@
 // Common Sound Effects Service for Web (HTMLAudio + WebAudio) & Native App (expo-audio)
 import { Platform } from 'react-native';
-import callNotificationBridge from './callNotificationBridge';
+import callNotificationBridge, { AudioOutputOption, AudioRouteType } from './callNotificationBridge';
 
 let expoAudioModule: any = null;
 if (Platform.OS !== 'web') {
@@ -76,8 +76,9 @@ class SoundEffectsService {
      * Never call expo-audio setAudioModeAsync during an active WebRTC call, as expo-audio
      * switches AudioManager to MODE_NORMAL when routing to speaker.
      */
-    async prepareForVoiceCall(speakerEnabled = this.speakerOn) {
-        this.speakerOn = speakerEnabled;
+    async prepareForVoiceCall(route: AudioRouteType | boolean = 'auto'): Promise<string> {
+        const targetRoute: AudioRouteType = typeof route === 'boolean' ? (route ? 'speaker' : 'auto') : route;
+        this.speakerOn = targetRoute === 'speaker';
         this.playGen++;
         this.stopRingback();
         this.stopRingtone();
@@ -87,43 +88,37 @@ class SoundEffectsService {
             try {
                 await expoAudioModule?.setIsAudioActiveAsync?.(false);
             } catch {}
-            if (callNotificationBridge.setSpeakerphoneOn(speakerEnabled)) {
-                return;
-            }
-            if (expoAudioModule?.setAudioModeAsync && !speakerEnabled) {
-                try {
-                    await expoAudioModule.setAudioModeAsync({
-                        playsInSilentMode: true,
-                        allowsRecording: true,
-                        interruptionMode: 'mixWithOthers',
-                        shouldPlayInBackground: true,
-                        shouldRouteThroughEarpiece: true,
-                    });
-                } catch {}
-            }
+            const resolved = await callNotificationBridge.setAudioOutput(targetRoute);
+            this.speakerOn = resolved === 'speaker';
+            return resolved;
+        }
+        return 'speaker';
+    }
+
+    async getAudioOutputs(): Promise<AudioOutputOption[]> {
+        if (Platform.OS === 'web') return [];
+        return callNotificationBridge.getAudioOutputs();
+    }
+
+    async setAudioOutput(route: AudioRouteType): Promise<string> {
+        this.speakerOn = route === 'speaker';
+        if (Platform.OS !== 'web') {
+            const resolved = await callNotificationBridge.setAudioOutput(route);
+            this.speakerOn = resolved === 'speaker';
+            return resolved;
+        }
+        return 'speaker';
+    }
+
+    resetAudioRouting() {
+        this.speakerOn = false;
+        if (Platform.OS !== 'web') {
+            callNotificationBridge.resetAudioRouting();
         }
     }
 
     async setSpeaker(enabled: boolean) {
-        this.speakerOn = enabled;
-        if (Platform.OS !== 'web') {
-            if (callNotificationBridge.setSpeakerphoneOn(enabled)) {
-                return;
-            }
-            if (expoAudioModule?.setAudioModeAsync) {
-                try {
-                    await expoAudioModule.setAudioModeAsync({
-                        playsInSilentMode: true,
-                        allowsRecording: true,
-                        interruptionMode: 'mixWithOthers',
-                        shouldPlayInBackground: true,
-                        shouldRouteThroughEarpiece: !enabled,
-                    });
-                } catch (err) {
-                    console.warn('[SoundEffects] setSpeaker audio mode error:', err);
-                }
-            }
-        }
+        await this.setAudioOutput(enabled ? 'speaker' : 'earpiece');
     }
 
     private getAudioContext(): AudioContext | null {

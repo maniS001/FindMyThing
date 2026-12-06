@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Platform, PermissionsAndroid } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Platform, PermissionsAndroid, Modal } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -7,13 +7,13 @@ import {
     RTCPeerConnection, RTCSessionDescription, RTCIceCandidate,
     mediaDevices, MediaStream
 } from 'react-native-webrtc';
-import { Phone, PhoneOff, Mic, MicOff, Volume2, VolumeX, ChevronDown } from 'lucide-react-native';
+import { Phone, PhoneOff, Mic, MicOff, Volume2, VolumeX, ChevronDown, Bluetooth, Headphones, Check } from 'lucide-react-native';
 import { API_URL } from '../../constants/api';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useCall } from '../../contexts/CallContext';
 import chatService, { WSPayload } from '../../services/chatService';
 import webrtcSession from '../../services/webrtcSession';
-import callNotificationBridge from '../../utils/callNotificationBridge';
+import callNotificationBridge, { AudioOutputOption, AudioRouteType } from '../../utils/callNotificationBridge';
 import soundEffects from '../../utils/soundEffects';
 
 const ICE_SERVERS = {
@@ -43,7 +43,13 @@ export default function CallScreen() {
     const [displayName, setDisplayName] = useState(otherName || 'User');
     const [callState, setCallState] = useState<CallState>(initiator || autoAccept === 'true' ? 'connecting' : 'ringing');
     const [muted, setMuted] = useState(false);
-    const [speakerOn, setSpeakerOn] = useState(false);
+    const [audioRoute, setAudioRoute] = useState<'bluetooth' | 'wired' | 'earpiece' | 'speaker'>('earpiece');
+    const [audioOutputs, setAudioOutputs] = useState<AudioOutputOption[]>([
+        { route: 'earpiece', label: 'Phone Earpiece', active: true },
+        { route: 'speaker', label: 'Speaker', active: false },
+    ]);
+    const [audioModalVisible, setAudioModalVisible] = useState(false);
+    const manualAudioChoiceRef = useRef(false);
 
     const pcRef = useRef<RTCPeerConnection | null>(null);
     const localStreamRef = useRef<MediaStream | null>(null);
@@ -82,13 +88,42 @@ export default function CallScreen() {
         soundEffects.stopAll();
     };
 
+    const refreshAudioOutputs = useCallback(async () => {
+        const list = await soundEffects.getAudioOutputs();
+        if (list.length > 0) {
+            setAudioOutputs(list);
+            const activeItem = list.find(o => o.active);
+            if (activeItem) {
+                setAudioRoute(activeItem.route);
+            }
+            if (!manualAudioChoiceRef.current) {
+                const bt = list.find(o => o.route === 'bluetooth');
+                const wired = list.find(o => o.route === 'wired');
+                if (bt && !bt.active) {
+                    const resolved = await soundEffects.setAudioOutput('bluetooth');
+                    setAudioRoute((resolved as any) || 'bluetooth');
+                } else if (!bt && wired && !wired.active) {
+                    const resolved = await soundEffects.setAudioOutput('wired');
+                    setAudioRoute((resolved as any) || 'wired');
+                }
+            }
+        }
+    }, []);
+
     const setupPC = useCallback(async () => {
         if (Platform.OS === 'android') {
             try {
                 await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
+                if (Number(Platform.Version) >= 31 && (PermissionsAndroid.PERMISSIONS as any).BLUETOOTH_CONNECT) {
+                    await PermissionsAndroid.request((PermissionsAndroid.PERMISSIONS as any).BLUETOOTH_CONNECT);
+                }
             } catch {}
         }
-        await soundEffects.prepareForVoiceCall(speakerOn);
+        const resolvedRoute = await soundEffects.prepareForVoiceCall('auto');
+        if (resolvedRoute === 'bluetooth' || resolvedRoute === 'wired' || resolvedRoute === 'speaker' || resolvedRoute === 'earpiece') {
+            setAudioRoute(resolvedRoute);
+        }
+        refreshAudioOutputs();
         const pc = new RTCPeerConnection(ICE_SERVERS as any);
         pcRef.current = pc;
         webrtcSession.setSession(conversationId, { pc, localStream: null, callRequestId: activeCallReqIdRef.current });
@@ -453,16 +488,34 @@ export default function CallScreen() {
         updateCall({ muted: !muted });
     }, [muted, updateCall]);
 
-    const toggleSpeaker = useCallback(() => {
-        setSpeakerOn(s => {
-            const next = !s;
-            soundEffects.setSpeaker(next);
-            return next;
-        });
-    }, []);
+    useEffect(() => {
+        if (Platform.OS === 'web') return;
+        if (callState !== 'connecting' && callState !== 'active') return;
+        refreshAudioOutputs();
+        const interval = setInterval(() => {
+            refreshAudioOutputs();
+        }, 2500);
+        return () => clearInterval(interval);
+    }, [callState, refreshAudioOutputs]);
+
+    const handleSelectAudioOutput = useCallback(async (route: AudioRouteType) => {
+        manualAudioChoiceRef.current = true;
+        const resolved = await soundEffects.setAudioOutput(route);
+        if (resolved === 'bluetooth' || resolved === 'wired' || resolved === 'speaker' || resolved === 'earpiece') {
+            setAudioRoute(resolved);
+        }
+        await refreshAudioOutputs();
+        setAudioModalVisible(false);
+    }, [refreshAudioOutputs]);
+
+    const toggleSpeaker = useCallback(async () => {
+        await refreshAudioOutputs();
+        setAudioModalVisible(true);
+    }, [refreshAudioOutputs]);
 
     const cleanup = (_sendSignal: boolean) => {
         stopRinging();
+        soundEffects.resetAudioRouting();
         callNotificationBridge.dismissIncomingCall();
         callNotificationBridge.dismissOngoingCall();
         webrtcSession.endSession(conversationId);
@@ -526,11 +579,38 @@ export default function CallScreen() {
                         </TouchableOpacity>
 
                         <TouchableOpacity
-                            style={[styles.ctrlBtn, { backgroundColor: speakerOn ? colors.primary : 'rgba(255,255,255,0.15)' }]}
+                            style={[
+                                styles.ctrlBtn,
+                                {
+                                    backgroundColor: audioRoute === 'bluetooth'
+                                        ? '#2563EB'
+                                        : audioRoute === 'speaker'
+                                            ? colors.primary
+                                            : audioRoute === 'wired'
+                                                ? '#10B981'
+                                                : 'rgba(255,255,255,0.15)',
+                                },
+                            ]}
                             onPress={toggleSpeaker}
                         >
-                            {speakerOn ? <Volume2 size={26} color="#FFF" /> : <VolumeX size={26} color="#FFF" />}
-                            <Text style={styles.ctrlLabel}>{speakerOn ? 'Speaker On' : 'Speaker Off'}</Text>
+                            {audioRoute === 'bluetooth' ? (
+                                <Bluetooth size={26} color="#FFF" />
+                            ) : audioRoute === 'wired' ? (
+                                <Headphones size={26} color="#FFF" />
+                            ) : audioRoute === 'speaker' ? (
+                                <Volume2 size={26} color="#FFF" />
+                            ) : (
+                                <VolumeX size={26} color="#FFF" />
+                            )}
+                            <Text style={styles.ctrlLabel} numberOfLines={1}>
+                                {audioRoute === 'bluetooth'
+                                    ? 'Bluetooth'
+                                    : audioRoute === 'wired'
+                                        ? 'Headset'
+                                        : audioRoute === 'speaker'
+                                            ? 'Speaker'
+                                            : 'Audio'}
+                            </Text>
                         </TouchableOpacity>
                     </View>
                 )}
@@ -555,6 +635,46 @@ export default function CallScreen() {
                     <Text style={styles.endedText}>{stateLabels[callState]}</Text>
                 )}
             </View>
+
+            <Modal
+                visible={audioModalVisible}
+                transparent
+                animationType="fade"
+                onRequestClose={() => setAudioModalVisible(false)}
+            >
+                <TouchableOpacity
+                    style={styles.audioModalOverlay}
+                    activeOpacity={1}
+                    onPress={() => setAudioModalVisible(false)}
+                >
+                    <View style={[styles.audioModalCard, { backgroundColor: '#1E293B', borderColor: 'rgba(255,255,255,0.14)' }]}>
+                        <Text style={styles.audioModalTitle}>Audio Output</Text>
+                        <Text style={styles.audioModalSub}>Choose where call sound should play</Text>
+                        {audioOutputs.map((opt) => (
+                            <TouchableOpacity
+                                key={opt.route}
+                                style={[
+                                    styles.audioOptionRow,
+                                    opt.route === audioRoute && { backgroundColor: 'rgba(37, 99, 235, 0.25)', borderColor: '#3B82F6' },
+                                ]}
+                                onPress={() => handleSelectAudioOutput(opt.route)}
+                            >
+                                {opt.route === 'bluetooth' ? (
+                                    <Bluetooth size={20} color="#60A5FA" />
+                                ) : opt.route === 'wired' ? (
+                                    <Headphones size={20} color="#34D399" />
+                                ) : opt.route === 'speaker' ? (
+                                    <Volume2 size={20} color="#FBBF24" />
+                                ) : (
+                                    <Phone size={20} color="#E2E8F0" />
+                                )}
+                                <Text style={styles.audioOptionText}>{opt.label}</Text>
+                                {opt.route === audioRoute && <Check size={18} color="#60A5FA" />}
+                            </TouchableOpacity>
+                        ))}
+                    </View>
+                </TouchableOpacity>
+            </Modal>
         </SafeAreaView>
     );
 }
@@ -599,4 +719,32 @@ const styles = StyleSheet.create({
     bigBtn: { width: 80, height: 80, borderRadius: 40, justifyContent: 'center', alignItems: 'center', gap: 4, elevation: 8 },
     bigBtnLabel: { color: '#FFF', fontSize: 12, fontWeight: '600' },
     endedText: { color: '#FFF', fontSize: 18, marginTop: 20 },
+    audioModalOverlay: {
+        flex: 1,
+        backgroundColor: 'rgba(0,0,0,0.6)',
+        justifyContent: 'center',
+        alignItems: 'center',
+        padding: 24,
+    },
+    audioModalCard: {
+        width: '100%',
+        maxWidth: 340,
+        borderRadius: 20,
+        padding: 20,
+        borderWidth: 1,
+        gap: 10,
+    },
+    audioModalTitle: { color: '#FFF', fontSize: 18, fontWeight: '700' },
+    audioModalSub: { color: 'rgba(255,255,255,0.65)', fontSize: 13, marginBottom: 6 },
+    audioOptionRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        paddingVertical: 12,
+        paddingHorizontal: 14,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.1)',
+    },
+    audioOptionText: { flex: 1, color: '#FFF', fontSize: 15, fontWeight: '600' },
 });
