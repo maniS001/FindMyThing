@@ -1,12 +1,13 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, FlatList, StyleSheet, ActivityIndicator } from 'react-native';
+import React, { useCallback, useRef, useState } from 'react';
+import { View, Text, TouchableOpacity, FlatList, StyleSheet, ActivityIndicator, Alert, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
-import { MessageCircle } from 'lucide-react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { MessageCircle, Trash2 } from 'lucide-react-native';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL } from '../../constants/api';
 import { formatChatMessagePreview } from '../../utils/chatMessagePayload';
+import { showAlert } from '../../utils/alert';
 
 
 interface Conversation {
@@ -26,8 +27,9 @@ export default function ChatInbox() {
     const router = useRouter();
     const [conversations, setConversations] = useState<Conversation[]>([]);
     const [loading, setLoading] = useState(true);
+    const navLockRef = useRef(false);
 
-    useEffect(() => {
+    const fetchConversations = useCallback(() => {
         if (!token) return;
         fetch(`${API_URL}/conversations`, { headers: { Authorization: `Bearer ${token}` } })
             .then(r => r.json())
@@ -35,8 +37,58 @@ export default function ChatInbox() {
             .finally(() => setLoading(false));
     }, [token]);
 
+    useFocusEffect(
+        useCallback(() => {
+            navLockRef.current = false;
+            fetchConversations();
+        }, [fetchConversations])
+    );
+
     const getOther = (conv: Conversation) =>
         conv.initiatorId === user?.id ? conv.recipient : conv.initiator;
+
+    const handleOpenConversation = (conv: Conversation) => {
+        if (navLockRef.current) return;
+        navLockRef.current = true;
+        const other = getOther(conv);
+        (router as any).push({
+            pathname: '/chat/[conversationId]',
+            params: { conversationId: conv.id, otherName: other.name }
+        });
+        setTimeout(() => { navLockRef.current = false; }, 800);
+    };
+
+    const deleteConversation = async (convId: string) => {
+        if (!token) return;
+        try {
+            const res = await fetch(`${API_URL}/conversations/${convId}`, {
+                method: 'DELETE',
+                headers: { Authorization: `Bearer ${token}` },
+            });
+            if (!res.ok) throw new Error('Failed to delete chat');
+            setConversations(prev => prev.filter(c => c.id !== convId));
+        } catch (err: any) {
+            showAlert('Error', err?.message || 'Could not delete chat.');
+        }
+    };
+
+    const confirmDeleteConversation = (conv: Conversation) => {
+        const other = getOther(conv);
+        if (Platform.OS === 'web') {
+            if (typeof window !== 'undefined' && window.confirm(`Delete chat with ${other.name}?`)) {
+                deleteConversation(conv.id);
+            }
+            return;
+        }
+        Alert.alert(
+            'Delete Chat',
+            `Delete all messages with ${other.name}?`,
+            [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Delete', style: 'destructive', onPress: () => deleteConversation(conv.id) },
+            ]
+        );
+    };
 
     const renderItem = ({ item }: { item: Conversation }) => {
         const other = getOther(item);
@@ -44,10 +96,9 @@ export default function ChatInbox() {
         return (
             <TouchableOpacity
                 style={[styles.row, { borderBottomColor: colors.border }]}
-                onPress={() => (router as any).push({
-                    pathname: '/chat/[conversationId]',
-                    params: { conversationId: item.id, otherName: other.name }
-                })}
+                onPress={() => handleOpenConversation(item)}
+                onLongPress={() => confirmDeleteConversation(item)}
+                delayLongPress={350}
             >
                 <View style={[styles.avatar, { backgroundColor: '#7C3AED' }]}>
                     <Text style={styles.avatarText}>{other.name[0].toUpperCase()}</Text>
@@ -63,6 +114,13 @@ export default function ChatInbox() {
                         {lastMsg ? formatChatMessagePreview(lastMsg.content) : 'Start the conversation'}
                     </Text>
                 </View>
+                <TouchableOpacity
+                    onPress={() => confirmDeleteConversation(item)}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    style={{ padding: 6 }}
+                >
+                    <Trash2 size={16} color={colors.textSecondary} />
+                </TouchableOpacity>
             </TouchableOpacity>
         );
     };

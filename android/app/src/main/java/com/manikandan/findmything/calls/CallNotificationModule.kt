@@ -49,4 +49,19 @@ class CallNotificationModule(private val reactContext: ReactApplicationContext) 
     fun clearAuthContext() {
         CallNotificationHelper.clearAuthContext(reactContext)
     }
+
+    @ReactMethod
+    fun setAppInForeground(inForeground: Boolean) {
+        CallNotificationHelper.setAppInForeground(reactContext, inForeground)
+    }
+
+    @ReactMethod
+    fun setPendingIncomingCall(callerName: String, conversationId: String, callRequestId: String, callUrl: String) {
+        CallNotificationHelper.setPendingIncomingCall(callerName, conversationId, callRequestId, callUrl)
+    }
+
+    @ReactMethod
+    fun clearPendingIncomingCall() {
+        CallNotificationHelper.clearPendingIncomingCall(reactContext)
+    }
 }

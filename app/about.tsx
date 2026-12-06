@@ -38,7 +38,7 @@ export default function AboutScreen() {
                     </View>
                     <Text style={[styles.heroTitle, { color: colors.text }]}>FindMyThing</Text>
                     <View style={[styles.versionPill, { backgroundColor: `${colors.primary}12` }]}>
-                        <Text style={[styles.versionText, { color: colors.primary }]}>Version 1.0.0 (Beta)</Text>
+                        <Text style={[styles.versionText, { color: colors.primary }]}>Version 1.0.0</Text>
                     </View>
                     <Text style={[styles.heroSubtitle, { color: colors.textSecondary }]}>
                         A community-powered, privacy-first recovery platform reconnecting people with their lost belongings.

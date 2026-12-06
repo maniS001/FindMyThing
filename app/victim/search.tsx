@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Button from '../../components/Button';
 import CategoryPicker from '../../components/CategoryPicker';
 import DatePicker from '../../components/DatePicker';
+import TimePicker from '../../components/TimePicker';
 import CustomImagePicker from '../../components/ImagePicker';
 import ContactPhoneCard from '../../components/ContactPhoneCard';
 import Input from '../../components/Input';
@@ -12,6 +13,7 @@ import LocationPicker from '../../components/LocationPicker';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL } from '../../constants/api';
+import { combineDateAndTime } from '../../utils/dateTimeHelpers';
 
 export default function SearchLostItem() {
     const router = useRouter();
@@ -30,6 +32,7 @@ export default function SearchLostItem() {
     const [exposePhoneNumber, setExposePhoneNumber] = useState(false);
     const [errors, setErrors] = useState({ name: '', location: '' });
     const [date, setDate] = useState(new Date());
+    const [lostTime, setLostTime] = useState('');
     const [aiLoading, setAiLoading] = useState(false);
     const [aiFeedback, setAiFeedback] = useState<{ issues: string[]; suggestions: string[] } | null>(null);
     const [isGeneratingDesc, setIsGeneratingDesc] = useState(false);
@@ -151,7 +154,7 @@ export default function SearchLostItem() {
                 exposePhoneNumber: trimmedPhone ? 'true' : 'false',
                 latitude: locationCoords ? String(locationCoords.lat) : '',
                 longitude: locationCoords ? String(locationCoords.lon) : '',
-                date: date.toISOString().split('T')[0],
+                date: combineDateAndTime(date, lostTime),
                 imageUris: JSON.stringify(form.imageUris),
                 cashPrize: cashPrize.trim() || '',
                 notifyRadius: notificationType === 'RADIUS' ? notifyRadius : '',
@@ -209,6 +212,12 @@ export default function SearchLostItem() {
                             label="When did you lose it?"
                             value={date}
                             onChange={setDate}
+                        />
+
+                        <TimePicker
+                            label="Time Lost (Optional)"
+                            value={lostTime}
+                            onChange={setLostTime}
                         />
 
                         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 4 }}>

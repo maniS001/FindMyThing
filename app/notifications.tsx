@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { ArrowLeft, Bell, RefreshCw, X, Phone, PhoneOff } from 'lucide-react-native';
+import { ArrowLeft, Bell, MessageCircle, RefreshCw, X, Phone, PhoneOff } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, FlatList, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -234,19 +234,42 @@ export default function NotificationsScreen() {
             }
         };
 
-        const handleOpenChat = () => {
-            if (payload.conversationId) {
-                router.push({
-                    pathname: '/chat/[conversationId]',
-                    params: {
-                        conversationId: payload.conversationId,
-                        otherName: payload.senderName || 'User'
-                    }
-                });
-            } else {
-                router.push('/chat' as never);
+        const resolveConversationAndOpen = async (mode: 'chat' | 'call') => {
+            try {
+                let convId = payload.conversationId;
+                const peerName = payload.senderName || 'User';
+                if (!convId && payload.senderId && token) {
+                    const res = await fetch(`${API_URL}/conversations`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                        body: JSON.stringify({ recipientId: payload.senderId }),
+                    });
+                    const conv = await res.json();
+                    if (res.ok && conv?.id) convId = conv.id;
+                }
+                if (!convId) {
+                    if (mode === 'chat') router.push('/chat' as never);
+                    else router.push('/calls' as never);
+                    return;
+                }
+                if (mode === 'call') {
+                    (router as any).push({
+                        pathname: '/call/[conversationId]',
+                        params: { conversationId: convId, otherName: peerName, isInitiator: 'true' },
+                    });
+                } else {
+                    (router as any).push({
+                        pathname: '/chat/[conversationId]',
+                        params: { conversationId: convId, otherName: peerName },
+                    });
+                }
+            } catch {
+                showAlert('Unavailable', 'Could not start conversation.');
             }
         };
+
+        const handleOpenChat = () => resolveConversationAndOpen('chat');
+        const handleCallBack = () => resolveConversationAndOpen('call');
 
         const handleOpenUrl = () => {
             if (payload.communityId) {
@@ -274,6 +297,8 @@ export default function NotificationsScreen() {
             if (item.type === 'COMPLAINT_CLOSED' || item.type === 'JOIN_REQUEST') return '#F59E0B';
             if (item.type === 'COMPLAINT_REOPENED' || item.type === 'ORG_UPDATED') return colors.primary;
             if (item.type === 'CHAT_MESSAGE') return '#3B82F6';
+            if (item.type === 'MISSED_CALL') return '#EF4444';
+            if (item.type === 'INCOMING_CALL') return '#10B981';
             if (item.type === 'ITEM_CLAIMED') return '#8B5CF6';
             return colors.primary;
         };
@@ -290,6 +315,10 @@ export default function NotificationsScreen() {
                     return { text: 'REOPENED', color: colors.primary };
                 case 'CHAT_MESSAGE':
                     return { text: 'MESSAGE', color: '#3B82F6' };
+                case 'MISSED_CALL':
+                    return { text: 'MISSED CALL', color: '#EF4444' };
+                case 'INCOMING_CALL':
+                    return { text: 'CALL', color: '#10B981' };
                 case 'COMMUNITY_ADDED':
                     return { text: 'COMMUNITY', color: '#10B981' };
                 case 'JOIN_REQUEST':
@@ -330,7 +359,7 @@ export default function NotificationsScreen() {
                         </Text>
                     ) : null}
 
-                    {(isClaimRequest || item.type === 'AREA_ALERT' || item.type === 'MATCH_ALERT' || item.type === 'CHAT_MESSAGE' || item.type === 'COMMUNITY_ADDED' || item.type === 'JOIN_REQUEST' || item.type === 'ORG_UPDATED' || Boolean(item.lead)) && (
+                    {(isClaimRequest || item.type === 'AREA_ALERT' || item.type === 'MATCH_ALERT' || item.type === 'CHAT_MESSAGE' || item.type === 'INCOMING_CALL' || item.type === 'MISSED_CALL' || item.type === 'COMMUNITY_ADDED' || item.type === 'JOIN_REQUEST' || item.type === 'ORG_UPDATED' || Boolean(item.lead)) && (
                         <View style={styles.actionsContainer}>
                             {isClaimRequest && isResolved ? (
                                 <View style={[styles.recoveredBadge, { backgroundColor: '#10B981' + '20' }]}>
@@ -414,13 +443,23 @@ export default function NotificationsScreen() {
                                         </TouchableOpacity>
                                     )}
                                 </View>
-                            ) : item.type === 'CHAT_MESSAGE' ? (
-                                <TouchableOpacity
-                                    style={[styles.claimButton, { backgroundColor: '#3B82F6', marginTop: 8 }]}
-                                    onPress={handleOpenChat}
-                                >
-                                    <Text style={styles.claimButtonText}>Open Chat 💬</Text>
-                                </TouchableOpacity>
+                            ) : (item.type === 'CHAT_MESSAGE' || item.type === 'INCOMING_CALL' || item.type === 'MISSED_CALL') ? (
+                                <View style={styles.buttonRow}>
+                                    <TouchableOpacity
+                                        style={[styles.actionButton, { backgroundColor: '#3B82F6' }]}
+                                        onPress={handleOpenChat}
+                                    >
+                                        <MessageCircle size={14} color="#FFF" />
+                                        <Text style={styles.actionButtonText}>Chat</Text>
+                                    </TouchableOpacity>
+                                    <TouchableOpacity
+                                        style={[styles.actionButton, { backgroundColor: '#10B981' }]}
+                                        onPress={handleCallBack}
+                                    >
+                                        <Phone size={14} color="#FFF" />
+                                        <Text style={styles.actionButtonText}>Call Back</Text>
+                                    </TouchableOpacity>
+                                </View>
                             ) : (item.type === 'COMMUNITY_ADDED' || item.type === 'JOIN_REQUEST' || item.type === 'ORG_UPDATED') ? (
                                 <TouchableOpacity
                                     style={[styles.claimButton, { backgroundColor: colors.primary, marginTop: 8 }]}
@@ -483,7 +522,10 @@ export default function NotificationsScreen() {
             />
 
             <View style={[styles.header, { borderBottomColor: colors.border }]}>
-                <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+                <TouchableOpacity
+                    onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+                    style={styles.backButton}
+                >
                     <ArrowLeft size={24} color={colors.text} />
                 </TouchableOpacity>
                 <Text style={[styles.headerTitle, { color: colors.text }]}>Notifications</Text>

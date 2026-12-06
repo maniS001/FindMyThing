@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Calendar, ChevronRight, MapPin } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Image, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Button from '../../components/Button';
@@ -35,28 +35,9 @@ export default function SearchResults() {
     const [results, setResults] = useState<Item[]>([]);
     const [loading, setLoading] = useState(false);
     const [filing, setFiling] = useState(false);
+    const hasAutoFiledRef = useRef(false);
 
-    useEffect(() => {
-        const fetchResults = async () => {
-            if (params.name) {
-                setLoading(true);
-                try {
-                    const items = await aiSearchItems({
-                        name: params.name.trim(),
-                        category: params.category,
-                        location: params.location?.trim(),
-                        description: params.description?.trim(),
-                    });
-                    setResults(items);
-                } finally {
-                    setLoading(false);
-                }
-            }
-        };
-        fetchResults();
-    }, [params.name]);
-
-    const handleFileComplaint = async () => {
+    const handleFileComplaint = useCallback(async (isAuto = false) => {
         if (!params.name || !params.location) {
             Alert.alert('Missing Information', 'Please go back and fill in required fields (item name, location).');
             return;
@@ -91,16 +72,45 @@ export default function SearchResults() {
                 targetOrganizationId: params.targetOrganizationId || undefined,
             });
             await AsyncStorage.removeItem('pendingSearchComplaintDraft').catch(() => {});
-            router.push({
+            router.replace({
                 pathname: '/success',
-                params: { type: 'complaint' }
+                params: {
+                    type: 'complaint',
+                    ...(isAuto ? {
+                        message: 'No matching found items were found right now, so your lost-item complaint was automatically filed! We will notify you as soon as someone reports a match.'
+                    } : {}),
+                }
             });
         } catch (error) {
             Alert.alert('Error', 'Failed to file complaint. Please try again.');
         } finally {
             setFiling(false);
         }
-    };
+    }, [params, router, user?.id]);
+
+    useEffect(() => {
+        const fetchResults = async () => {
+            if (params.name) {
+                setLoading(true);
+                try {
+                    const items = await aiSearchItems({
+                        name: params.name.trim(),
+                        category: params.category,
+                        location: params.location?.trim(),
+                        description: params.description?.trim(),
+                    });
+                    setResults(items);
+                    if (items.length === 0 && !hasAutoFiledRef.current && params.location) {
+                        hasAutoFiledRef.current = true;
+                        await handleFileComplaint(true);
+                    }
+                } finally {
+                    setLoading(false);
+                }
+            }
+        };
+        fetchResults();
+    }, [params.name, params.category, params.location, params.description, handleFileComplaint]);
 
     const renderItem = ({ item }: { item: Item }) => {
         let imageUris: string[] = [];
@@ -242,7 +252,7 @@ export default function SearchResults() {
                 </Text>
                 <Button
                     title="File a Complaint"
-                    onPress={handleFileComplaint}
+                    onPress={() => handleFileComplaint(false)}
                     loading={filing}
                     variant="secondary"
                 />

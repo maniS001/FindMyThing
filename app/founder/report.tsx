@@ -23,6 +23,7 @@ export default function ReportFoundItem() {
     const [loading, setLoading] = useState(false);
     const [aiLoading, setAiLoading] = useState(false);
     const [isGeneratingDesc, setIsGeneratingDesc] = useState(false);
+    const [isSuggestingQuestions, setIsSuggestingQuestions] = useState(false);
     const [descError, setDescError] = useState<string | null>('');
     const [matchModalVisible, setMatchModalVisible] = useState(false);
     const [matchedComplaints, setMatchedComplaints] = useState<any[]>([]);
@@ -133,6 +134,47 @@ export default function ReportFoundItem() {
             showAlert('Error', 'Failed to auto-generate description.');
         } finally {
             setIsGeneratingDesc(false);
+        }
+    };
+
+    const handleSuggestQuestions = async () => {
+        if (!form.name.trim()) {
+            showAlert('Missing Item Name', 'Please enter the Item Name first so AI can suggest strong verification questions.');
+            return;
+        }
+        setIsSuggestingQuestions(true);
+        try {
+            const res = await fetch(`${API_URL}/ai/suggest-questions`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    name: form.name,
+                    category: form.category,
+                    description: form.description,
+                }),
+            });
+            const data = await res.json();
+            const suggested: string[] = Array.isArray(data?.questions) ? data.questions.filter(Boolean) : [];
+            if (suggested.length === 0) {
+                showAlert('No Suggestions', 'Could not generate security question suggestions right now.');
+                return;
+            }
+            setForm(prev => {
+                const filled = prev.questions.filter(q => q.question.trim() || q.answer.trim());
+                const existingPrompts = new Set(filled.map(q => q.question.trim().toLowerCase()));
+                const additions = suggested
+                    .filter(q => !existingPrompts.has(String(q).trim().toLowerCase()))
+                    .map(q => ({ question: String(q).trim(), answer: '' }));
+                const combined = [...filled, ...additions].slice(0, 5);
+                return {
+                    ...prev,
+                    questions: combined.length > 0 ? combined : prev.questions,
+                };
+            });
+        } catch {
+            showAlert('Error', 'Failed to suggest security questions.');
+        } finally {
+            setIsSuggestingQuestions(false);
         }
     };
 
@@ -316,7 +358,19 @@ export default function ReportFoundItem() {
                         )}
 
                         <View style={[styles.divider, { backgroundColor: colors.border }]} />
-                        <Text style={[styles.sectionTitle, { color: colors.text }]}>Verification Details</Text>
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                            <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: 0, flex: 1 }]}>Verification Details</Text>
+                            <TouchableOpacity
+                                onPress={handleSuggestQuestions}
+                                disabled={isSuggestingQuestions}
+                                style={{ backgroundColor: colors.primary + '20', paddingHorizontal: 12, paddingVertical: 5, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 6 }}
+                            >
+                                {isSuggestingQuestions ? <ActivityIndicator size="small" color={colors.primary} /> : null}
+                                <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '600' }}>
+                                    {isSuggestingQuestions ? 'Suggesting...' : '✨ Suggest Strong Questions'}
+                                </Text>
+                            </TouchableOpacity>
+                        </View>
                         <Text style={[styles.sectionDesc, { color: colors.textSecondary }]}>
                             Add one or more security questions. The owner must answer ALL of them correctly to claim the item.
                         </Text>

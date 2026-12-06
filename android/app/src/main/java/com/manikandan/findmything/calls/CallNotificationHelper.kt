@@ -75,6 +75,20 @@ object CallNotificationHelper {
     @Volatile
     private var lastAnsweredCallId: String? = null
 
+    @Volatile
+    private var isAppInForeground: Boolean = false
+
+    private data class PendingCallData(
+        val callerName: String,
+        val conversationId: String,
+        val callRequestId: String,
+        val callUrl: String,
+        val createdAtMs: Long
+    )
+
+    @Volatile
+    private var pendingForegroundCall: PendingCallData? = null
+
     private var autoStopRunnable: Runnable? = null
 
     fun ensureChannels(context: Context) {
@@ -259,6 +273,67 @@ object CallNotificationHelper {
         if (!callRequestId.isNullOrBlank()) {
             lastAnsweredCallId = callRequestId
         }
+        pendingForegroundCall = null
+    }
+
+    fun setPendingIncomingCall(callerName: String, conversationId: String, callRequestId: String, callUrl: String) {
+        if (callRequestId.isNotBlank() && lastAnsweredCallId == callRequestId) return
+        pendingForegroundCall = PendingCallData(
+            callerName = callerName,
+            conversationId = conversationId,
+            callRequestId = callRequestId,
+            callUrl = callUrl,
+            createdAtMs = System.currentTimeMillis()
+        )
+    }
+
+    fun clearPendingIncomingCall(context: Context) {
+        pendingForegroundCall = null
+        dismissIncomingCall(context)
+    }
+
+    fun setAppInForeground(context: Context, inForeground: Boolean) {
+        isAppInForeground = inForeground
+        if (inForeground) {
+            // App came to foreground — cancel top push notification if not yet answered so only in-app UI rings
+            stopLoopingRingtone()
+            NotificationManagerCompat.from(context).cancel(INCOMING_CALL_NOTIF_ID)
+            return
+        }
+
+        // App moved to background/closed while an unanswered incoming call is still ringing -> hand off to top notification
+        val pending = pendingForegroundCall
+        if (pending != null &&
+            (System.currentTimeMillis() - pending.createdAtMs) < 62_000L &&
+            (pending.callRequestId.isBlank() || pending.callRequestId != lastAnsweredCallId)
+        ) {
+            showIncomingCall(
+                context.applicationContext,
+                pending.callerName,
+                pending.conversationId,
+                pending.callRequestId,
+                pending.callUrl
+            )
+        }
+    }
+
+    fun handleIncomingCallFromFcm(
+        context: Context,
+        callerName: String,
+        conversationId: String,
+        callRequestId: String,
+        callUrl: String
+    ) {
+        if (callRequestId.isNotBlank() && lastAnsweredCallId == callRequestId) {
+            return
+        }
+        if (isAppInForeground) {
+            // Suppress top push notification & native ringtone while app is open in foreground;
+            // store it so closing/backgrounding before answering pops the top notification automatically.
+            setPendingIncomingCall(callerName, conversationId, callRequestId, callUrl)
+            return
+        }
+        showIncomingCall(context, callerName, conversationId, callRequestId, callUrl)
     }
 
     fun showIncomingCall(
@@ -369,6 +444,7 @@ object CallNotificationHelper {
 
     fun dismissIncomingCall(context: Context) {
         activeIncomingCallId = null
+        pendingForegroundCall = null
         releaseCallWakeLock()
         stopLoopingRingtone()
         NotificationManagerCompat.from(context).cancel(INCOMING_CALL_NOTIF_ID)
@@ -531,7 +607,7 @@ object CallNotificationHelper {
 
         val cancelTask = Runnable { dismissIncomingCall(context.applicationContext) }
         autoStopRunnable = cancelTask
-        mainHandler.postDelayed(cancelTask, 45_000L)
+        mainHandler.postDelayed(cancelTask, 60_000L)
     }
 
     @Synchronized

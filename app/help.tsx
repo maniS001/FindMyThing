@@ -44,30 +44,48 @@ const QUICK_PROMPTS = [
     { label: '💡 Safe Meetup Locations', query: 'Where should I meet the other person for safe item return?' },
 ];
 
+const HELP_CHAT_STORAGE_KEY = 'findmything_help_ai_chat_v1';
+const HELP_CHAT_TTL_MS = 24 * 60 * 60 * 1000; // 1 day (24 hours)
+
+function buildWelcomeMessage(): Message {
+    return {
+        id: 'welcome-1',
+        sender: 'bot',
+        text: `👋 Hi! I am FindBot, your FindMyThing AI Assistant.\n\nAsk me anything about tracking complaints, filing lost/found reports, chat & calls, verification, communities, or recovery safety!`,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    };
+}
+
 function getClientFallbackAnswer(query: string): string {
     const q = (query || '').toLowerCase();
+    if (q.includes('track') || q.includes('complaint') || q.includes('status') || q.includes('my lost') || q.includes('edit report')) {
+        return `📋 How to Track & Manage Your Filed Complaints in FindMyThing:\n\n1. Open Account Details: Tap the Profile icon (top-right on Home or in the header) or open the Hamburger Menu (≡) → "Account Details".\n\n2. Go to "My Complaints": Switch between the "Active" tab (Open & Notified complaints) and "Closed" tab.\n\n3. On any complaint card you can:\n• Tap "Leads" (if matches exist) to view matched found items, verify ownership, chat, or call.\n• Tap "Edit Report" to update item details, date/time, location, or notify scope.\n• Tap "Close" or "Mark Resolved" once recovered, or "Raise Again" if needed.\n\n4. Notifications (Bell icon 🔔): Shows smart match alerts, claims from finders, messages, and missed calls.`;
+    }
+    if (q.includes('menu') || q.includes('community') || q.includes('communities') || q.includes('organization') || q.includes('history')) {
+        return `🧭 Navigating FindMyThing Menus:\n\n• Home Screen: Choose "I Lost Something" (search/file complaint) or "I Found Something" (browse nearby complaints or tap "Report New Item").\n• Top Header: Profile icon (Account Details), Bell icon (Notifications), and ≡ Hamburger Menu.\n• Inside ≡ Menu: Account Details, Settings, Messages, Call History, Communities, Organizations, App Manual, and Help & Support.`;
+    }
     if (q.includes('wallet') || q.includes('purse') || q.includes('card') || q.includes('bank') || q.includes('debit') || q.includes('atm')) {
-        return `🚨 Critical Action Checklist for Lost Wallet / Cards:\n\n1. Block Cards Instantly: Open your mobile banking app or call your bank's 24/7 hotline to freeze all debit & credit cards immediately.\n\n2. Lodge a Police Lost Report (NCR): File an online lost property report on your state police portal or local station for identity cards (Aadhaar, Driving License, PAN). This shields you against identity fraud.\n\n3. Post on FindMyThing: Tap "Report Lost Item", select "Wallet / Purse", and set the approximate location and time. Mention outer appearance and color (do not disclose full card numbers).\n\n4. Automatic Alerts: When someone posts a found wallet in that area, FindMyThing will alert you via push notification.`;
+        return `🚨 Critical Action Checklist for Lost Wallet / Cards:\n\n1. Block Cards Instantly: Open your mobile banking app or call your bank's hotline to freeze debit & credit cards right away.\n\n2. Lodge a Police Lost Report (NCR): Report missing IDs (Aadhaar, Driving License, PAN) on your police portal to protect against misuse.\n\n3. Report in FindMyThing: On Home tap "I Lost Something", select Category "Wallet / Purse", choose your GPS or Map Pin location, add Date & Time Lost, and describe outer details without revealing card numbers.\n\n4. Track Matches: Check Notifications (Bell 🔔) or Account Details → My Complaints → Active.`;
     }
     if (q.includes('phone') || q.includes('mobile') || q.includes('android') || q.includes('iphone')) {
-        return `🚨 Emergency Steps for Lost Phone:\n\n1. Locate & Lock Remotely:\n• Android: Visit google.com/android/find\n• iPhone: Visit icloud.com/find (activate Lost Mode)\n\n2. Block Your SIM Card: Contact your mobile operator right away so attackers cannot receive incoming OTPs or reset your bank passwords.\n\n3. Block IMEI on CEIR: Visit the government portal (ceir.gov.in) to block your IMEI across all national networks.\n\n4. Report in FindMyThing: Post a Lost complaint with the device model, color, and unique case details.\n\n5. Scammer Warning: Never share your phone lock passcode or Apple ID / Google credentials with anyone!`;
+        return `🚨 Emergency Steps for Lost Phone:\n\n1. Locate & Lock Remotely:\n• Android: Visit google.com/android/find\n• iPhone: Visit icloud.com/find (activate Lost Mode)\n\n2. Block Your SIM Card: Contact your mobile operator immediately to block OTP theft.\n\n3. Block IMEI on CEIR: Visit ceir.gov.in to block your device IMEI across Indian networks.\n\n4. Search / File in FindMyThing: Tap "I Lost Something" on Home, choose your Map Pin or Current Location, set Date & Time Lost, and describe the model/case without sharing passcodes.`;
     }
     if (q.includes('verify') || q.includes('ownership') || q.includes('proof') || q.includes('claim')) {
-        return `🛡️ How to Verify Item Ownership Safely:\n\n1. Secret Detail Questions: When reporting a found item, hide unique markers (serial number, lock screen wallpaper, inside contents). Ask the claimant to describe these specific secret details.\n\n2. Document Proof: Ask for a purchase receipt, warranty card, matching IMEI/serial number, or a photo of them with the item.\n\n3. Digital QR Handover: Do not hand over the item until the owner presents the in-app Handover QR code and you scan it to verify the claim.`;
-    }
-    if (q.includes('qr') || q.includes('handover') || q.includes('return')) {
-        return `🤝 Secure QR Handover Guide:\n\n1. Meet at a Safe Public Spot (e.g. metro station, police station, busy cafe).\n\n2. Owner generates QR code: In the FindMyThing app, open the resolved match and tap "Show Handover QR Code".\n\n3. Finder scans QR code: Finder opens the claim and taps "Scan Handover QR Code".\n\n4. Instant Handshake: The app automatically logs the successful return, updates status to "Resolved", and releases any pledged reward confirmation.`;
+        return `🛡️ How Ownership Verification Works in FindMyThing:\n\n1. Secret Questions: When reporting a found item ("I Found Something" → "Report New Item"), finders hide item photos and set specific secret security questions only the real owner knows.\n\n2. Claim Verification: The owner answers the secret questions (with AI semantic verification & follow-up questions if needed).\n\n3. Safe Contact: Only after verification unlocks can you start an In-App Chat (Messages) or Voice Call cleanly.`;
     }
     if (q.includes('call') || q.includes('audio') || q.includes('mic') || q.includes('sound')) {
-        return `📞 Audio Call Troubleshooting:\n\n1. Microphone Permission: Verify that FindMyThing has microphone access in your phone/browser app settings.\n\n2. Call Controls: Use the in-call Mute and Speaker buttons anytime, even while the phone is ringing.\n\n3. Network Connection: Ensure both parties have an active internet connection (Wi-Fi or mobile data).\n\n4. Alternative: If a call fails to connect, use in-app chat to coordinate a good time to call.`;
+        return `📞 Voice Calls & Call History:\n\n1. Microphone Permission: Ensure FindMyThing has microphone permission allowed in phone/browser settings.\n\n2. Single Ring & Timeout: Unanswered outgoing calls automatically cut off after 60 seconds and record as a Missed Call.\n\n3. View Past Calls: Open Menu (≡) → "Call History" (below Messages) to call back or message directly.\n\n4. Call Controls: Use Mute and Speaker toggles anytime during a call.`;
     }
     if (q.includes('money') || q.includes('ransom') || q.includes('fee') || q.includes('charge') || q.includes('scam') || q.includes('pay')) {
-        return `⚠️ SCAM ALERT — Never Pay Upfront Fees:\n\n1. Never transfer money in advance: Fraudsters often pretend to have your item and ask for "courier fees", "petrol money", or "advance reward" before meeting.\n\n2. Genuine finders will always agree to meet in a public place or leave the item at the local police station or lost property counter.\n\n3. If anyone threatens you or demands unreasonable ransom, report the user in the app immediately and notify local authorities.`;
+        return `⚠️ SCAM ALERT — Never Pay Upfront Fees:\n\n1. Never transfer advance courier fees or deposits before inspecting your item in person.\n\n2. Meet only in safe public places (police desk, metro station, busy public hall).`;
     }
-    if (q.includes('tick') || q.includes('message') || q.includes('status')) {
-        return `💬 Chat Message Delivery Status:\n\n• Single Grey Tick (✓): Sent to the server.\n• Double Grey Ticks (✓✓): Delivered to the recipient's phone.\n• Double Blue Ticks (✓✓): Read by the recipient.\n\nIf messages stay on a single tick, the recipient might currently have no network or their device is turned off.`;
+    if (q.includes('tick') || q.includes('message') || q.includes('chat')) {
+        return `💬 In-App Chat Guide:\n\n• Ticks: ✓ Sent, ✓✓ Delivered, Blue ✓✓ Read.\n• Delete: Long-press any message inside a chat (or any chat in Menu → Messages) to delete it.\n• Attachments: Tap '+' inside chat to send a photo or Google Maps pin.`;
     }
-    return `👋 I am FindBot, your FindMyThing AI Assistant!\n\nI can help you with:\n• Immediate steps if you lost your phone, wallet, documents, or keys\n• How to verify true owners and prevent fake claims\n• Safe public handover instructions and QR verification\n• Troubleshooting calls, chat, and location alerts\n• Reporting fraud or suspicious activity\n\nFeel free to type your question or select one of the suggestions above!`;
+    if (q.includes('safe') || q.includes('meet') || q.includes('location')) {
+        return `📍 Safe Meetup & Location Tips:\n\n• Always pick locations via "Use my current location" or "Select on Map" for accurate coordinates ("See on Map" uses your pinned GPS).\n• Conduct item handovers during daytime in crowded public spots or near security desks.`;
+    }
+    return `👋 I am FindBot, your FindMyThing AI Assistant!\n\nAsk me how to:\n• Track complaints (Account Details → My Complaints)\n• Use "I Lost Something" or "I Found Something" → Report New Item\n• Answer security questions & claim matches\n• Use Messages, Call History, Communities, or Organizations`;
 }
 
 function formatBotReply(raw: string): string {
@@ -137,16 +155,41 @@ export default function HelpScreen() {
         }
     }, []);
 
-    const [messages, setMessages] = useState<Message[]>([
-        {
-            id: 'welcome-1',
-            sender: 'bot',
-            text: `👋 Hi! I am FindBot, your 24/7 AI Support & Safety Assistant.\n\nAsk me anything about app features, urgent recovery steps, fail-safe procedures, or verification!`,
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        },
-    ]);
+    const [messages, setMessages] = useState<Message[]>([buildWelcomeMessage()]);
+    const [chatHydrated, setChatHydrated] = useState(false);
     const [inputText, setInputText] = useState('');
     const [loading, setLoading] = useState(false);
+
+    // Restore Help AI conversation persisted for up to 24 hours
+    useEffect(() => {
+        (async () => {
+            try {
+                const raw = await AsyncStorage.getItem(HELP_CHAT_STORAGE_KEY);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (
+                        typeof parsed?.savedAt === 'number' &&
+                        Date.now() - parsed.savedAt < HELP_CHAT_TTL_MS &&
+                        Array.isArray(parsed?.messages) &&
+                        parsed.messages.length > 0
+                    ) {
+                        setMessages(parsed.messages);
+                    } else {
+                        await AsyncStorage.removeItem(HELP_CHAT_STORAGE_KEY);
+                    }
+                }
+            } catch {}
+            setChatHydrated(true);
+        })();
+    }, []);
+
+    useEffect(() => {
+        if (!chatHydrated) return;
+        AsyncStorage.setItem(
+            HELP_CHAT_STORAGE_KEY,
+            JSON.stringify({ savedAt: Date.now(), messages: messages.slice(-40) })
+        ).catch(() => {});
+    }, [messages, chatHydrated]);
 
     useEffect(() => {
         setTimeout(() => {

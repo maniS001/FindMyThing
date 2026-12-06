@@ -154,7 +154,7 @@ export default function CallScreen() {
         }
         isAcceptingRef.current = true;
         callNotificationBridge.markCallAnswered(activeCallReqIdRef.current || callRequestId || '');
-        callNotificationBridge.dismissIncomingCall();
+        callNotificationBridge.clearPendingIncomingCall();
         stopRinging();
 
         try {
@@ -392,6 +392,7 @@ export default function CallScreen() {
     const handleEndCall = useCallback(async () => {
         isExplicitlyEnded.current = true;
         callNotificationBridge.markCallAnswered(activeCallReqIdRef.current || '');
+        callNotificationBridge.clearPendingIncomingCall();
         chatService.endCall(conversationId);
         if (activeCallReqIdRef.current) {
             try {
@@ -413,6 +414,7 @@ export default function CallScreen() {
     const handleRejectCall = useCallback(async () => {
         isExplicitlyEnded.current = true;
         callNotificationBridge.markCallAnswered(activeCallReqIdRef.current || '');
+        callNotificationBridge.clearPendingIncomingCall();
         chatService.rejectCall(conversationId);
         if (activeCallReqIdRef.current) {
             try {
@@ -430,6 +432,17 @@ export default function CallScreen() {
         updateCall({ status: 'rejected' });
         navigateOutOfCall(800);
     }, [conversationId, updateCall, navigateOutOfCall]);
+
+    useEffect(() => {
+        if (!initiator || (callState !== 'connecting' && callState !== 'ringing')) return;
+        const timeout = setTimeout(() => {
+            if (!isExplicitlyEnded.current && callStateRef.current !== 'active') {
+                console.log('[Call Native] 60s ring timeout reached without answer; ending call');
+                handleEndCall();
+            }
+        }, 60000);
+        return () => clearTimeout(timeout);
+    }, [initiator, callState, handleEndCall]);
 
     const toggleMute = useCallback(() => {
         const stream = localStreamRef.current;

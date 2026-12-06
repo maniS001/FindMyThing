@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import {
     View, Text, StyleSheet, FlatList, TouchableOpacity,
     ActivityIndicator, TextInput, Modal, KeyboardAvoidingView, Platform, ScrollView, Linking, Alert
@@ -10,6 +10,7 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL } from '../../constants/api';
 import { showAlert } from '../../utils/alert';
+import chatService, { WSPayload } from '../../services/chatService';
 import AddMemberModal from '../../components/AddMemberModal';
 import * as Contacts from 'expo-contacts';
 import * as SMS from 'expo-sms';
@@ -68,14 +69,8 @@ export default function CommunitiesScreen() {
     // Join request loading state per community
     const [joiningId, setJoiningId] = useState<string | null>(null);
 
-    useFocusEffect(
-        useCallback(() => {
-            fetchMyComms();
-            fetchPendingRequests();
-        }, [])
-    );
-
-    const fetchMyComms = async () => {
+    const fetchMyComms = useCallback(async () => {
+        if (!token) return;
         setLoading(true);
         try {
             const res = await fetch(`${API_URL}/users/me/communities`, {
@@ -91,9 +86,10 @@ export default function CommunitiesScreen() {
         } finally {
             setLoading(false);
         }
-    };
+    }, [token]);
 
-    const fetchPendingRequests = async () => {
+    const fetchPendingRequests = useCallback(async () => {
+        if (!token) return;
         try {
             const res = await fetch(`${API_URL}/users/me/pending-requests`, {
                 headers: { Authorization: `Bearer ${token}` }
@@ -104,7 +100,36 @@ export default function CommunitiesScreen() {
         } catch (e) {
             console.log('Pending requests error:', e);
         }
-    };
+    }, [token]);
+
+    useFocusEffect(
+        useCallback(() => {
+            fetchMyComms();
+            fetchPendingRequests();
+
+            if (activeTab !== 'REQUESTS') return;
+            const poll = setInterval(() => {
+                fetchPendingRequests();
+            }, 8000);
+            return () => clearInterval(poll);
+        }, [activeTab, fetchMyComms, fetchPendingRequests])
+    );
+
+    useEffect(() => {
+        const handleLiveNotification = (payload: WSPayload) => {
+            const isJoinNotif =
+                payload?.notificationType === 'JOIN_REQUEST' ||
+                /join\s*request/i.test(payload?.title || '');
+            if (isJoinNotif) {
+                fetchPendingRequests();
+                fetchMyComms();
+            }
+        };
+        chatService.on('NEW_NOTIFICATION', handleLiveNotification);
+        return () => {
+            chatService.off('NEW_NOTIFICATION', handleLiveNotification);
+        };
+    }, [fetchPendingRequests, fetchMyComms]);
 
     const handleSearchCommunities = async () => {
         if (!searchQuery.trim()) return;

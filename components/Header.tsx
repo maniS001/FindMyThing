@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { usePathname, useRouter } from 'expo-router';
-import { ArrowLeft, Bell, BookOpen, HelpCircle, Menu, Settings, User, MessageCircle } from 'lucide-react-native';
+import { ArrowLeft, Bell, BookOpen, Building2, HelpCircle, Menu, MessageCircle, Phone, Settings, User, Users } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { Modal, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -50,6 +50,9 @@ export default function Header({ forceShow = false }: { forceShow?: boolean } = 
         { icon: <User size={20} color={colors.text} />, label: 'Account Details', route: '/account' },
         { icon: <Settings size={20} color={colors.text} />, label: 'Settings', route: '/settings' },
         { icon: <MessageCircle size={20} color={colors.text} />, label: 'Messages', route: '/chat' },
+        { icon: <Phone size={20} color={colors.text} />, label: 'Call History', route: '/calls' },
+        { icon: <Users size={20} color={colors.text} />, label: 'Communities', route: '/account/communities' },
+        { icon: <Building2 size={20} color={colors.text} />, label: 'Organizations', route: '/account/organizations' },
         { icon: <BookOpen size={20} color={colors.text} />, label: 'App Manual', route: '/manual' },
         { icon: <HelpCircle size={20} color={colors.text} />, label: 'Help & Support', route: '/help' },
     ];

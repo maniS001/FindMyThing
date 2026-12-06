@@ -49,6 +49,26 @@ export const callNotificationBridge = {
             nativeModule?.clearAuthContext?.();
         } catch {}
     },
+    setAppInForeground(inForeground: boolean) {
+        try {
+            nativeModule?.setAppInForeground?.(Boolean(inForeground));
+        } catch {}
+    },
+    setPendingIncomingCall(callerName: string, conversationId: string, callRequestId = '', callUrl = '') {
+        try {
+            nativeModule?.setPendingIncomingCall?.(
+                callerName || 'User',
+                conversationId || '',
+                callRequestId || '',
+                callUrl || ''
+            );
+        } catch {}
+    },
+    clearPendingIncomingCall() {
+        try {
+            nativeModule?.clearPendingIncomingCall?.();
+        } catch {}
+    },
 };
 
 export default callNotificationBridge;

@@ -1,7 +1,7 @@
 {
   "name": "findmything",
   "main": "expo-router/entry",
-  "version": "1.0.0-beta.1",
+  "version": "1.0.0",
   "scripts": {
     "vercel-build": "npx expo export -p web && node scripts/post-build.js",
     "start": "expo start",

@@ -7,6 +7,7 @@ import Button from '../../components/Button';
 import CategoryPicker from '../../components/CategoryPicker';
 import LocationPicker from '../../components/LocationPicker';
 import DatePicker from '../../components/DatePicker';
+import TimePicker from '../../components/TimePicker';
 import CustomImagePicker from '../../components/ImagePicker';
 import ContactPhoneCard from '../../components/ContactPhoneCard';
 import Input from '../../components/Input';
@@ -15,6 +16,7 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { API_URL } from '../../constants/api';
 import { addComplaint } from '../../store';
 import { showAlert } from '../../utils/alert';
+import { combineDateAndTime } from '../../utils/dateTimeHelpers';
 
 export default function FileComplaint() {
     const router = useRouter();
@@ -48,6 +50,7 @@ export default function FileComplaint() {
                 imageUris: [] as string[],
     });
     const [date, setDate] = useState(new Date());
+    const [lostTime, setLostTime] = useState('');
     const [pickerVisible, setPickerVisible] = useState(false);
     const [locationCoords, setLocationCoords] = useState<{lat: number, lon: number} | null>(null);
 
@@ -152,7 +155,7 @@ export default function FileComplaint() {
                 name: form.name,
                 category: form.category,
                 location: form.location,
-                date: date.toISOString().split('T')[0],
+                date: combineDateAndTime(date, lostTime),
                 description: form.description,
                                 imageUris: base64Images,
                 userId: user?.id,
@@ -211,6 +214,12 @@ export default function FileComplaint() {
                             label="When did you lose it?"
                             value={date}
                             onChange={setDate}
+                        />
+
+                        <TimePicker
+                            label="Time Lost (Optional)"
+                            value={lostTime}
+                            onChange={setLostTime}
                         />
 
                         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 4 }}>

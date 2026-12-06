@@ -207,6 +207,51 @@ wss.on('connection', (ws) => {
 
                 const callerName = senderUser?.name || 'Someone';
 
+                // Track 60-second unanswered call auto-timeout cleanly on server
+                const currentCallReqId = callReq.id;
+                const currentRecipientId = otherUserId;
+                const currentCallerId = authenticatedUserId!;
+                setTimeout(async () => {
+                    try {
+                        const latest = await prisma.callRequest.findUnique({ where: { id: currentCallReqId } });
+                        if (latest && latest.status === 'PENDING') {
+                            pendingCallIceMap.delete(conversationId);
+                            await prisma.callRequest.update({
+                                where: { id: currentCallReqId },
+                                data: { status: 'MISSED', endedAt: new Date() },
+                            });
+                            wsBroadcastToUser(currentCallerId, { type: 'CALL_ENDED', conversationId, callRequestId: currentCallReqId, reason: 'timeout' });
+                            wsBroadcastToUser(currentRecipientId, { type: 'CALL_ENDED', conversationId, callRequestId: currentCallReqId, reason: 'timeout' });
+
+                            const recipientUser = await prisma.user.findUnique({ where: { id: currentRecipientId } });
+                            if (recipientUser) {
+                                await sendPushToUser(recipientUser, 'Call missed', 'Call missed', {
+                                    type: 'CALL_CANCELLED',
+                                    conversationId,
+                                    callRequestId: currentCallReqId,
+                                }, { silentDataOnly: true });
+                            }
+
+                            await prisma.notification.create({
+                                data: {
+                                    userId: currentRecipientId,
+                                    title: `Missed call from ${callerName}`,
+                                    message: `You missed a call from ${callerName}. Tap to chat or call back.`,
+                                    type: 'MISSED_CALL',
+                                    payload: JSON.stringify({
+                                        conversationId,
+                                        senderId: currentCallerId,
+                                        senderName: callerName,
+                                        callRequestId: currentCallReqId,
+                                        missedAlerted: false,
+                                        url: '/calls',
+                                    }),
+                                },
+                            }).catch(() => {});
+                        }
+                    } catch {}
+                }, 60000);
+
                 // Broadcast to all active sockets of the recipient
                 wsBroadcastToUser(otherUserId, {
                     type: 'CALL_INCOMING',
@@ -298,7 +343,36 @@ wss.on('connection', (ws) => {
 
             } else if (type === 'CALL_ENDED') {
                 pendingCallIceMap.delete(conversationId);
-                await prisma.callRequest.updateMany({ where: { conversationId, status: { in: ['PENDING', 'ACCEPTED'] } }, data: { status: 'ENDED', endedAt: new Date() } });
+                const pendingCalls = await prisma.callRequest.findMany({
+                    where: { conversationId, status: 'PENDING' },
+                    include: { initiator: { select: { id: true, name: true } } },
+                });
+                if (pendingCalls.length > 0) {
+                    await prisma.callRequest.updateMany({
+                        where: { conversationId, status: 'PENDING' },
+                        data: { status: 'MISSED', endedAt: new Date() },
+                    });
+                    for (const mc of pendingCalls) {
+                        const cName = mc.initiator?.name || 'Someone';
+                        await prisma.notification.create({
+                            data: {
+                                userId: mc.recipientId,
+                                title: `Missed call from ${cName}`,
+                                message: `You missed a call from ${cName}. Tap to chat or call back.`,
+                                type: 'MISSED_CALL',
+                                payload: JSON.stringify({
+                                    conversationId,
+                                    senderId: mc.initiatorId,
+                                    senderName: cName,
+                                    callRequestId: mc.id,
+                                    missedAlerted: false,
+                                    url: '/calls',
+                                }),
+                            },
+                        }).catch(() => {});
+                    }
+                }
+                await prisma.callRequest.updateMany({ where: { conversationId, status: 'ACCEPTED' }, data: { status: 'ENDED', endedAt: new Date() } });
                 wsBroadcastToUser(otherUserId, { type: 'CALL_ENDED', conversationId });
                 try {
                     const peerUser = await prisma.user.findUnique({ where: { id: otherUserId } });
@@ -718,7 +792,9 @@ Rules:
 1. STRICT: The Category must logically match the Item Name. (e.g., If Name is "Wallet" and Category is "Pets", set valid:false).
 2. STRICT: The Location must be a realistic place. If it is gibberish or non-sensical, set valid:false.
 3. STRICT: The Date Found cannot be in the future. If it is after Today's Date, set valid:false.
-4. Security questions must be highly relevant to the item.
+4. Security questions MUST be strong, specific, and hard to guess:
+   - REJECT generic/obvious questions answerable from the Item Name or Category alone (e.g. "What is the item?", "What color is it?" if already mentioned, or Yes/No questions).
+   - Require questions about hidden ownership details only the real owner would know (serial/IMEI tail digits, unique scratches/stickers, inside pocket contents, lock screen wallpaper, custom engraving, etc.).
 5. STRICTLY BLOCK any phone numbers, emails, or social media links in the description or questions.
 If all strict rules are passed and the report is realistic without contact info, set valid to true. Otherwise, set valid to false.
 
@@ -819,7 +895,52 @@ Respond ONLY with this JSON (no markdown, no extra text):
     }
 });
 
-// 3. Validate Q&A answers using mixed dynamic flow
+// 2c. Suggest strong anti-scam security questions for founder reports
+app.post('/api/ai/suggest-questions', async (req, res) => {
+    const { name, category, description } = req.body || {};
+    if (!name || typeof name !== 'string') {
+        return res.status(400).json({ error: 'Item name is required' });
+    }
+
+    const prompt = `You are an anti-fraud security advisor for a lost & found app.
+Suggest 3 strong, specific secret verification questions that a founder can ask a claimant to prove true ownership of the item below.
+
+Item details:
+- Name: "${name}"
+- Category: "${category || 'Other'}"
+- Founder's Note: "${description || ''}"
+
+STRICT ANTI-FRAUD RULES:
+1. NEVER ask questions whose answer is already visible in the Name, Category, or generic appearance.
+2. Focus ONLY on non-obvious details a stranger or scammer cannot guess (e.g., exact contents inside, minor scratches/dents and exact side, personalized engraving/name/sticker, custom wallpaper, last 4 digits of serial/IMEI, exact accessories included).
+3. Avoid yes/no questions — require concrete recall.
+4. Keep each question concise and clear.
+
+Respond ONLY with JSON:
+{
+  "questions": ["Question 1?", "Question 2?", "Question 3?"]
+}`;
+
+    try {
+        let text = await callGemini(prompt);
+        const jsonMatch = text.match(/\{[\s\S]*\}/);
+        if (jsonMatch) text = jsonMatch[0];
+        const parsed = JSON.parse(text);
+        if (Array.isArray(parsed?.questions) && parsed.questions.length > 0) {
+            return res.json({ questions: parsed.questions.slice(0, 3) });
+        }
+    } catch (err: any) {
+        console.warn('AI suggest-questions fallback:', err?.message);
+    }
+
+    res.json({
+        questions: [
+            `What unique scratch, sticker, engraving, or hidden mark is on this ${name}?`,
+            `What specific item, accessory, or note was attached to or inside the ${name}?`,
+            `What exact sub-model, custom wallpaper/case, or identifying serial detail matches your ${name}?`,
+        ],
+    });
+});
 app.post('/api/ai/validate-answers', async (req, res) => {
     const { questions, founderReportData } = req.body;
     if (!questions || !Array.isArray(questions) || questions.length === 0) {
@@ -856,13 +977,13 @@ Description: ${founderReportData?.description || ''}
 Questions and answers:
 ${qList}
 
-If the answers are completely wrong, respond with status "wrong".
-If the answers are logically correct or very close (semantic match), respond with status "semantic" AND generate 2 follow-up questions. 
-CRITICAL RULES FOR FOLLOW-UP QUESTIONS:
-1. Do NOT ask questions where the answer is obvious from the Item's Name (e.g., if the name is "Physics Book Volume 1", do NOT ask "What is the subject?" or "What is the volume?").
-2. Ask about HIDDEN details from the description (e.g., color, scratches, specific contents).
-3. If the description is empty or lacks hidden details, ask questions only the true owner would know (e.g., "Are there any specific markings or names written on it?", "What specific brand or model is it?", "What was inside it?").
-4. Make the questions challenging to prevent fraud.
+If the answers are completely wrong, vague one-word guesses, or clearly fishing, respond with status "wrong".
+If the answers are logically correct or close (semantic match), respond with status "semantic" AND generate 2 STRONG follow-up verification questions.
+CRITICAL ANTI-SCAM RULES FOR FOLLOW-UP QUESTIONS:
+1. NEVER ask trivial or yes/no questions, or anything already revealed in the Item Name/Category (e.g., for "Black Leather Wallet", never ask "What material is it?" or "What color is it?").
+2. Require multi-detail recall of hidden/non-obvious ownership proof: exact inside contents/cards/documents/items, minor scratches/tears/sticker locations, custom engraving/handwritten name, wallpaper/case details, exact sub-model or serial/tail characters, or unique accompanying accessory.
+3. Ask open-ended concrete questions so a lucky guesser cannot pass with "yes", "normal", or common defaults.
+4. Frame each question so only the genuine owner who previously possessed the item can answer accurately.
 
 Respond ONLY with this JSON:
 {
@@ -887,79 +1008,73 @@ Respond ONLY with this JSON:
 function getFallbackSupportResponse(query: string): string {
     const q = (query || '').toLowerCase();
 
+    if (q.includes('track') || q.includes('complaint') || q.includes('status') || q.includes('my lost') || q.includes('edit report')) {
+        return `📋 How to Track & Manage Your Filed Complaints in FindMyThing:
+1. Open Account Details: Tap the Profile icon in the top-right header (or tap the Hamburger Menu ≡ → "Account Details").
+2. Scroll to "My Complaints": Switch between the "Active" tab (Open / Notified complaints) and the "Closed" tab.
+3. On each complaint card you can:
+   - Tap "Leads" to review matching found items, verify security questions, or Message / Call the founder.
+   - Tap "Edit Report" to change details, Date & Time Lost, Location, or Who to Notify.
+   - Tap "Close" / "Mark Resolved" once recovered, or "Raise Again" if still looking.
+4. Check Notifications (Bell icon 🔔): Shows smart matches, founder claim alerts, messages, and missed calls.`;
+    }
+
+    if (q.includes('menu') || q.includes('community') || q.includes('communities') || q.includes('organization') || q.includes('call history')) {
+        return `🧭 FindMyThing App Navigation Guide:
+- Home Screen: Two cards — "I Lost Something" (search/auto-file lost items) and "I Found Something" (view complaints near you or tap "Report New Item").
+- Top Bar: Profile icon (Account Details), Bell icon (Notifications), and ≡ Hamburger Menu.
+- Hamburger Menu (≡) items in order: Account Details, Settings, Messages, Call History, Communities, Organizations, App Manual, Help & Support.`;
+    }
+
     if (q.includes('wallet') || q.includes('purse') || q.includes('card') || q.includes('atm') || q.includes('credit') || q.includes('debit')) {
         return `🚨 Immediate Steps for Lost Wallet/Cards:
-1. Block All Cards Immediately: Open your bank mobile apps or call customer care to block your debit/credit cards right now to prevent fraudulent transactions.
-2. File a Lost Report (NCR): Visit your local police station or state police citizen portal to lodge a lost report for documents (PAN, Aadhaar, Driving License, Voter ID). This protects you from identity theft.
-3. Post a Report on FindMyThing: Go to "Report Lost Item" -> Choose "Wallet / Purse". Mark the exact location and approximate time. Mention brand, color, but DO NOT publicly disclose full card numbers or sensitive credentials.
-4. Keep Checking Notifications: If an honest finder spots it, our AI smart matching will alert you instantly.`;
+1. Block All Cards Immediately: Open your bank mobile apps or call customer care to block debit/credit cards right now.
+2. File a Lost Report (NCR): Lodge a lost report on your local police portal for ID cards (PAN, Aadhaar, Driving License).
+3. Search / File in FindMyThing: Tap "I Lost Something" on Home -> select "Wallet / Purse", choose location using "Use my current location" or "Select on Map", enter Date & Time Lost, and describe outer markings without revealing card numbers.
+4. Track Updates: Watch Notifications (Bell 🔔) or Account Details → My Complaints.`;
     }
 
     if (q.includes('phone') || q.includes('mobile') || q.includes('iphone') || q.includes('android')) {
         return `🚨 Immediate Steps for Lost Mobile Phone:
-1. Track / Mark as Lost:
-   - Android: Visit google.com/android/find to locate, ring, secure, or erase the device.
-   - iPhone: Visit icloud.com/find and mark the device as "Lost Mode".
-2. Block SIM Card: Contact your telecom provider (Airtel/Jio/Vi/BSNL) to block your SIM so no one can intercept incoming OTPs or reset passwords.
-3. Block IMEI on CEIR Portal: Visit ceir.gov.in to block your phone's IMEI across all Indian telecom networks so it cannot be reused.
-4. Post on FindMyThing: Submit a Lost Report with model, color, and unique case details.
-5. Watch out for scams: Never share your lock-screen passcode, Apple ID, or Google password with anyone claiming to have your phone.`;
+1. Track / Mark as Lost: Android (google.com/android/find) or iPhone (icloud.com/find Lost Mode).
+2. Block SIM Card: Contact your mobile carrier to prevent OTP interception.
+3. Block IMEI on CEIR: Visit ceir.gov.in to block your IMEI across Indian networks.
+4. Report in FindMyThing: Tap "I Lost Something" -> pin your GPS or Map location, add Date & Time Lost, and describe model/case details (never share lock passcodes).`;
     }
 
     if (q.includes('verify') || q.includes('ownership') || q.includes('proof') || q.includes('claim')) {
-        return `🛡️ How to Verify Item Ownership:
-1. Secret Verification Questions: When reporting a found item, keep private details hidden (e.g., serial number, wallpaper, contents inside pockets). Ask the claimant to describe these specific secret details.
-2. Cross-Check Proof: Request a purchase invoice, serial number match, photo of the owner with the item, or ID verification.
-3. Never release the item without mutual verification!
-4. Use QR Handover: The owner must generate the handover QR code from within FindMyThing, and the founder scans it to confirm the exchange.`;
-    }
-
-    if (q.includes('qr') || q.includes('handover') || q.includes('return')) {
-        return `🤝 How the Secure QR Handover Works:
-1. Once both parties agree to meet after verification, the Owner opens the claim in FindMyThing and taps "Generate Handover QR Code".
-2. The Finder taps "Scan Handover QR Code" using the in-app scanner.
-3. Once scanned, the system registers the secure digital handshake, immediately updating the status to "Resolved" and releasing any pledged reward acknowledgment.
-4. Always conduct the handover in a well-lit, public location (such as a metro station, coffee shop, or police station).`;
+        return `🛡️ How Ownership Verification Works:
+1. Secret Security Questions: Finders hide photos when reporting via "I Found Something" -> "Report New Item" and set secret questions about hidden details.
+2. AI Answer Verification: Claimants answer the secret questions (with AI follow-up questions if needed) before founder contact, In-App Chat, or In-App Call is unlocked.
+3. Recovery Confirmation: After collecting your item, tap "Yes, I got it!" and close your related complaint.`;
     }
 
     if (q.includes('call') || q.includes('audio') || q.includes('mic') || q.includes('hear')) {
-        return `📞 Troubleshooting In-App Audio Calls:
-1. Microphone Permission: Make sure your browser or phone has granted microphone permission to FindMyThing.
-2. Audio Controls: You can toggle Mute and Speaker directly from the call screen or ringing screen.
-3. Network Stability: WebRTC voice calls require an active internet connection (Wi-Fi or 4G/5G).
-4. If Call Fails to Connect: Try hanging up and calling again, or send a direct in-app message in the chat screen to coordinate.`;
+        return `📞 Voice Calls & Call History Guide:
+1. Allow Microphone permission in your phone/browser settings.
+2. Ring Timeout: Unanswered outgoing calls stop automatically after 60 seconds and log a Missed Call.
+3. Call History: Open ≡ Menu -> "Call History" to see past calls and tap Call Back or Message.
+4. Also available directly on Notifications for chat and missed call alerts.`;
     }
 
     if (q.includes('money') || q.includes('ransom') || q.includes('charge') || q.includes('fee') || q.includes('pay') || q.includes('scam') || q.includes('fraud')) {
         return `⚠️ CRITICAL SAFETY ALERT — Beware of Scams:
-1. DO NOT SEND ADVANCE MONEY: Never pay any upfront courier charges, delivery fees, or "reward deposits" before seeing and verifying your item in person.
-2. Legitimate finders will gladly meet in a public location or hand the item over to a local police station or lost-and-found desk.
-3. If anyone threatens you or demands unreasonable payments, block them and report the user immediately via FindMyThing support or your local police.`;
+1. NEVER SEND ADVANCE MONEY: Fraudsters ask for courier fees or advance deposits before returning items.
+2. Meet only in safe, bright public spots or police desks, and confirm item details in person first.`;
     }
 
     if (q.includes('message') || q.includes('chat') || q.includes('tick')) {
-        return `💬 In-App Chat Status Guide:
-- Single Tick (✓): Message sent from your device to the server.
-- Double Grey Ticks (✓✓): Message successfully delivered to the recipient's phone.
-- Double Blue Ticks (✓✓): Recipient has opened and read your message.
-- If the other person is not replying, their phone might be offline or silent. Check back in a little while or try the in-app audio call button.`;
-    }
-
-    if (q.includes('safe') || q.includes('meet') || q.includes('location')) {
-        return `💡 Safe Handover Guidelines:
-1. Meet in Broad Daylight: Choose busy, well-lit public spots such as metro/train stations, shopping malls, university desks, or near police stations.
-2. Never Meet in Secluded Areas: Never meet alone at late night or invite strangers to private residences.
-3. Bring a Friend: Whenever possible, bring a friend or family member along for the handover.
-4. Verify First, Return Second: Complete the digital QR verification handshake on the spot.`;
+        return `💬 In-App Chat Guide:
+- Delivery Ticks: Single Tick (✓) = Sent, Double Grey Ticks (✓✓) = Delivered, Double Blue Ticks (✓✓) = Read.
+- Delete: Long-press any message inside a chat (or any conversation in ≡ Menu -> Messages) to delete it.
+- Share Media/Location: Use the '+' button in chat to send a photo or GPS location pin.`;
     }
 
     return `👋 I am FindBot, your FindMyThing assistant!
-Here is how I can assist you:
-- Report a Lost Item: Tap "Report Lost Item" on the home screen to submit item details and location.
-- Report a Found Item: Tap "Report Found Item" to upload photos and assist the owner.
-- AI Smart Matching: Our AI automatically pairs lost reports with found reports and notifies you.
-- Safe Communication: Chat or call anonymously inside the app without revealing your personal phone number.
-- Need urgent advice? Ask me about: "Lost wallet", "Lost phone", "How to verify ownership", "Secure QR handover", or "Safety tips".`;
+Here is how our app works:
+- "I Lost Something" (Home): Search found items; if none match, your complaint is automatically filed. Track it anytime in Account Details -> My Complaints (Active / Closed).
+- "I Found Something" (Home): Browse nearby complaints (with "See on Map") or tap "Report New Item".
+- Header & ≡ Menu: Profile (Account Details), Bell (Notifications), Account Details, Settings, Messages, Call History, Communities, Organizations, App Manual, and Help & Support.`;
 }
 
 function formatPlainSupportReply(raw: string): string {
@@ -993,24 +1108,46 @@ app.post('/api/ai/support-assistant', async (req, res) => {
             return res.status(400).json({ error: 'Message is required' });
         }
 
-        const prompt = `You are "FindBot", the official AI Support & Safety Assistant for "FindMyThing", an AI-powered lost and found recovery network.
-Your mission is to provide clear, reassuring, empathetic, and actionable guidance to users.
+        const prompt = `You are "FindBot", the official AI Support & Safety Assistant for the "FindMyThing" app.
+You MUST answer ONLY using the exact screens, tabs, buttons, and workflows listed below. NEVER guess or invent fake screen names, tabs, or features (for example, there is NO "Active Complaints" menu, NO "QR Handover Scanner" button unless specifically described below, and NO "Support Ticket" tab).
 
-CONTEXT ABOUT FINDMYTHING:
-- Core Capabilities:
-  1. "Report Lost Item" (Victim): Submit category, title, description, location, photos, optional reward, and secret verification questions.
-  2. "Report Found Item" (Founder): Honest finders report discovered items with location and photos. Sensitive details (serial numbers, cash amount, inside marks) are kept hidden as proof challenges.
-  3. "Smart AI Matching": Automatically matches lost complaints with found reports using AI semantic comparison and geo-proximity, sending instant push notifications.
-  4. "In-App Chat & Voice Calls": Real-time chat with delivery receipts (Single tick = Sent, Double tick = Delivered, Blue = Read). Anonymous WebRTC voice calls without revealing phone numbers, with mute and speaker toggles.
-  5. "Ownership Verification": Claimant answers secret questions or provides proof (receipt, unique mark, photo) before handover.
-  6. "Secure QR Handover": Owner generates claim QR code in the app; founder scans it upon meeting to digitally confirm item return and resolve the claim.
-  7. "Communities & Local Alerts": College campuses, offices, residential areas with localized lost-and-found boards.
+EXACT FINDMYTHING APP SCREENS & WORKFLOWS:
+1. Home Screen (/):
+   - Two main cards: "I Lost Something" and "I Found Something".
+2. "I Lost Something" (Victim Flow):
+   - Search screen (/victim/search): Enter Item Name, Category, Location (STRICTLY picked via "Use my current location" GPS or "Select on Map" — manual address typing is disabled), "When did you lose it?" Date, "Time Lost (Optional)", Description (supports "✨ Auto-Generate"), optional Contact Phone (with privacy toggle), Photos (up to 3), Cash Reward, and "Who to Notify" (Nearby 1–10 km radius, Community, or Organization).
+   - Search Results (/victim/results): Displays matching found items (images hidden until verified). If 0 items match, a Lost Complaint is automatically filed; otherwise users can tap an item to claim or tap "File a Complaint".
+   - Verification & Claim (/victim/claim/[id] or from Notifications): Answer secret security questions set by the founder (validated by AI; close answers trigger AI follow-up questions). On success, reveals founder's Chat / In-App Call / Direct Call (if exposed), and lets victim confirm recovery ("Yes, I got it!") and close their related complaint.
+3. "I Found Something" (Founder Flow):
+   - Lost Complaints Board (/founder/complaints): Filter by Nearby radius (All, 1, 2, 5, 10 km), Community, or Organization, or search. Tap any complaint card to open Details (/founder/complaint-detail), which includes "See on Map" (opens the exact pinned GPS coordinates), Message, In-App Call, or Direct Call.
+   - Report Found Item ("Report New Item" button -> /founder/report): Enter item details, location via GPS/Map, upload hidden photos, and set strong Secret Questions + Answers (supports "✨ Suggest Strong Questions").
+4. Profile & My Complaints (Account Details -> /account):
+   - Access via the Profile icon in the top header OR Hamburger Menu (≡) -> "Account Details".
+   - Shows stats ("Items Reported", "Complaints Filed"), "Network" cards ("Organizations", "Communities"), and **"My Complaints"** with two tabs: **"Active"** (OPEN / NOTIFIED) and **"Closed"** (CLOSED / RESOLVED).
+   - On Active complaints: tap "Leads" to see matched found items, "Verify & Claim", "Edit Report" (/victim/edit-complaint), or "Close". On Closed complaints: tap "Mark Resolved" (with star rating & comment) or "Raise Again".
+   - Also lists **"Reported Items"** grouped into "My Found Items (Open)", "Notified Matches", "Closed by Victim", and "Resolved Items".
+5. Top Header & Hamburger Menu (≡):
+   - Top header icons: Back arrow, "FindMyThing" logo (returns to Home), Profile icon (Account Details), Bell icon (Notifications), and Hamburger Menu (≡).
+   - Hamburger Menu (≡) options in exact order:
+     1. Account Details (/account)
+     2. Settings (/settings — Light/Dark theme, App Manual, Privacy, Terms, Delete Account)
+     3. Messages (/chat — Inbox; long-press a chat to delete)
+     4. Call History (/calls — Past incoming/outgoing/missed calls with Call Back & Message buttons)
+     5. Communities (/account/communities — My Communities, Join/Search, Join Requests tab with live updates, Invite Links)
+     6. Organizations (/account/organizations — Organizations & attached communities)
+     7. App Manual (/manual)
+     8. Help & Support (/help — FindBot AI chat persisted locally for 24 hours)
+6. Notifications (Bell icon 🔔 -> /notifications):
+   - Shows Match Alerts, Claim Requests, Item Claimed/Recovered, Chat Messages (with Chat & Call Back buttons), Incoming/Missed Calls (with Chat & Call Back buttons), Community Join Requests, and Area Alerts.
+7. Chat & In-App Voice Calls:
+   - Chat (/chat/[conversationId]): Supports text, Camera/Gallery photo, and GPS Location pin ('+' button). Long-press any message to delete it. Ticks: Single = Sent, Double Grey = Delivered, Double Blue = Read.
+   - Voice Calls (/call/[conversationId]): Encrypted WebRTC audio with Mute & Speaker controls; unanswered outgoing calls automatically end after 60 seconds and record as Missed Calls. Missed calls notify once upon internet reconnection.
 
 INSTRUCTION RULES:
-- If user asks about lost wallet/cards/phone/IDs: Give urgent, prioritized security actions first (blocking cards/SIM/CEIR, filing police NCR report) before app reporting steps.
-- If user mentions ransom, upfront payment, courier fees, or scams: Warn them strongly NEVER to pay advance money or share OTPs/passwords.
-- If user has technical issues (calls, notifications, QR scan, chat ticks): Explain the exact technical remedy clearly.
-- Keep responses friendly, structured with bullet points, concise, and focused on resolution.
+- When a user asks "how do I..." or "where do I..." (e.g. "how to track my complaint"), give the EXACT FindMyThing navigation path from above (e.g., Profile Icon / Menu ≡ -> Account Details -> My Complaints -> Active / Closed tabs).
+- If user asks about lost wallet/cards/phone/IDs: give urgent real-world safety actions (block cards/SIM/CEIR IMEI, police NCR) followed by exact FindMyThing steps ("I Lost Something").
+- If user mentions ransom, upfront courier/reward money: strongly warn NEVER to pay upfront fees.
+- Keep responses concise, structured with numbered/bulleted steps, and 100% accurate to FindMyThing.
 
 User Question: "${message}"
 ${history && history.length ? 'Recent Context:\n' + JSON.stringify(history.slice(-4)) : ''}
@@ -1648,15 +1785,38 @@ app.post('/api/calls/:id/reject', authenticateToken, async (req: any, res: any) 
 app.post('/api/calls/:id/end', authenticateToken, async (req: any, res: any) => {
     try {
         const { id } = req.params;
-        const call = await prisma.callRequest.findUnique({ where: { id } });
+        const call = await prisma.callRequest.findUnique({
+            where: { id },
+            include: { initiator: { select: { id: true, name: true } } },
+        });
         if (!call) return res.status(404).json({ error: 'Call not found' });
+        const wasPending = call.status === 'PENDING';
         await prisma.callRequest.update({
             where: { id },
-            data: { status: 'ENDED', endedAt: new Date() }
+            data: { status: wasPending ? 'MISSED' : 'ENDED', endedAt: new Date() }
         });
         pendingCallIceMap.delete(call.conversationId);
         const peerId = call.initiatorId === req.user.id ? call.recipientId : call.initiatorId;
         wsBroadcastToUser(peerId, { type: 'CALL_ENDED', conversationId: call.conversationId });
+        if (wasPending && call.recipientId !== req.user.id) {
+            const cName = call.initiator?.name || 'Someone';
+            await prisma.notification.create({
+                data: {
+                    userId: call.recipientId,
+                    title: `Missed call from ${cName}`,
+                    message: `You missed a call from ${cName}. Tap to chat or call back.`,
+                    type: 'MISSED_CALL',
+                    payload: JSON.stringify({
+                        conversationId: call.conversationId,
+                        senderId: call.initiatorId,
+                        senderName: cName,
+                        callRequestId: call.id,
+                        missedAlerted: false,
+                        url: '/calls',
+                    }),
+                },
+            }).catch(() => {});
+        }
         try {
             const peerUser = await prisma.user.findUnique({ where: { id: peerId } });
             if (peerUser) {
@@ -1668,6 +1828,88 @@ app.post('/api/calls/:id/end', authenticateToken, async (req: any, res: any) => 
             }
         } catch {}
         res.json({ success: true });
+    } catch (e: any) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+// Call History for current user
+app.get('/api/calls/history', authenticateToken, async (req: any, res: any) => {
+    try {
+        const userId = req.user.id;
+        const calls = await prisma.callRequest.findMany({
+            where: { OR: [{ initiatorId: userId }, { recipientId: userId }] },
+            orderBy: { createdAt: 'desc' },
+            take: 80,
+            include: {
+                initiator: { select: { id: true, name: true } },
+                recipient: { select: { id: true, name: true } },
+            },
+        });
+
+        const formatted = calls.map((c: any) => {
+            const isOutgoing = c.initiatorId === userId;
+            const other = isOutgoing ? c.recipient : c.initiator;
+            const durationSeconds = c.endedAt && c.createdAt && c.status === 'ENDED'
+                ? Math.max(0, Math.round((new Date(c.endedAt).getTime() - new Date(c.createdAt).getTime()) / 1000))
+                : 0;
+            return {
+                id: c.id,
+                conversationId: c.conversationId,
+                status: c.status,
+                direction: isOutgoing ? 'outgoing' : 'incoming',
+                otherUserId: other?.id || (isOutgoing ? c.recipientId : c.initiatorId),
+                otherName: other?.name || 'User',
+                createdAt: c.createdAt,
+                endedAt: c.endedAt,
+                durationSeconds,
+            };
+        });
+        res.json(formatted);
+    } catch (e: any) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+// Unseen missed call notifications delivered strictly once when reconnecting to internet
+app.get('/api/calls/missed-unseen', authenticateToken, async (req: any, res: any) => {
+    try {
+        const userId = req.user.id;
+        const since = new Date(Date.now() - 48 * 60 * 60 * 1000);
+        const notifs = await prisma.notification.findMany({
+            where: {
+                userId,
+                type: 'MISSED_CALL',
+                createdAt: { gte: since },
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 10,
+        });
+
+        const unseen: any[] = [];
+        for (const n of notifs) {
+            try {
+                const payload = n.payload ? JSON.parse(n.payload) : {};
+                if (payload.missedAlerted === false) {
+                    unseen.push({
+                        notificationId: n.id,
+                        title: n.title,
+                        message: n.message,
+                        conversationId: payload.conversationId,
+                        senderId: payload.senderId,
+                        senderName: payload.senderName || 'Someone',
+                        callRequestId: payload.callRequestId,
+                        createdAt: n.createdAt,
+                    });
+                    await prisma.notification.update({
+                        where: { id: n.id },
+                        data: { payload: JSON.stringify({ ...payload, missedAlerted: true }) },
+                    });
+                }
+            } catch {}
+        }
+
+        res.json({ missedCalls: unseen });
     } catch (e: any) {
         res.status(500).json({ error: e.message });
     }
@@ -4015,12 +4257,15 @@ app.post('/api/conversations', authenticateToken, async (req: any, res: any) => 
     } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
 
-// Get all conversations for me (grouped 1-per-user)
+// Get all conversations for me (grouped 1-per-user, only active threads with messages)
 app.get('/api/conversations', authenticateToken, async (req: any, res: any) => {
     try {
         const userId = req.user.id;
         const conversations = await prisma.conversation.findMany({
-            where: { OR: [{ initiatorId: userId }, { recipientId: userId }] },
+            where: {
+                OR: [{ initiatorId: userId }, { recipientId: userId }],
+                messages: { some: {} },
+            },
             include: {
                 initiator: { select: { id: true, name: true } },
                 recipient: { select: { id: true, name: true } },
@@ -4116,6 +4361,64 @@ app.post('/api/conversations/:id/messages', authenticateToken, async (req: any, 
 
         res.json(message);
     } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+// Delete a conversation (clears all messages between the participants while retaining call history records)
+app.delete('/api/conversations/:id', authenticateToken, async (req: any, res: any) => {
+    try {
+        const userId = req.user.id;
+        const { id } = req.params;
+        const conv = await prisma.conversation.findFirst({
+            where: { id, OR: [{ initiatorId: userId }, { recipientId: userId }] },
+        });
+        if (!conv) return res.status(404).json({ error: 'Conversation not found' });
+
+        const otherUserId = conv.initiatorId === userId ? conv.recipientId : conv.initiatorId;
+        const siblingConvs = await prisma.conversation.findMany({
+            where: {
+                OR: [
+                    { initiatorId: userId, recipientId: otherUserId },
+                    { initiatorId: otherUserId, recipientId: userId },
+                ],
+            },
+            select: { id: true },
+        });
+        const convIds = siblingConvs.map(c => c.id);
+        await prisma.message.deleteMany({ where: { conversationId: { in: convIds } } });
+        res.json({ success: true });
+    } catch (e: any) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+// Delete a single message on long-press
+app.delete('/api/messages/:id', authenticateToken, async (req: any, res: any) => {
+    try {
+        const userId = req.user.id;
+        const { id } = req.params;
+        const msg = await prisma.message.findUnique({
+            where: { id },
+            include: { conversation: true },
+        });
+        if (!msg) return res.status(404).json({ error: 'Message not found' });
+
+        const conv = msg.conversation;
+        const isParticipant = conv && (conv.initiatorId === userId || conv.recipientId === userId);
+        if (!isParticipant) {
+            return res.status(403).json({ error: 'Not authorized to delete this message' });
+        }
+
+        await prisma.message.delete({ where: { id } });
+        const otherUserId = conv.initiatorId === userId ? conv.recipientId : conv.initiatorId;
+        wsBroadcastToUser(otherUserId, {
+            type: 'MESSAGE_DELETED',
+            conversationId: msg.conversationId,
+            messageId: id,
+        });
+        res.json({ success: true, messageId: id });
+    } catch (e: any) {
+        res.status(500).json({ error: e.message });
+    }
 });
 
 // Start server after all routes are registered

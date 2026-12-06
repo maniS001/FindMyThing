@@ -188,19 +188,29 @@ function RootLayoutContent() {
       return;
     }
     callNotificationBridge.saveAuthContext(API_URL, authToken);
+    if (Platform.OS !== 'web') {
+      callNotificationBridge.setAppInForeground(AppState.currentState === 'active');
+    }
     chatService.connect();
     syncPushTokenAndLocation(authToken);
 
     let sub: any = null;
     if (Platform.OS !== 'web') {
       sub = AppState.addEventListener('change', (state) => {
-        if (state === 'active') {
+        const isActive = state === 'active';
+        callNotificationBridge.setAppInForeground(isActive);
+        if (isActive) {
           chatService.connect();
           syncPushTokenAndLocation(authToken);
         }
       });
     }
-    return () => sub?.remove?.();
+    return () => {
+      if (Platform.OS !== 'web') {
+        callNotificationBridge.setAppInForeground(false);
+      }
+      sub?.remove?.();
+    };
   }, [authToken, authLoading, syncPushTokenAndLocation]);
 
   // Global message & alert notification listener via WebSocket
@@ -256,13 +266,41 @@ function RootLayoutContent() {
       );
     };
 
+    const checkMissedCallsOnReconnect = async () => {
+      if (!authToken) return;
+      try {
+        const res = await fetch(`${API_URL}/calls/missed-unseen`, {
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        const list = Array.isArray(data?.missedCalls) ? data.missedCalls : [];
+        for (const mc of list) {
+          await showLocalOrBrowserNotification(
+            mc.title || `Missed call from ${mc.senderName || 'Someone'}`,
+            mc.message || 'Tap to view call history and call or message back.',
+            { url: '/calls', type: 'MISSED_CALL', conversationId: mc.conversationId, callRequestId: mc.callRequestId }
+          );
+        }
+      } catch {}
+    };
+
+    const handleWsAuthOk = () => {
+      checkMissedCallsOnReconnect();
+    };
+
     chatService.on('CHAT_MESSAGE', handleIncomingMessage);
     chatService.on('NEW_NOTIFICATION', handleNewNotification);
+    chatService.on('AUTH_OK', handleWsAuthOk);
+    if (authToken) {
+      checkMissedCallsOnReconnect();
+    }
     return () => {
       chatService.off('CHAT_MESSAGE', handleIncomingMessage);
       chatService.off('NEW_NOTIFICATION', handleNewNotification);
+      chatService.off('AUTH_OK', handleWsAuthOk);
     };
-  }, [pathname, user?.id, router]);
+  }, [pathname, user?.id, authToken, router]);
 
   // Register push notifications & notification listeners once on mount
   useEffect(() => {
@@ -336,6 +374,7 @@ function RootLayoutContent() {
               <Stack.Screen name="notifications" options={{ headerShown: false }} />
               <Stack.Screen name="chat/index" options={{ headerShown: false }} />
               <Stack.Screen name="chat/[conversationId]" options={{ headerShown: false }} />
+              <Stack.Screen name="calls" />
               <Stack.Screen name="call/[conversationId]" options={{ headerShown: false }} />
             </Stack>
             <ActiveCallBanner />

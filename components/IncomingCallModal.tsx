@@ -40,6 +40,13 @@ export default function IncomingCallModal() {
             if (!res.ok) return;
             const data = await res.json();
             if (data?.call?.conversationId) {
+                const callUrl = `/call/${data.call.conversationId}?otherName=${encodeURIComponent(data.call.senderName || 'User')}&isInitiator=false&callRequestId=${encodeURIComponent(data.call.callRequestId || '')}`;
+                callNotificationBridge.setPendingIncomingCall(
+                    data.call.senderName || 'User',
+                    data.call.conversationId,
+                    data.call.callRequestId || '',
+                    callUrl
+                );
                 setIncoming((curr) => {
                     if (curr && curr.callRequestId === data.call.callRequestId) return curr;
                     soundEffects.startRingtone();
@@ -63,15 +70,25 @@ export default function IncomingCallModal() {
             if (activeCallRef.current && (activeCallRef.current.status === 'active' || activeCallRef.current.status === 'connecting')) {
                 return;
             }
-            setIncoming(payload);
-            soundEffects.startRingtone();
+            const callUrl = `/call/${payload.conversationId}?otherName=${encodeURIComponent(payload.senderName || 'User')}&isInitiator=false&callRequestId=${encodeURIComponent(payload.callRequestId || '')}`;
+            callNotificationBridge.setPendingIncomingCall(
+                payload.senderName || 'User',
+                payload.conversationId || '',
+                payload.callRequestId || '',
+                callUrl
+            );
+            setIncoming((curr) => {
+                if (curr && curr.callRequestId && curr.callRequestId === payload.callRequestId) return curr;
+                soundEffects.startRingtone();
+                return payload;
+            });
         };
 
         const handleCallerCancel = (payload: WSPayload) => {
             setIncoming(curr => {
                 if (curr && curr.conversationId === payload.conversationId) {
                     soundEffects.stopRingtone();
-                    callNotificationBridge.dismissIncomingCall();
+                    callNotificationBridge.clearPendingIncomingCall();
                     return null;
                 }
                 return curr;
@@ -90,6 +107,9 @@ export default function IncomingCallModal() {
             sub = AppState.addEventListener('change', (state) => {
                 if (state === 'active') {
                     checkPendingCalls();
+                } else {
+                    // Stop JS ringtone cleanly when backgrounding so native notification handles ringing with no duplicate sound
+                    soundEffects.stopRingtone();
                 }
             });
         }
@@ -139,7 +159,7 @@ export default function IncomingCallModal() {
     const decline = useCallback(async () => {
         if (!incoming) return;
         soundEffects.stopRingtone();
-        callNotificationBridge.dismissIncomingCall();
+        callNotificationBridge.clearPendingIncomingCall();
         chatService.rejectCall(incoming.conversationId!);
         if (incoming.callRequestId) {
             try {

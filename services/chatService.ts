@@ -11,6 +11,7 @@ export type WSMessageType =
     | 'MESSAGE_DELIVERED'
     | 'MESSAGE_READ'
     | 'MESSAGES_READ'
+    | 'MESSAGE_DELETED'
     | 'NEW_NOTIFICATION'
     | 'CALL_OFFER'
     | 'CALL_OFFER_ACK'

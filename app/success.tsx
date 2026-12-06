@@ -113,7 +113,7 @@ export default function Success() {
             const allComplaints = await getComplaints();
             const myOpenComplaints = allComplaints.filter(c =>
                 c.userId === user?.id &&
-                (c.status === 'OPEN' || !c.status)
+                (c.status === 'OPEN' || c.status === 'NOTIFIED' || !c.status)
             );
             setUserComplaints(myOpenComplaints);
         } catch (error) {
@@ -193,6 +193,13 @@ export default function Success() {
     const handleConfirmRecovery = async () => {
         if (!params.itemId) return;
 
+        // If user has active/notified complaints, ask them to close the matching complaint FIRST
+        // so the item is not prematurely tagged as CLAIMED while the complaint remains open.
+        if (userComplaints.length > 0) {
+            setShowComplaintModal(true);
+            return;
+        }
+
         setUpdating(true);
         try {
             if (user?.id) {
@@ -200,14 +207,9 @@ export default function Success() {
             } else {
                 await updateItemStatus(params.itemId, 'CLAIMED');
             }
-
-            if (userComplaints.length > 0) {
-                setShowComplaintModal(true);
-            } else {
-                showAlert('Great!', 'We are happy you found your item. The item status has been updated.', [
-                    { text: 'OK', onPress: () => router.push('/') }
-                ]);
-            }
+            showAlert('Great!', 'We are happy you found your item. The item status has been updated.', [
+                { text: 'OK', onPress: () => router.push('/') }
+            ]);
         } catch (error) {
             showAlert('Error', 'Failed to update item status. Please try again.');
         } finally {
@@ -221,13 +223,35 @@ export default function Success() {
             return;
         }
 
+        setUpdating(true);
         try {
-            await updateComplaintStatus(selectedComplaintId, 'RESOLVED', 'Item recovered via FindMyThing');
+            if (token) {
+                await fetch(`${API_URL}/complaints/${selectedComplaintId}/resolve`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Authorization: `Bearer ${token}`,
+                    },
+                    body: JSON.stringify({ rating: 5, comment: 'Item recovered via FindMyThing' }),
+                }).catch(() => {});
+            } else {
+                await updateComplaintStatus(selectedComplaintId, 'RESOLVED', 'Item recovered via FindMyThing');
+            }
+            if (params.itemId) {
+                if (user?.id) {
+                    await claimItem(params.itemId, user.id).catch(() => {});
+                } else {
+                    await updateItemStatus(params.itemId, 'CLAIMED').catch(() => {});
+                }
+            }
+            setShowComplaintModal(false);
             showAlert('Success', 'Item marked as recovered and complaint closed!', [
                 { text: 'OK', onPress: () => router.push('/') }
             ]);
         } catch (error) {
             showAlert('Error', 'Failed to close complaint.');
+        } finally {
+            setUpdating(false);
         }
     };
 

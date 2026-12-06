@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import {
     View, Text, TextInput, TouchableOpacity, FlatList, Image, Modal, Linking,
-    StyleSheet, KeyboardAvoidingView, Platform, ActivityIndicator, Keyboard
+    StyleSheet, KeyboardAvoidingView, Platform, ActivityIndicator, Keyboard, Alert, BackHandler
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -69,6 +69,28 @@ export default function ChatScreen() {
     const [previewImageUri, setPreviewImageUri] = useState<string | null>(null);
     const flatListRef = useRef<FlatList>(null);
     const inputRef = useRef<TextInput>(null);
+    const hasInitialScrolledRef = useRef(false);
+    const callLockRef = useRef(false);
+
+    const handleGoBack = useCallback(() => {
+        if (router.canGoBack()) {
+            router.back();
+        } else {
+            router.replace('/');
+        }
+    }, [router]);
+
+    useEffect(() => {
+        if (Platform.OS === 'web') return;
+        const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+            if (!router.canGoBack()) {
+                router.replace('/');
+                return true;
+            }
+            return false;
+        });
+        return () => sub.remove();
+    }, [router]);
 
     // Native keyboard listener (iOS & Android)
     useEffect(() => {
@@ -128,6 +150,9 @@ export default function ChatScreen() {
                         delivered: m.read || true
                     })));
                     chatService.sendReadReceipt(conversationId);
+                    setTimeout(() => {
+                        flatListRef.current?.scrollToEnd({ animated: false });
+                    }, 80);
                 }
             })
             .finally(() => setLoading(false));
@@ -175,17 +200,24 @@ export default function ChatScreen() {
         ));
     }, [conversationId, user?.id]);
 
+    const handleMessageDeleted = useCallback((payload: WSPayload) => {
+        if (payload.conversationId !== conversationId || !payload.messageId) return;
+        setMessages(prev => prev.filter(m => m.id !== payload.messageId));
+    }, [conversationId]);
+
     useEffect(() => {
         chatService.on('CHAT_MESSAGE', handleIncoming);
         chatService.on('MESSAGE_DELIVERED', handleDelivered);
         chatService.on('MESSAGES_READ', handleRead);
+        chatService.on('MESSAGE_DELETED', handleMessageDeleted);
 
         return () => {
             chatService.off('CHAT_MESSAGE', handleIncoming);
             chatService.off('MESSAGE_DELIVERED', handleDelivered);
             chatService.off('MESSAGES_READ', handleRead);
+            chatService.off('MESSAGE_DELETED', handleMessageDeleted);
         };
-    }, [handleIncoming, handleDelivered, handleRead]);
+    }, [handleIncoming, handleDelivered, handleRead, handleMessageDeleted]);
 
     const sendViaRest = useCallback(async (content: string, tempId: string) => {
         if (!token) {
@@ -318,11 +350,49 @@ export default function ChatScreen() {
     };
 
     const startCall = () => {
+        if (callLockRef.current) return;
+        callLockRef.current = true;
         soundEffects.startRingback();
         (router as any).push({
             pathname: '/call/[conversationId]',
             params: { conversationId, otherName, isInitiator: 'true' }
         });
+        setTimeout(() => { callLockRef.current = false; }, 1000);
+    };
+
+    const deleteMessage = async (msgId: string) => {
+        if (msgId.startsWith('pending-')) {
+            setMessages(prev => prev.filter(m => m.id !== msgId));
+            return;
+        }
+        if (!token) return;
+        try {
+            const res = await fetch(`${API_URL}/messages/${msgId}`, {
+                method: 'DELETE',
+                headers: { Authorization: `Bearer ${token}` },
+            });
+            if (!res.ok) throw new Error('Failed to delete message');
+            setMessages(prev => prev.filter(m => m.id !== msgId));
+        } catch (err: any) {
+            showAlert('Error', err?.message || 'Could not delete message.');
+        }
+    };
+
+    const confirmDeleteMessage = (item: Message) => {
+        if (Platform.OS === 'web') {
+            if (typeof window !== 'undefined' && window.confirm('Delete this message?')) {
+                deleteMessage(item.id);
+            }
+            return;
+        }
+        Alert.alert(
+            'Delete Message',
+            'Delete this message from the conversation?',
+            [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Delete', style: 'destructive', onPress: () => deleteMessage(item.id) },
+            ]
+        );
     };
 
     const renderMessage = ({ item, index }: { item: Message; index: number }) => {
@@ -347,12 +417,17 @@ export default function ChatScreen() {
 
                 {/* Message Bubble */}
                 <View style={[styles.msgRow, isMine ? styles.msgRowRight : styles.msgRowLeft]}>
-                    <View style={[
-                        styles.bubble,
-                        isMine
-                            ? { backgroundColor: colors.primary }
-                            : { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1 }
-                    ]}>
+                    <TouchableOpacity
+                        activeOpacity={0.9}
+                        onLongPress={() => confirmDeleteMessage(item)}
+                        delayLongPress={350}
+                        style={[
+                            styles.bubble,
+                            isMine
+                                ? { backgroundColor: colors.primary }
+                                : { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1 }
+                        ]}
+                    >
                         {parsed.kind === 'image' ? (
                             <View style={styles.attachmentContent}>
                                 <TouchableOpacity activeOpacity={0.85} onPress={() => setPreviewImageUri(parsed.uri)}>
@@ -419,7 +494,7 @@ export default function ChatScreen() {
                                 </View>
                             )}
                         </View>
-                    </View>
+                    </TouchableOpacity>
                 </View>
             </View>
         );
@@ -432,7 +507,7 @@ export default function ChatScreen() {
         >
             {/* Header */}
             <View style={[styles.header, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
-                <TouchableOpacity onPress={() => router.back()} style={styles.headerBtn}>
+                <TouchableOpacity onPress={handleGoBack} style={styles.headerBtn}>
                     <ArrowLeft size={22} color={colors.text} />
                 </TouchableOpacity>
                 <View style={styles.headerAvatar}>
@@ -455,7 +530,17 @@ export default function ChatScreen() {
                     keyExtractor={m => m.id}
                     renderItem={renderMessage}
                     contentContainerStyle={styles.list}
-                    onLayout={() => flatListRef.current?.scrollToEnd({ animated: false })}
+                    onContentSizeChange={() => {
+                        if (messages.length > 0 && !hasInitialScrolledRef.current) {
+                            hasInitialScrolledRef.current = true;
+                            flatListRef.current?.scrollToEnd({ animated: false });
+                        }
+                    }}
+                    onLayout={() => {
+                        if (messages.length > 0) {
+                            flatListRef.current?.scrollToEnd({ animated: false });
+                        }
+                    }}
                     ListEmptyComponent={
                         <View style={styles.emptyContainer}>
                             <Text style={[styles.emptyText, { color: colors.textSecondary }]}>

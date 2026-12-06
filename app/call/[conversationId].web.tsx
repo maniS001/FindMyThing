@@ -376,6 +376,17 @@ export default function CallScreenWeb() {
         navigateOutOfCall(800);
     }, [conversationId, updateCall, navigateOutOfCall]);
 
+    useEffect(() => {
+        if (!initiator || (callState !== 'connecting' && callState !== 'ringing')) return;
+        const timeout = setTimeout(() => {
+            if (!isExplicitlyEnded.current && callStateRef.current !== 'active') {
+                console.log('[Call Web] 60s ring timeout reached without answer; ending call');
+                handleEndCall();
+            }
+        }, 60000);
+        return () => clearTimeout(timeout);
+    }, [initiator, callState, handleEndCall]);
+
     const handleRejectCall = useCallback(async () => {
         isExplicitlyEnded.current = true;
         soundEffects.stopAll();

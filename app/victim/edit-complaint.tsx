@@ -6,6 +6,7 @@ import Button from '../../components/Button';
 import CategoryPicker from '../../components/CategoryPicker';
 import LocationPicker from '../../components/LocationPicker';
 import DatePicker from '../../components/DatePicker';
+import TimePicker from '../../components/TimePicker';
 import CustomImagePicker from '../../components/ImagePicker';
 import ContactPhoneCard from '../../components/ContactPhoneCard';
 import Input from '../../components/Input';
@@ -14,6 +15,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { API_URL } from '../../constants/api';
 import { getComplaintById, updateComplaint } from '../../store';
 import { showAlert } from '../../utils/alert';
+import { combineDateAndTime, splitDateAndTime } from '../../utils/dateTimeHelpers';
 
 export default function EditComplaint() {
     const router = useRouter();
@@ -65,6 +67,7 @@ export default function EditComplaint() {
         imageUris: [] as string[],
     });
     const [date, setDate] = useState(new Date());
+    const [lostTime, setLostTime] = useState('');
     const [pickerVisible, setPickerVisible] = useState(false);
     const [locationCoords, setLocationCoords] = useState<{lat: number, lon: number} | null>(null);
 
@@ -120,7 +123,9 @@ export default function EditComplaint() {
                 });
                 setContactInfo(data.contactInfo || '');
                 setExposePhoneNumber(Boolean(data.contactInfo?.trim()));
-                setDate(new Date(data.date));
+                const parsedDT = splitDateAndTime(data.date);
+                setDate(parsedDT.date);
+                setLostTime(parsedDT.time);
                 if (typeof data.latitude === 'number' && typeof data.longitude === 'number') {
                     setLocationCoords({ lat: data.latitude, lon: data.longitude });
                 }
@@ -202,7 +207,7 @@ export default function EditComplaint() {
                 name: form.name,
                 category: form.category,
                 location: form.location,
-                date: date.toISOString().split('T')[0],
+                date: combineDateAndTime(date, lostTime),
                 description: form.description,
                 contactInfo: contactInfo.trim() || undefined,
                 exposePhoneNumber: Boolean(contactInfo.trim()),
@@ -283,6 +288,12 @@ export default function EditComplaint() {
                             onChange={setDate}
                         />
 
+                        <TimePicker
+                            label="Time Lost (Optional)"
+                            value={lostTime}
+                            onChange={setLostTime}
+                        />
+
                         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 4 }}>
                             <Text style={{ fontSize: 14, fontWeight: '600', color: colors.text, flex: 1 }}>Description</Text>
                             <TouchableOpacity onPress={handleAutoGenerate} disabled={isGeneratingDesc} style={{ backgroundColor: colors.primary + '20', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -318,8 +329,8 @@ export default function EditComplaint() {
                             <View style={styles.sectionHeader}>
                                 <Text style={{ fontSize: 18 }}>📢</Text>
                                 <View style={{ marginLeft: 10, flex: 1 }}>
-                                    <Text style={[styles.heading, { color: colors.text, marginBottom: 0 }]}>Who to Notify</Text>
-                                    <Text style={[styles.heading, { color: colors.textSecondary, marginBottom: 0 }]}>
+                                    <Text style={[styles.sectionTitle, { color: colors.text }]}>Who to Notify</Text>
+                                    <Text style={[styles.sectionDesc, { color: colors.textSecondary }]}>
                                         Choose who gets an alert about this item
                                     </Text>
                                 </View>
@@ -332,7 +343,7 @@ export default function EditComplaint() {
                                     onPress={() => setNotificationType('RADIUS')}
                                 >
                                     <Text style={{ fontSize: 18 }}>📍</Text>
-                                    <Text style={[styles.notifyTypeTxt, { color: notificationType === 'RADIUS' ? colors.primary : colors.text }]}>Nearby</Text>
+                                    <Text style={[styles.notifyTypeTxt, { color: notificationType === 'RADIUS' ? colors.primary : colors.text }]} numberOfLines={1} adjustsFontSizeToFit>Nearby</Text>
                                 </TouchableOpacity>
 
                                 {comms.length > 0 && (
@@ -341,7 +352,7 @@ export default function EditComplaint() {
                                         onPress={() => setNotificationType('COMMUNITY')}
                                     >
                                         <Text style={{ fontSize: 18 }}>👥</Text>
-                                        <Text style={[styles.notifyTypeTxt, { color: notificationType === 'COMMUNITY' ? colors.primary : colors.text }]}>Community</Text>
+                                        <Text style={[styles.notifyTypeTxt, { color: notificationType === 'COMMUNITY' ? colors.primary : colors.text }]} numberOfLines={1} adjustsFontSizeToFit>Community</Text>
                                     </TouchableOpacity>
                                 )}
 
@@ -351,7 +362,7 @@ export default function EditComplaint() {
                                         onPress={() => setNotificationType('ORGANIZATION')}
                                     >
                                         <Text style={{ fontSize: 18 }}>🏢</Text>
-                                        <Text style={[styles.notifyTypeTxt, { color: notificationType === 'ORGANIZATION' ? colors.primary : colors.text }]}>Organization</Text>
+                                        <Text style={[styles.notifyTypeTxt, { color: notificationType === 'ORGANIZATION' ? colors.primary : colors.text }]} numberOfLines={1} adjustsFontSizeToFit>Organization</Text>
                                     </TouchableOpacity>
                                 )}
                             </View>
@@ -448,25 +459,38 @@ const styles = StyleSheet.create({
     },
     sectionHeader: {
         flexDirection: 'row',
-        alignItems: 'center',
-        marginBottom: 16,
+        alignItems: 'flex-start',
+        marginBottom: 14,
+    },
+    sectionTitle: {
+        fontSize: 16,
+        fontWeight: '700',
+    },
+    sectionDesc: {
+        fontSize: 12,
+        marginTop: 2,
+        lineHeight: 16,
     },
     notifyTypeRow: {
         flexDirection: 'row',
         gap: 8,
         marginBottom: 16,
+        flexWrap: 'wrap',
     },
     notifyTypeBtn: {
         flex: 1,
+        minWidth: 92,
         alignItems: 'center',
-        padding: 12,
+        paddingHorizontal: 8,
+        paddingVertical: 11,
         borderRadius: 12,
         borderWidth: 1.5,
         gap: 4,
     },
     notifyTypeTxt: {
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: '600',
+        textAlign: 'center',
     },
     selectItem: {
         flexDirection: 'row',
