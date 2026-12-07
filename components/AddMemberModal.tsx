@@ -278,7 +278,7 @@ export default function AddMemberModal({
 
                                     <View style={styles.phoneInputContainer}>
                                         <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Manual Entry</Text>
-                                        <View style={[styles.phoneRow, { backgroundColor: colors.background, borderColor: colors.inputBorder, borderWidth: 1.5 }]}>
+                                        <View style={[styles.phoneRow, { backgroundColor: colors.background, borderColor: colors.border }]}>
                                             <TouchableOpacity style={styles.countryPickerButton} onPress={() => setShowCountryPicker(true)}>
                                                 <Text style={[styles.countryCodeText, { color: colors.text }]}>{selectedCountry.flag} {selectedCountry.code}</Text>
                                                 <ChevronDown size={16} color={colors.textSecondary} style={{ marginLeft: 6 }} />

@@ -8,7 +8,8 @@ import { wakeUpServer } from '../utils/serverWakeUp';
 
 export default function LandingScreen() {
     const router = useRouter();
-    const { colors } = useTheme();
+    const { theme, colors } = useTheme();
+    const homeBackground = theme === 'light' ? '#FFFFFF' : colors.background;
 
     const [isNavigating, setIsNavigating] = useState(false);
 
@@ -26,7 +27,7 @@ export default function LandingScreen() {
     };
 
     return (
-        <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+        <SafeAreaView style={[styles.container, { backgroundColor: homeBackground }]}>
             <ScrollView
                 contentContainerStyle={styles.scrollContent}
                 showsVerticalScrollIndicator={false}

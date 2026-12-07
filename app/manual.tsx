@@ -254,7 +254,7 @@ export default function ManualScreen() {
 
             <ScrollView contentContainerStyle={styles.content}>
                 {/* Search Bar */}
-                <View style={[styles.searchBar, { backgroundColor: colors.surface, borderColor: colors.inputBorder, borderWidth: theme === 'light' ? 1.5 : 1 }]}>
+                <View style={[styles.searchBar, { backgroundColor: colors.surface, borderColor: colors.border }]}>
                     <Search size={18} color={colors.textSecondary} />
                     <AppTextInput
                         style={[styles.searchInput, { color: colors.text }]}

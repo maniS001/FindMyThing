@@ -33,6 +33,22 @@ const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
 // Map userId -> Set of active WebSocket clients (supports multiple tabs / mobile reconnection)
 const wsClients = new Map<string, Set<WebSocket>>();
 
+// Track which conversation each open WebSocket is currently viewing (to suppress duplicate push alerts for the active chat)
+const wsActiveChatMap = new Map<WebSocket, { userId: string; conversationId: string | null; otherUserId: string | null }>();
+
+const isUserActivelyViewingChat = (userId: string, conversationId?: string | null, senderId?: string | null): boolean => {
+    const clients = wsClients.get(userId);
+    if (!clients) return false;
+    for (const client of clients) {
+        if (client.readyState !== WebSocket.OPEN) continue;
+        const active = wsActiveChatMap.get(client);
+        if (!active || !active.conversationId) continue;
+        if (conversationId && active.conversationId === conversationId) return true;
+        if (senderId && active.otherUserId && active.otherUserId === senderId) return true;
+    }
+    return false;
+};
+
 // In-memory ICE candidate buffer per conversation/call so offline receivers answering via push get ICE candidates
 const pendingCallIceMap = new Map<string, any[]>();
 
@@ -82,6 +98,25 @@ wss.on('connection', (ws) => {
 
             if (!authenticatedUserId) {
                 ws.send(JSON.stringify({ type: 'ERROR', error: 'Not authenticated' }));
+                return;
+            }
+
+            if (msg.type === 'ACTIVE_CHAT') {
+                const activeConv = typeof msg.conversationId === 'string' && msg.conversationId.trim()
+                    ? msg.conversationId.trim()
+                    : null;
+                const activeOther = typeof msg.targetUserId === 'string' && msg.targetUserId.trim()
+                    ? msg.targetUserId.trim()
+                    : null;
+                if (activeConv) {
+                    wsActiveChatMap.set(ws, {
+                        userId: authenticatedUserId,
+                        conversationId: activeConv,
+                        otherUserId: activeOther,
+                    });
+                } else {
+                    wsActiveChatMap.delete(ws);
+                }
                 return;
             }
 
@@ -145,7 +180,8 @@ wss.on('connection', (ws) => {
                 // Send to receiver (flagged mutedChat when recipient muted this sender)
                 wsBroadcastToUser(otherUserId, { ...payload, mutedChat: recipientMute.muteChat });
 
-                if (!recipientMute.muteChat) {
+                const viewingThisChat = isUserActivelyViewingChat(otherUserId, conversationId, authenticatedUserId);
+                if (!recipientMute.muteChat && !viewingThisChat) {
                     const notifPreview = summarizeChatMessageContent(content, 80);
                     const pushPreview = summarizeChatMessageContent(content, 100);
 
@@ -479,6 +515,7 @@ wss.on('connection', (ws) => {
     });
 
     ws.on('close', () => {
+        wsActiveChatMap.delete(ws);
         if (authenticatedUserId && wsClients.has(authenticatedUserId)) {
             const set = wsClients.get(authenticatedUserId)!;
             set.delete(ws);
@@ -4927,22 +4964,52 @@ app.post('/api/conversations', authenticateToken, async (req: any, res: any) => 
     } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
 
-// Get all conversations for me (grouped 1-per-user, only active threads with messages)
+// Get all conversations for me (grouped 1-per-user, only active threads with messages, optional ?q= search)
 app.get('/api/conversations', authenticateToken, async (req: any, res: any) => {
     try {
         const userId = req.user.id;
+        const searchQ = typeof req.query?.q === 'string' ? req.query.q.trim() : '';
         const conversations = await prisma.conversation.findMany({
             where: {
                 OR: [{ initiatorId: userId }, { recipientId: userId }],
-                messages: { some: {} },
+                messages: searchQ
+                    ? { some: {} }
+                    : { some: {} },
             },
             include: {
                 initiator: { select: { id: true, name: true, publicId: true, showNameToOthers: true } },
                 recipient: { select: { id: true, name: true, publicId: true, showNameToOthers: true } },
-                messages: { orderBy: { createdAt: 'desc' }, take: 1 },
+                messages: searchQ
+                    ? {
+                        where: { content: { contains: searchQ, mode: 'insensitive' } },
+                        orderBy: { createdAt: 'desc' },
+                        take: 1,
+                    }
+                    : { orderBy: { createdAt: 'desc' }, take: 1 },
             },
             orderBy: { updatedAt: 'desc' }
         });
+
+        // If searching by user name/publicId when no specific message content matched, also include latest message preview
+        let latestPreviewMap = new Map<string, any[]>();
+        if (searchQ) {
+            const lowerQ = searchQ.toLowerCase();
+            const convIdsNeedingLatest = conversations
+                .filter((c: any) => {
+                    const other = c.initiatorId === userId ? c.recipient : c.initiator;
+                    const visible = getVisibleUserName(other, '').toLowerCase();
+                    return (!c.messages || c.messages.length === 0) && visible.includes(lowerQ);
+                })
+                .map((c: any) => c.id);
+            if (convIdsNeedingLatest.length > 0) {
+                const latestConvs = await prisma.conversation.findMany({
+                    where: { id: { in: convIdsNeedingLatest } },
+                    include: { messages: { orderBy: { createdAt: 'desc' }, take: 1 } },
+                });
+                latestPreviewMap = new Map(latestConvs.map((c: any) => [c.id, c.messages]));
+            }
+        }
+
         const [mutes, blocks] = await Promise.all([
             prisma.userMute.findMany({ where: { muterId: userId } }),
             prisma.blockedUser.findMany({ where: { OR: [{ blockerId: userId }, { blockedId: userId }] } }),
@@ -4954,9 +5021,23 @@ app.get('/api/conversations', authenticateToken, async (req: any, res: any) => {
         const byOtherUser = new Map<string, any>();
         for (const c of conversations) {
             const otherId = c.initiatorId === userId ? c.recipientId : c.initiatorId;
+            const other = c.initiatorId === userId ? c.recipient : c.initiator;
+            const otherVisible = getVisibleUserName(other);
+            const matchedMessages = (c.messages && c.messages.length > 0)
+                ? c.messages
+                : (latestPreviewMap.get(c.id) || []);
+
+            if (searchQ) {
+                const lowerQ = searchQ.toLowerCase();
+                const nameMatches = otherVisible.toLowerCase().includes(lowerQ);
+                const msgMatches = c.messages && c.messages.length > 0;
+                if (!nameMatches && !msgMatches) continue;
+            }
+
             const mute = muteMap.get(otherId);
             const formatted = {
                 ...c,
+                messages: matchedMessages,
                 otherUserId: otherId,
                 muteChat: Boolean(mute?.muteChat),
                 muteCalls: Boolean(mute?.muteCalls),
@@ -5078,7 +5159,8 @@ app.post('/api/conversations/:id/messages', authenticateToken, async (req: any, 
             read: false,
             mutedChat: recipientMute.muteChat,
         });
-        if (!recipientMute.muteChat) {
+        const viewingThisChat = isUserActivelyViewingChat(otherUserId, id, userId);
+        if (!recipientMute.muteChat && !viewingThisChat) {
             await notifyUserAction({
                 userId: otherUserId,
                 title: `New message from ${senderName}`,

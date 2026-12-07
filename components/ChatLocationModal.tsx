@@ -191,7 +191,7 @@ export default function ChatLocationModal({
                         </View>
                     </TouchableOpacity>
 
-                    <View style={[styles.searchBox, { backgroundColor: colors.background, borderColor: colors.inputBorder, borderWidth: theme === 'light' ? 1.5 : 1 }]}>
+                    <View style={[styles.searchBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
                         <Search size={18} color={colors.textSecondary} />
                         <AppTextInput
                             style={[styles.searchInput, { color: colors.text }]}

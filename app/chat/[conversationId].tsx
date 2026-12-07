@@ -4,7 +4,7 @@ import {
     StyleSheet, KeyboardAvoidingView, Platform, ActivityIndicator, Keyboard, BackHandler, TextInput
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import {
     Phone, Send, ArrowLeft, Check, CheckCheck, Clock,
     Plus, X, Camera, Image as ImageIcon, MapPin, ExternalLink,
@@ -26,6 +26,7 @@ import AppTextInput from '../../components/AppTextInput';
 import ChatLocationModal from '../../components/ChatLocationModal';
 import ConfirmModal from '../../components/ConfirmModal';
 import UserProfileModal from '../../components/UserProfileModal';
+import activeChatTracker from '../../utils/activeChatTracker';
 import { showAlert } from '../../utils/alert';
 
 interface Message {
@@ -154,6 +155,19 @@ export default function ChatScreen() {
             setResolvedOtherName(String(otherName));
         }
     }, [otherName]);
+
+    // Track active open chat so notifications are suppressed while viewing this exact chat (and resumed when leaving or backgrounded)
+    useFocusEffect(
+        useCallback(() => {
+            if (!conversationId) return;
+            activeChatTracker.setActiveChat(String(conversationId), otherUserId);
+            chatService.setActiveChat(String(conversationId), otherUserId);
+            return () => {
+                activeChatTracker.setActiveChat(null);
+                chatService.setActiveChat(null);
+            };
+        }, [conversationId, otherUserId])
+    );
 
     // Load conversation metadata (for friend's name when opened from notification without params) & message history
     useEffect(() => {

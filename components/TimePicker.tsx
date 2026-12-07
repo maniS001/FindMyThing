@@ -29,7 +29,7 @@ export default function TimePicker({ label, value, onChange, style }: TimePicker
         return (
             <View style={[styles.container, style]}>
                 <Text style={[styles.label, { color: colors.textSecondary }]}>{label}</Text>
-                <View style={[styles.input, { backgroundColor: colors.surface, borderColor: colors.inputBorder, borderWidth: theme === 'light' ? 1.5 : 1 }]}>
+                <View style={[styles.input, { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1 }]}>
                     {/* @ts-ignore */}
                     <input
                         type="time"
@@ -70,7 +70,7 @@ export default function TimePicker({ label, value, onChange, style }: TimePicker
             <Text style={[styles.label, { color: colors.textSecondary }]}>{label}</Text>
             <TouchableOpacity
                 onPress={() => setShow(true)}
-                style={[styles.input, { backgroundColor: colors.surface, borderColor: colors.inputBorder, borderWidth: theme === 'light' ? 1.5 : 1 }]}
+                style={[styles.input, { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1 }]}
                 activeOpacity={0.75}
             >
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>

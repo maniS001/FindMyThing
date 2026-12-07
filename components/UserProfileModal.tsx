@@ -409,7 +409,7 @@ export default function UserProfileModal({
                                         style={[
                                             styles.actionBtn,
                                             {
-                                                borderColor: theme === 'light' ? colors.inputBorder : colors.border,
+                                                borderColor: colors.border,
                                                 backgroundColor: colors.surface,
                                             },
                                         ]}

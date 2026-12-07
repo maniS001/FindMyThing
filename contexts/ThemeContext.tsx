@@ -26,15 +26,15 @@ interface ThemeContextType {
 }
 
 const lightColors = {
-    background: '#F8FAFC',
+    background: '#EDF1F7',
     surface: '#FFFFFF',
     primary: '#3B82F6',
     secondary: '#10B981',
     text: '#1E293B',
     textSecondary: '#64748B',
     placeholder: '#94A3B8',
-    border: '#E2E8F0',
-    inputBorder: '#64748B',
+    border: '#CBD5E1',
+    inputBorder: '#CBD5E1',
     card: '#FFFFFF',
     error: '#EF4444',
     success: '#10B981',

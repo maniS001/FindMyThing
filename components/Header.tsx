@@ -99,6 +99,13 @@ export default function Header({ forceShow = false }: { forceShow?: boolean } = 
     const hideHeaderRoutes = ['/auth/login', '/account', '/settings', '/about', '/notifications', '/success', '/founder/complaints', '/manual', '/help', '/privacy', '/terms'];
     if (hideHeaderRoutes.includes(pathname)) return null;
 
+    const customPageTitle =
+        pathname === '/calls'
+            ? 'Call History'
+            : pathname === '/chat'
+                ? 'Messages'
+                : null;
+
     return (
         <SafeAreaView edges={['top']} style={{ backgroundColor: colors.headerBackground }}>
 
@@ -127,13 +134,19 @@ export default function Header({ forceShow = false }: { forceShow?: boolean } = 
                                     <ArrowLeft size={24} color={colors.headerText} />
                                 </TouchableOpacity>
                             )}
-                            <TouchableOpacity
-                                onPress={goHome}
-                                activeOpacity={0.7}
-                                style={Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : undefined}
-                            >
-                                <Text style={[styles.logo, { color: colors.headerText }]}>FindMyThing</Text>
-                            </TouchableOpacity>
+                            {customPageTitle ? (
+                                <Text style={[styles.logo, styles.pageTitle, { color: colors.headerText }]} numberOfLines={1}>
+                                    {customPageTitle}
+                                </Text>
+                            ) : (
+                                <TouchableOpacity
+                                    onPress={goHome}
+                                    activeOpacity={0.7}
+                                    style={Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : undefined}
+                                >
+                                    <Text style={[styles.logo, { color: colors.headerText }]}>FindMyThing</Text>
+                                </TouchableOpacity>
+                            )}
                         </>
                     )}
                 </View>
@@ -242,6 +255,9 @@ const styles = StyleSheet.create({
         fontSize: 24,
         fontWeight: '800',
         letterSpacing: -0.5,
+    },
+    pageTitle: {
+        fontSize: 20,
     },
     leftSection: {
         flexDirection: 'row',

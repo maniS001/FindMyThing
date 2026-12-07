@@ -74,8 +74,8 @@ export default function CategoryPicker({ label, value, onChange, style }: Catego
                     styles.input,
                     {
                         backgroundColor: colors.surface,
-                        borderColor: isFocused ? colors.primary : colors.inputBorder,
-                        borderWidth: isFocused ? 2 : (theme === 'light' ? 1.5 : 1),
+                        borderColor: isFocused ? colors.primary : colors.border,
+                        borderWidth: isFocused ? 2 : 1,
                     }
                 ]}
                 activeOpacity={0.7}

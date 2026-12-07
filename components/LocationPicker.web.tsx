@@ -356,7 +356,7 @@ export default function LocationPicker({
             <TouchableOpacity
                 onPress={openMapModal}
                 activeOpacity={0.85}
-                style={[styles.inputContainer, { borderColor: colors.inputBorder, borderWidth: theme === 'light' ? 1.5 : 1, backgroundColor: colors.surface, cursor: 'pointer' } as any]}
+                style={[styles.inputContainer, { borderColor: colors.border, backgroundColor: colors.surface, cursor: 'pointer' } as any]}
             >
                 <MapPin size={20} color={value ? colors.primary : colors.textSecondary} style={[styles.icon, { marginTop: 2 }]} />
                 <Text
@@ -454,7 +454,7 @@ export default function LocationPicker({
 const styles = StyleSheet.create({
     wrapper: { marginBottom: 16, position: 'relative', zIndex: 10 },
     label: { fontSize: 14, fontWeight: '600', marginBottom: 8 },
-    inputContainer: { flexDirection: 'row', alignItems: 'flex-start', borderWidth: 1.5, borderRadius: 12, minHeight: 52, paddingHorizontal: 16, paddingVertical: 13 },
+    inputContainer: { flexDirection: 'row', alignItems: 'flex-start', borderWidth: 1, borderRadius: 12, minHeight: 52, paddingHorizontal: 16, paddingVertical: 13 },
     icon: { marginRight: 10 },
     input: { flex: 1, minHeight: 26, fontSize: 15, lineHeight: 22, outlineStyle: 'none' } as any,
     actionRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8, flexWrap: 'wrap' },

@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     FlatList,
@@ -17,8 +17,11 @@ import {
     PhoneIncoming,
     PhoneMissed,
     PhoneOutgoing,
+    Search,
     Trash2,
+    X,
 } from 'lucide-react-native';
+import AppTextInput from '../components/AppTextInput';
 import ConfirmModal from '../components/ConfirmModal';
 import UserProfileModal from '../components/UserProfileModal';
 import { API_URL } from '../constants/api';
@@ -59,12 +62,19 @@ export default function CallHistoryScreen() {
     const { token } = useAuth();
     const router = useRouter();
     const [calls, setCalls] = useState<CallHistoryItem[]>([]);
+    const [searchQuery, setSearchQuery] = useState('');
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [deleteTarget, setDeleteTarget] = useState<CallHistoryItem | 'ALL' | null>(null);
     const [deleting, setDeleting] = useState(false);
     const [profileTarget, setProfileTarget] = useState<CallHistoryItem | null>(null);
     const navLockRef = useRef(false);
+
+    const filteredCalls = useMemo(() => {
+        const q = searchQuery.trim().toLowerCase();
+        if (!q) return calls;
+        return calls.filter((c) => (c.otherName || '').toLowerCase().includes(q));
+    }, [calls, searchQuery]);
 
     const fetchCalls = useCallback(async () => {
         if (!token) {
@@ -243,12 +253,21 @@ export default function CallHistoryScreen() {
     return (
         <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['bottom']}>
             <View style={[styles.headerBar, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
-                <View style={styles.headerRow}>
-                    <View style={{ flex: 1 }}>
-                        <Text style={[styles.headerTitle, { color: colors.text }]}>Call History</Text>
-                        <Text style={[styles.headerSub, { color: colors.textSecondary }]}>
-                            Tap a call to view profile, mute, report or block
-                        </Text>
+                <View style={styles.searchRow}>
+                    <View style={[styles.searchBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                        <Search size={18} color={colors.textSecondary} />
+                        <AppTextInput
+                            style={[styles.searchInput, { color: colors.text }]}
+                            placeholder="Search caller..."
+                            value={searchQuery}
+                            onChangeText={setSearchQuery}
+                            returnKeyType="search"
+                        />
+                        {!!searchQuery && (
+                            <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                                <X size={16} color={colors.textSecondary} />
+                            </TouchableOpacity>
+                        )}
                     </View>
                     {calls.length > 0 && (
                         <TouchableOpacity
@@ -268,10 +287,11 @@ export default function CallHistoryScreen() {
                 </View>
             ) : (
                 <FlatList
-                    data={calls}
+                    data={filteredCalls}
                     keyExtractor={(item) => item.id}
                     renderItem={renderItem}
                     contentContainerStyle={styles.list}
+                    keyboardShouldPersistTaps="handled"
                     refreshControl={
                         <RefreshControl
                             refreshing={refreshing}
@@ -285,9 +305,13 @@ export default function CallHistoryScreen() {
                     ListEmptyComponent={
                         <View style={styles.emptyContainer}>
                             <Phone size={44} color={colors.textSecondary} />
-                            <Text style={[styles.emptyTitle, { color: colors.text }]}>No call history yet</Text>
+                            <Text style={[styles.emptyTitle, { color: colors.text }]}>
+                                {searchQuery.trim() ? 'No matching callers' : 'No call history yet'}
+                            </Text>
                             <Text style={[styles.emptyDesc, { color: colors.textSecondary }]}>
-                                Your in-app incoming, outgoing, and missed calls will appear here.
+                                {searchQuery.trim()
+                                    ? 'Try searching a different caller name.'
+                                    : 'Your in-app incoming, outgoing, and missed calls will appear here.'}
                             </Text>
                         </View>
                     }
@@ -337,10 +361,23 @@ export default function CallHistoryScreen() {
 
 const styles = StyleSheet.create({
     container: { flex: 1 },
-    headerBar: { paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: 1 },
-    headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-    headerTitle: { fontSize: 20, fontWeight: '800' },
-    headerSub: { fontSize: 12, marginTop: 2 },
+    headerBar: { paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: 1 },
+    searchRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    searchBox: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        borderWidth: 1,
+        borderRadius: 12,
+        paddingHorizontal: 12,
+        height: 42,
+    },
+    searchInput: {
+        flex: 1,
+        fontSize: 15,
+        height: '100%',
+    },
     clearAllBtn: {
         flexDirection: 'row',
         alignItems: 'center',

@@ -26,7 +26,7 @@ const AppTextInput = forwardRef<TextInput, AppTextInputProps>(function AppTextIn
     },
     ref
 ) {
-    const { theme, colors } = useTheme();
+    const { colors } = useTheme();
     const [isFocused, setIsFocused] = useState(false);
 
     return (
@@ -48,8 +48,8 @@ const AppTextInput = forwardRef<TextInput, AppTextInputProps>(function AppTextIn
                 bordered && {
                     borderColor: isFocused
                         ? (focusedBorderColor ?? colors.primary)
-                        : colors.inputBorder,
-                    borderWidth: isFocused ? 2 : (theme === 'light' ? 1.5 : 1),
+                        : colors.border,
+                    borderWidth: isFocused ? 2 : 1,
                 },
             ]}
         />

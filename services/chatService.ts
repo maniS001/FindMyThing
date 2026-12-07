@@ -8,6 +8,7 @@ export type WSMessageType =
     | 'PING'
     | 'PONG'
     | 'CHAT_MESSAGE'
+    | 'ACTIVE_CHAT'
     | 'MESSAGE_DELIVERED'
     | 'MESSAGE_READ'
     | 'MESSAGES_READ'
@@ -178,6 +179,15 @@ class ChatService {
 
     sendReadReceipt = (conversationId: string) => {
         this.send({ type: 'MESSAGE_READ', conversationId });
+    };
+
+    setActiveChat = (conversationId: string | null, otherUserId?: string | null) => {
+        if (!this.isConnected || this.ws?.readyState !== WebSocket.OPEN) return;
+        this.rawSend({
+            type: 'ACTIVE_CHAT',
+            conversationId: conversationId || '',
+            targetUserId: otherUserId || '',
+        });
     };
 
     sendCallOffer = (conversationId: string, sdp: any) => {

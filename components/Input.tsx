@@ -17,7 +17,7 @@ export default function Input({
     onBlur,
     ...props
 }: InputProps) {
-    const { theme, colors } = useTheme();
+    const { colors } = useTheme();
     const [isFocused, setIsFocused] = useState(false);
 
     return (
@@ -30,8 +30,8 @@ export default function Input({
                     props.multiline && { height: 120, textAlignVertical: 'top', paddingTop: 16 },
                     {
                         backgroundColor: colors.surface,
-                        borderColor: error ? colors.error : (isFocused ? colors.primary : colors.inputBorder),
-                        borderWidth: isFocused ? 2 : (theme === 'light' ? 1.5 : 1),
+                        borderColor: error ? colors.error : (isFocused ? colors.primary : colors.border),
+                        borderWidth: isFocused ? 2 : 1,
                         color: colors.text
                     },
                     error ? styles.inputError : null,

@@ -195,7 +195,7 @@ export default function LocationPicker({
             <TouchableOpacity
                 activeOpacity={0.85}
                 onPress={openMapDirectly}
-                style={[styles.displayBox, { backgroundColor: colors.surface, borderColor: colors.inputBorder, borderWidth: theme === 'light' ? 1.5 : 1 }]}
+                style={[styles.displayBox, { backgroundColor: colors.surface, borderColor: colors.border }]}
             >
                 <MapPin size={18} color={value ? colors.primary : colors.textSecondary} style={{ marginRight: 10, marginTop: 2 }} />
                 <Text

@@ -1,8 +1,9 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, TouchableOpacity, FlatList, StyleSheet, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { BellOff, MessageCircle, ShieldAlert, Trash2 } from 'lucide-react-native';
+import { BellOff, MessageCircle, Search, ShieldAlert, Trash2, X } from 'lucide-react-native';
+import AppTextInput from '../../components/AppTextInput';
 import ConfirmModal from '../../components/ConfirmModal';
 import UserProfileModal from '../../components/UserProfileModal';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -34,15 +35,17 @@ export default function ChatInbox() {
     const router = useRouter();
     const [conversations, setConversations] = useState<Conversation[]>([]);
     const [loading, setLoading] = useState(true);
+    const [searchQuery, setSearchQuery] = useState('');
     const [deleteTarget, setDeleteTarget] = useState<Conversation | null>(null);
     const [deleting, setDeleting] = useState(false);
     const [profileTarget, setProfileTarget] = useState<{ userId: string; name: string; conversationId: string } | null>(null);
     const navLockRef = useRef(false);
     const longPressGuardRef = useRef(false);
 
-    const fetchConversations = useCallback(() => {
+    const fetchConversations = useCallback((queryText = '') => {
         if (!token) return;
-        fetch(`${API_URL}/conversations`, { headers: { Authorization: `Bearer ${token}` } })
+        const qParam = queryText.trim() ? `?q=${encodeURIComponent(queryText.trim())}` : '';
+        fetch(`${API_URL}/conversations${qParam}`, { headers: { Authorization: `Bearer ${token}` } })
             .then(r => r.json())
             .then(data => { if (Array.isArray(data)) setConversations(data); })
             .finally(() => setLoading(false));
@@ -51,12 +54,33 @@ export default function ChatInbox() {
     useFocusEffect(
         useCallback(() => {
             navLockRef.current = false;
-            fetchConversations();
-        }, [fetchConversations])
+            fetchConversations(searchQuery);
+        }, [fetchConversations, searchQuery])
     );
+
+    useEffect(() => {
+        if (!token) return;
+        const t = setTimeout(() => {
+            fetchConversations(searchQuery);
+        }, 250);
+        return () => clearTimeout(t);
+    }, [searchQuery, fetchConversations, token]);
 
     const getOther = (conv: Conversation) =>
         conv.initiatorId === user?.id ? conv.recipient : conv.initiator;
+
+    const displayedConversations = useMemo(() => {
+        const q = searchQuery.trim().toLowerCase();
+        if (!q) return conversations;
+        return conversations.filter((conv) => {
+            const otherName = (getOther(conv)?.name || '').toLowerCase();
+            const preview = conv.messages?.[0]
+                ? formatChatMessagePreview(conv.messages[0].content).toLowerCase()
+                : '';
+            const rawMsg = conv.messages?.[0]?.content?.toLowerCase() || '';
+            return otherName.includes(q) || preview.includes(q) || rawMsg.includes(q);
+        });
+    }, [conversations, searchQuery, user?.id]);
 
     const handleOpenConversation = (conv: Conversation) => {
         if (longPressGuardRef.current || deleteTarget) return;
@@ -149,21 +173,43 @@ export default function ChatInbox() {
     };
 
     return (
-        <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
-            <View style={[styles.headerBar, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}><Text style={[styles.headerTitle, { color: colors.text }]}>Messages</Text></View>
+        <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['bottom']}>
+            {/* Search bar right below top Header */}
+            <View style={[styles.searchSection, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
+                <View style={[styles.searchBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                    <Search size={18} color={colors.textSecondary} />
+                    <AppTextInput
+                        style={[styles.searchInput, { color: colors.text }]}
+                        placeholder="Search messages or users..."
+                        value={searchQuery}
+                        onChangeText={setSearchQuery}
+                        returnKeyType="search"
+                    />
+                    {!!searchQuery && (
+                        <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                            <X size={16} color={colors.textSecondary} />
+                        </TouchableOpacity>
+                    )}
+                </View>
+            </View>
             {loading ? (
                 <View style={styles.center}><ActivityIndicator color={colors.primary} /></View>
             ) : (
                 <FlatList
-                    data={conversations}
+                    data={displayedConversations}
                     keyExtractor={i => i.id}
                     renderItem={renderItem}
+                    keyboardShouldPersistTaps="handled"
                     ListEmptyComponent={
                         <View style={styles.emptyContainer}>
                             <MessageCircle size={48} color={colors.textSecondary} />
-                            <Text style={[styles.emptyTitle, { color: colors.text }]}>No conversations yet</Text>
+                            <Text style={[styles.emptyTitle, { color: colors.text }]}>
+                                {searchQuery.trim() ? 'No matching messages or users' : 'No conversations yet'}
+                            </Text>
                             <Text style={[styles.emptyDesc, { color: colors.textSecondary }]}>
-                                When a Founder messages you about a found item, it will appear here.
+                                {searchQuery.trim()
+                                    ? 'Try a different user name or message keyword.'
+                                    : 'When a Founder messages you about a found item, it will appear here.'}
                             </Text>
                         </View>
                     }
@@ -209,8 +255,25 @@ export default function ChatInbox() {
 
 const styles = StyleSheet.create({
     container: { flex: 1 },
-    headerBar: { padding: 20, borderBottomWidth: 1 },
-    headerTitle: { fontSize: 22, fontWeight: '800' },
+    searchSection: {
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+        borderBottomWidth: 1,
+    },
+    searchBox: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        borderWidth: 1,
+        borderRadius: 12,
+        paddingHorizontal: 12,
+        height: 44,
+    },
+    searchInput: {
+        flex: 1,
+        fontSize: 15,
+        height: '100%',
+    },
     center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
     row: { flexDirection: 'row', alignItems: 'center', padding: 16, borderBottomWidth: 1, gap: 14 },
     avatar: { width: 50, height: 50, borderRadius: 25, justifyContent: 'center', alignItems: 'center' },

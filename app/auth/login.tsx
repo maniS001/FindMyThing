@@ -290,8 +290,8 @@ export default function Login() {
                                         styles.phoneRow,
                                         { 
                                             backgroundColor: colors.surface,
-                                            borderColor: error ? colors.error : (isPhoneFocused ? colors.primary : colors.inputBorder),
-                                            borderWidth: isPhoneFocused ? 2 : (theme === 'light' ? 1.5 : 1),
+                                            borderColor: error ? colors.error : (isPhoneFocused ? colors.primary : colors.border),
+                                            borderWidth: isPhoneFocused ? 2 : 1,
                                         }
                                     ]}>
                                         <TouchableOpacity 

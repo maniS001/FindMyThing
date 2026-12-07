@@ -16,19 +16,36 @@ import { AuthProvider, useAuth } from '../contexts/AuthContext';
 import { CallProvider } from '../contexts/CallContext';
 import { ThemeProvider, useTheme } from '../contexts/ThemeContext';
 import chatService from '../services/chatService';
+import activeChatTracker from '../utils/activeChatTracker';
 import callNotificationBridge from '../utils/callNotificationBridge';
+import { formatChatMessagePreview } from '../utils/chatMessagePayload';
 import { registerForPushNotificationsAsync, registerPushTokensAsync } from '../utils/pushNotifications';
 import soundEffects from '../utils/soundEffects';
 
-// Configure foreground notification handler
+// Configure foreground notification handler (suppresses banners/sounds when viewing that same active chat)
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowAlert: true,
-    shouldPlaySound: true,
-    shouldSetBadge: true,
-    shouldShowBanner: true,
-    shouldShowList: true,
-  }),
+  handleNotification: async (notification) => {
+    const data: any = notification?.request?.content?.data || {};
+    if (
+      data?.type === 'CHAT_MESSAGE' &&
+      activeChatTracker.isCurrentlyViewingChat(data.conversationId, data.senderId)
+    ) {
+      return {
+        shouldShowAlert: false,
+        shouldPlaySound: false,
+        shouldSetBadge: false,
+        shouldShowBanner: false,
+        shouldShowList: false,
+      };
+    }
+    return {
+      shouldShowAlert: true,
+      shouldPlaySound: true,
+      shouldSetBadge: true,
+      shouldShowBanner: true,
+      shouldShowList: true,
+    };
+  },
 });
 
 function RootLayoutContent() {
@@ -196,17 +213,22 @@ function RootLayoutContent() {
 
     let sub: any = null;
     if (Platform.OS !== 'web') {
+      activeChatTracker.setAppForeground(AppState.currentState === 'active');
       sub = AppState.addEventListener('change', (state) => {
         const isActive = state === 'active';
+        activeChatTracker.setAppForeground(isActive);
         callNotificationBridge.setAppInForeground(isActive);
         if (isActive) {
           chatService.connect();
           syncPushTokenAndLocation(authToken);
+        } else {
+          chatService.setActiveChat(null);
         }
       });
     }
     return () => {
       if (Platform.OS !== 'web') {
+        activeChatTracker.setAppForeground(false);
         callNotificationBridge.setAppInForeground(false);
       }
       sub?.remove?.();
@@ -248,16 +270,19 @@ function RootLayoutContent() {
     const handleIncomingMessage = async (payload: any) => {
       if (!payload || payload.senderId === user?.id) return;
       if (payload.mutedChat) return;
-      const currentChatId = pathname.startsWith('/chat/') ? pathname.replace('/chat/', '') : null;
-      if (currentChatId === payload.conversationId) return;
+      if (activeChatTracker.isCurrentlyViewingChat(payload.conversationId, payload.senderId)) return;
+      const currentChatId = pathname.startsWith('/chat/') ? pathname.replace('/chat/', '').split('/')[0] : null;
+      if (currentChatId && currentChatId === payload.conversationId) return;
 
       const senderLabel = payload.senderName || 'User';
+      const msgPreview = payload.content ? formatChatMessagePreview(payload.content) : 'Sent you a message';
       await showLocalOrBrowserNotification(
         `New message from ${senderLabel}`,
-        payload.content || 'Sent you a message',
+        msgPreview,
         {
           url: `/chat/${payload.conversationId}?otherName=${encodeURIComponent(senderLabel)}`,
           conversationId: payload.conversationId,
+          senderId: payload.senderId,
           senderName: senderLabel,
           type: 'CHAT_MESSAGE',
         }
@@ -337,24 +362,25 @@ function RootLayoutContent() {
   }, [handleNotificationResponse]);
 
   const baseTheme = theme === 'dark' ? DarkTheme : DefaultTheme;
+  const rootBackground = theme === 'light' && pathname === '/' ? '#FFFFFF' : colors.background;
   const navigationTheme = {
     ...baseTheme,
     colors: {
       ...baseTheme.colors,
-      background: colors.background,
+      background: rootBackground,
     },
   };
 
   return (
     <NavigationThemeProvider value={navigationTheme}>
       <SafeAreaProvider>
-        <View style={{ flex: 1, backgroundColor: colors.background }}>
+        <View style={{ flex: 1, backgroundColor: rootBackground }}>
           <>
             <Stack
               screenOptions={{
                 headerShown: true,
                 header: () => <Header forceShow />,
-                contentStyle: { backgroundColor: colors.background, ...(Platform.OS === 'web' ? { maxWidth: 800, alignSelf: 'center', width: '100%' } : {}) }
+                contentStyle: { backgroundColor: rootBackground, ...(Platform.OS === 'web' ? { maxWidth: 800, alignSelf: 'center', width: '100%' } : {}) }
               }}
             >
               <Stack.Screen name="index" />
@@ -377,7 +403,7 @@ function RootLayoutContent() {
               <Stack.Screen name="terms" options={{ headerShown: false }} />
               <Stack.Screen name="delete-account" options={{ headerShown: false }} />
               <Stack.Screen name="notifications" options={{ headerShown: false }} />
-              <Stack.Screen name="chat/index" options={{ headerShown: false }} />
+              <Stack.Screen name="chat/index" />
               <Stack.Screen name="chat/[conversationId]" options={{ headerShown: false }} />
               <Stack.Screen name="calls" />
               <Stack.Screen name="call/[conversationId]" options={{ headerShown: false }} />

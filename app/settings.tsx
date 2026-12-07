@@ -239,7 +239,7 @@ export default function SettingsScreen() {
 
                     <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Display Name</Text>
                     <View style={styles.nameEditRow}>
-                        <View style={[styles.nameInputWrap, { backgroundColor: colors.background, borderColor: colors.inputBorder, borderWidth: theme === 'light' ? 1.5 : 1 }]}>
+                        <View style={[styles.nameInputWrap, { backgroundColor: colors.background, borderColor: colors.border }]}>
                             <UserIcon size={17} color={colors.textSecondary} />
                             <AppTextInput
                                 style={[styles.nameInput, { color: colors.text }]}
