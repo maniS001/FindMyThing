@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Modal, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Sparkles, Volume2, X } from 'lucide-react-native';
 import { AD_CONFIG } from '../constants/ads';
 import { useTheme } from '../contexts/ThemeContext';
+import { preloadInterstitialAd, showInterstitialAd } from '../utils/adMobService';
 
 interface ComplaintAdModalProps {
     visible: boolean;
@@ -22,13 +23,21 @@ export default function ComplaintAdModal({
     const { colors } = useTheme();
     const totalSeconds = AD_CONFIG.durationSeconds;
     const [secondsLeft, setSecondsLeft] = useState(totalSeconds);
+    const [loadingAdMob, setLoadingAdMob] = useState(false);
     const completedRef = useRef(false);
     const onAdCompletedRef = useRef(onAdCompleted);
     onAdCompletedRef.current = onAdCompleted;
 
     useEffect(() => {
+        if (Platform.OS !== 'web') {
+            preloadInterstitialAd();
+        }
+    }, []);
+
+    useEffect(() => {
         if (!visible) {
             completedRef.current = false;
+            setLoadingAdMob(false);
             setSecondsLeft(totalSeconds);
             return;
         }
@@ -41,27 +50,74 @@ export default function ComplaintAdModal({
             return;
         }
 
+        let cancelled = false;
+        let interval: ReturnType<typeof setInterval> | null = null;
         completedRef.current = false;
         setSecondsLeft(totalSeconds);
 
-        const interval = setInterval(() => {
-            setSecondsLeft((prev) => {
-                if (prev <= 1) {
-                    clearInterval(interval);
-                    if (!completedRef.current) {
-                        completedRef.current = true;
-                        setTimeout(() => onAdCompletedRef.current(), 150);
+        const startFallbackCountdown = () => {
+            if (cancelled) return;
+            setLoadingAdMob(false);
+            interval = setInterval(() => {
+                setSecondsLeft((prev) => {
+                    if (prev <= 1) {
+                        if (interval) clearInterval(interval);
+                        if (!completedRef.current && !cancelled) {
+                            completedRef.current = true;
+                            setTimeout(() => onAdCompletedRef.current(), 150);
+                        }
+                        return 0;
                     }
-                    return 0;
-                }
-                return prev - 1;
-            });
-        }, 1000);
+                    return prev - 1;
+                });
+            }, 1000);
+        };
 
-        return () => clearInterval(interval);
+        if (Platform.OS !== 'web' && AD_CONFIG.admobInterstitialUnitId) {
+            setLoadingAdMob(true);
+            showInterstitialAd(1800)
+                .then((result) => {
+                    if (cancelled) return;
+                    if (result === 'closed') {
+                        setLoadingAdMob(false);
+                        setSecondsLeft(0);
+                        if (!completedRef.current) {
+                            completedRef.current = true;
+                            onAdCompletedRef.current();
+                        }
+                    } else {
+                        startFallbackCountdown();
+                    }
+                })
+                .catch(() => {
+                    startFallbackCountdown();
+                });
+        } else {
+            startFallbackCountdown();
+        }
+
+        return () => {
+            cancelled = true;
+            if (interval) clearInterval(interval);
+        };
     }, [visible, totalSeconds]);
 
     if (!visible || !AD_CONFIG.enabled) return null;
+
+    if (loadingAdMob) {
+        return (
+            <Modal visible transparent animationType="fade">
+                <View style={styles.overlay}>
+                    <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border, alignItems: 'center', paddingVertical: 28 }]}>
+                        <ActivityIndicator size="large" color={colors.primary} />
+                        <Text style={[styles.subText, { color: colors.textSecondary, marginTop: 10 }]}>
+                            Loading sponsored ad...
+                        </Text>
+                    </View>
+                </View>
+            </Modal>
+        );
+    }
 
     const progressPct = Math.min(100, Math.round(((totalSeconds - secondsLeft) / totalSeconds) * 100));
 

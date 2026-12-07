@@ -112,6 +112,12 @@
       "@react-native-firebase/app",
       "@react-native-firebase/auth",
       "@react-native-google-signin/google-signin",
+      [
+        "react-native-google-mobile-ads",
+        {
+          "androidAppId": "ca-app-pub-4943824840484330~9528863351"
+        }
+      ],
       "expo-audio",
       [
         "expo-contacts",
@@ -131,5 +137,8 @@
       }
     },
     "owner": "mani_s"
+  },
+  "react-native-google-mobile-ads": {
+    "android_app_id": "ca-app-pub-4943824840484330~9528863351"
   }
 }

@@ -17,6 +17,7 @@ import { CallProvider } from '../contexts/CallContext';
 import { ThemeProvider, useTheme } from '../contexts/ThemeContext';
 import chatService from '../services/chatService';
 import activeChatTracker from '../utils/activeChatTracker';
+import { initializeMobileAds } from '../utils/adMobService';
 import callNotificationBridge from '../utils/callNotificationBridge';
 import { formatChatMessagePreview } from '../utils/chatMessagePayload';
 import { registerForPushNotificationsAsync, registerPushTokensAsync } from '../utils/pushNotifications';
@@ -334,8 +335,9 @@ function RootLayoutContent() {
     };
   }, [pathname, user?.id, authToken, router]);
 
-  // Register push notifications & notification listeners once on mount
+  // Register push notifications, initialize Mobile Ads SDK, & notification listeners once on mount
   useEffect(() => {
+    initializeMobileAds();
     registerForPushNotificationsAsync().then(async (pushToken) => {
       if (pushToken) {
         setExpoPushToken(pushToken);
