@@ -20,6 +20,7 @@ export type WSMessageType =
     | 'CALL_ENDED'
     | 'CALL_REJECTED'
     | 'CALL_INCOMING'
+    | 'USER_BLOCK_UPDATED'
     | 'ERROR';
 
 export interface WSPayload {
@@ -38,6 +39,11 @@ export interface WSPayload {
     delivered?: boolean;
     read?: boolean;
     readBy?: string;
+    mutedChat?: boolean;
+    mutedCall?: boolean;
+    byUserId?: string;
+    targetUserId?: string;
+    blocked?: boolean;
     title?: string;
     message?: string;
     url?: string;

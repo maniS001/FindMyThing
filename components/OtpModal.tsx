@@ -170,7 +170,7 @@ export default function OtpModal({ visible, onClose, onVerified }: OtpModalProps
                             <View>
                                 <Input
                                     label="Phone Number"
-                                    placeholder="+91 9876543210"
+                                    placeholder="Phone number"
                                     keyboardType="phone-pad"
                                     value={phone}
                                     onChangeText={setPhone}

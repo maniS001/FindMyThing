@@ -13,7 +13,7 @@ interface TimePickerProps {
 }
 
 export default function TimePicker({ label, value, onChange, style }: TimePickerProps) {
-    const { colors } = useTheme();
+    const { theme, colors } = useTheme();
     const [show, setShow] = useState(false);
 
     const handleChange = (_event: any, selectedDate?: Date) => {
@@ -29,7 +29,7 @@ export default function TimePicker({ label, value, onChange, style }: TimePicker
         return (
             <View style={[styles.container, style]}>
                 <Text style={[styles.label, { color: colors.textSecondary }]}>{label}</Text>
-                <View style={[styles.input, { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1 }]}>
+                <View style={[styles.input, { backgroundColor: colors.surface, borderColor: colors.inputBorder, borderWidth: theme === 'light' ? 1.5 : 1 }]}>
                     {/* @ts-ignore */}
                     <input
                         type="time"
@@ -70,12 +70,12 @@ export default function TimePicker({ label, value, onChange, style }: TimePicker
             <Text style={[styles.label, { color: colors.textSecondary }]}>{label}</Text>
             <TouchableOpacity
                 onPress={() => setShow(true)}
-                style={[styles.input, { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1 }]}
+                style={[styles.input, { backgroundColor: colors.surface, borderColor: colors.inputBorder, borderWidth: theme === 'light' ? 1.5 : 1 }]}
                 activeOpacity={0.75}
             >
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
                     <Clock size={18} color={value ? colors.primary : colors.textSecondary} />
-                    <Text style={[styles.inputText, { color: value ? colors.text : colors.textSecondary }]}>
+                    <Text style={[styles.inputText, { color: value ? colors.text : colors.placeholder }]}>
                         {value || 'Select approximate time (optional)'}
                     </Text>
                 </View>

@@ -39,6 +39,14 @@ model User {
   sentMessages          Message[]
   initiatedCalls        CallRequest[]  @relation("CallInitiator")
   receivedCalls         CallRequest[]  @relation("CallRecipient")
+
+  // Safety & Mute relations
+  blockerRecords   BlockedUser[] @relation("BlockerUsers")
+  blockedRecords   BlockedUser[] @relation("BlockedUsers")
+  reportsSubmitted UserReport[]  @relation("ReporterReports")
+  reportsReceived  UserReport[]  @relation("ReportedReports")
+  muterRecords     UserMute[]    @relation("MuterUsers")
+  mutedRecords     UserMute[]    @relation("MutedUsers")
 }
 
 model Item {
@@ -219,4 +227,47 @@ model CommunityMember {
   user        User      @relation(fields: [userId], references: [id])
   role        String    @default("MEMBER") // ADMIN, MEMBER
   createdAt   DateTime  @default(now())
+}
+
+// ===== User Safety & Notification Preferences =====
+
+model BlockedUser {
+  id        String   @id @default(uuid())
+  blockerId String
+  blockedId String
+  createdAt DateTime @default(now())
+
+  blocker   User     @relation("BlockerUsers", fields: [blockerId], references: [id], onDelete: Cascade)
+  blocked   User     @relation("BlockedUsers", fields: [blockedId], references: [id], onDelete: Cascade)
+
+  @@unique([blockerId, blockedId])
+}
+
+model UserReport {
+  id             String   @id @default(uuid())
+  reporterId     String
+  reportedUserId String
+  reason         String
+  details        String?
+  contextType    String?  // 'CHAT' | 'CALL' | 'PROFILE'
+  conversationId String?
+  createdAt      DateTime @default(now())
+
+  reporter       User     @relation("ReporterReports", fields: [reporterId], references: [id], onDelete: Cascade)
+  reportedUser   User     @relation("ReportedReports", fields: [reportedUserId], references: [id], onDelete: Cascade)
+}
+
+model UserMute {
+  id          String   @id @default(uuid())
+  muterId     String
+  mutedUserId String
+  muteChat    Boolean  @default(false)
+  muteCalls   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  muter       User     @relation("MuterUsers", fields: [muterId], references: [id], onDelete: Cascade)
+  mutedUser   User     @relation("MutedUsers", fields: [mutedUserId], references: [id], onDelete: Cascade)
+
+  @@unique([muterId, mutedUserId])
 }

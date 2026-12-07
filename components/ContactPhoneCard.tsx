@@ -32,7 +32,7 @@ export default function ContactPhoneCard({
             </View>
 
             <Input
-                placeholder="Optional phone number (e.g. +91 98765 43210)"
+                placeholder="Optional phone number"
                 value={phone}
                 onChangeText={(text) => {
                     onChangePhone(text);

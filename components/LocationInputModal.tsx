@@ -1,6 +1,7 @@
 import * as Location from 'expo-location';
 import React, { useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import AppTextInput from './AppTextInput';
 
 interface LocationInputModalProps {
     visible: boolean;
@@ -139,7 +140,8 @@ export const LocationInputModal: React.FC<LocationInputModalProps> = ({
                     </View>
 
                     {/* Manual Input */}
-                    <TextInput
+                    <AppTextInput
+                        bordered
                         style={styles.input}
                         placeholder="Enter your City/Area manually"
                         value={location}

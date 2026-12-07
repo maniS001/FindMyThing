@@ -2,9 +2,10 @@ import auth, { FirebaseAuthTypes } from '@react-native-firebase/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View, Modal, TouchableOpacity, FlatList, TextInput } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View, Modal, TouchableOpacity, FlatList } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ChevronDown } from 'lucide-react-native';
+import AppTextInput from '../../components/AppTextInput';
 import Button from '../../components/Button';
 import Input from '../../components/Input';
 import { API_URL } from '../../constants/api';
@@ -14,7 +15,7 @@ import { useKeyboardVisible } from '../../hooks/useKeyboardVisible';
 import { authWeb } from '../../utils/firebaseWeb';
 import { RecaptchaVerifier, signInWithPhoneNumber as signInWithPhoneNumberWeb } from 'firebase/auth';
 export default function Login() {
-    const { colors } = useTheme();
+    const { theme, colors } = useTheme();
     const { login } = useAuth();
     const router = useRouter();
     const isKeyboardVisible = useKeyboardVisible();
@@ -289,7 +290,8 @@ export default function Login() {
                                         styles.phoneRow,
                                         { 
                                             backgroundColor: colors.surface,
-                                            borderColor: error ? colors.error : (isPhoneFocused ? colors.primary : colors.border)
+                                            borderColor: error ? colors.error : (isPhoneFocused ? colors.primary : colors.inputBorder),
+                                            borderWidth: isPhoneFocused ? 2 : (theme === 'light' ? 1.5 : 1),
                                         }
                                     ]}>
                                         <TouchableOpacity 
@@ -304,12 +306,11 @@ export default function Login() {
                                         
                                         <View style={[styles.divider, { backgroundColor: colors.border }]} />
                                         
-                                        <TextInput
+                                        <AppTextInput
                                             style={[styles.phoneInput, { color: colors.text }]}
                                             value={phone}
                                             onChangeText={(v) => { setPhone(v); setError(''); }}
                                             placeholder="Phone number"
-                                            placeholderTextColor={colors.textSecondary}
                                             keyboardType="phone-pad"
                                             onFocus={() => setIsPhoneFocused(true)}
                                             onBlur={() => setIsPhoneFocused(false)}

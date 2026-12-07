@@ -1,7 +1,8 @@
 import { RefreshCw } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
-import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
+import AppTextInput from './AppTextInput';
 
 interface CaptchaProps {
     onVerify: (isValid: boolean) => void;
@@ -87,10 +88,10 @@ export default function Captcha({ onVerify }: CaptchaProps) {
                     <RefreshCw size={20} color={colors.textSecondary} />
                 </TouchableOpacity>
             </View>
-            <TextInput
-                style={[styles.input, { backgroundColor: colors.surface, borderColor: colors.border, color: colors.text }]}
+            <AppTextInput
+                bordered
+                style={[styles.input, { backgroundColor: colors.surface, color: colors.text }]}
                 placeholder="Enter Captcha"
-                placeholderTextColor={colors.textSecondary}
                 value={input}
                 onChangeText={handleInputChange}
                 autoCapitalize="characters"

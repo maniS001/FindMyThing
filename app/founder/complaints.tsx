@@ -1,8 +1,9 @@
 import { useRouter } from 'expo-router';
 import { Calendar, MapPin, Navigation, Search, SlidersHorizontal } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Image, KeyboardAvoidingView, Linking, Platform, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, FlatList, Image, KeyboardAvoidingView, Linking, Platform, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import AppTextInput from '../../components/AppTextInput';
 import Card from '../../components/Card';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
@@ -302,10 +303,10 @@ export default function ViewComplaints() {
                 <SafeAreaView edges={['top']} style={{ width: '100%', backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border, alignItems: 'center', zIndex: 10 }}>
                     <View style={[styles.searchContainer, { width: '100%', maxWidth: 800, backgroundColor: colors.surface, borderBottomWidth: 0 }]}>
                         <View style={styles.searchRow}>
-                            <TextInput
-                                style={[styles.searchInput, { backgroundColor: colors.background, borderColor: colors.border, color: colors.text }]}
-                                placeholder=" Search complaint"
-                                placeholderTextColor={colors.textSecondary}
+                            <AppTextInput
+                                bordered
+                                style={[styles.searchInput, { backgroundColor: colors.background, color: colors.text }]}
+                                placeholder="Search complaint"
                                 value={searchQuery}
                                 onChangeText={setSearchQuery}
                                 onSubmitEditing={() => handleSearch()}

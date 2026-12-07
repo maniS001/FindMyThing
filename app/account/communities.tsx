@@ -1,8 +1,9 @@
 import { useState, useCallback, useEffect } from 'react';
 import {
     View, Text, StyleSheet, FlatList, TouchableOpacity,
-    ActivityIndicator, TextInput, Modal, KeyboardAvoidingView, Platform, ScrollView, Linking, Alert
+    ActivityIndicator, Modal, KeyboardAvoidingView, Platform, ScrollView, Linking, Alert
 } from 'react-native';
+import AppTextInput from '../../components/AppTextInput';
 import { Plus, Users, UserPlus, X, Search, CheckCircle, XCircle, Lock, Globe, ChevronRight, ChevronDown, Share2, Trash2 } from 'lucide-react-native';
 import { Share } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -426,19 +427,19 @@ export default function CommunitiesScreen() {
                             <Text style={[styles.modalSub, { color: colors.textSecondary }]}>
                                 Create a group to share lost & found alerts with specific people.
                             </Text>
-                            <TextInput
-                                style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.background }]}
+                            <AppTextInput
+                                bordered
+                                style={[styles.input, { color: colors.text, backgroundColor: colors.background }]}
                                 placeholder="Community Name *"
-                                placeholderTextColor={colors.textSecondary}
                                 value={newCommName}
                                 onChangeText={setNewCommName}
                                 autoFocus
                                 returnKeyType="next"
                             />
-                            <TextInput
-                                style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.background }]}
+                            <AppTextInput
+                                bordered
+                                style={[styles.input, { color: colors.text, backgroundColor: colors.background }]}
                                 placeholder="Description (Optional)"
-                                placeholderTextColor={colors.textSecondary}
                                 value={newCommDesc}
                                 onChangeText={setNewCommDesc}
                                 returnKeyType="done"
@@ -534,10 +535,10 @@ export default function CommunitiesScreen() {
             {activeTab === 'JOIN' && (
                 <View style={{ flex: 1 }}>
                     <View style={[styles.searchBox, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
-                        <TextInput
-                            style={[styles.searchInput, { color: colors.text, backgroundColor: colors.background, borderColor: colors.border }]}
+                        <AppTextInput
+                            bordered
+                            style={[styles.searchInput, { color: colors.text, backgroundColor: colors.background }]}
                             placeholder="Search public communities by name..."
-                            placeholderTextColor={colors.textSecondary}
                             value={searchQuery}
                             onChangeText={setSearchQuery}
                             returnKeyType="search"

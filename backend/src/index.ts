@@ -103,6 +103,19 @@ wss.on('connection', (ws) => {
             const senderUser = await prisma.user.findUnique({ where: { id: authenticatedUserId } });
 
             if (type === 'CHAT_MESSAGE') {
+                const safety = await getUserSafetyStatus(authenticatedUserId!, otherUserId);
+                if (safety.isEitherBlocked) {
+                    if (ws.readyState === WebSocket.OPEN) {
+                        ws.send(JSON.stringify({
+                            type: 'ERROR',
+                            conversationId,
+                            error: 'Cannot send messages because a user is blocked.',
+                        }));
+                    }
+                    return;
+                }
+                const recipientMute = await getRecipientMutePrefs(otherUserId, authenticatedUserId!);
+
                 // Persist message to DB
                 const message = await prisma.message.create({
                     data: { content, conversationId, senderId: authenticatedUserId! }
@@ -129,51 +142,53 @@ wss.on('connection', (ws) => {
 
                 // Send to sender (with delivered status if recipient has active socket)
                 ws.send(JSON.stringify(payload));
-                // Send to receiver
-                wsBroadcastToUser(otherUserId, payload);
+                // Send to receiver (flagged mutedChat when recipient muted this sender)
+                wsBroadcastToUser(otherUserId, { ...payload, mutedChat: recipientMute.muteChat });
 
-                const notifPreview = summarizeChatMessageContent(content, 80);
-                const pushPreview = summarizeChatMessageContent(content, 100);
+                if (!recipientMute.muteChat) {
+                    const notifPreview = summarizeChatMessageContent(content, 80);
+                    const pushPreview = summarizeChatMessageContent(content, 100);
 
-                // Create persistent in-app notification in DB for recipient
-                try {
-                    await prisma.notification.create({
-                        data: {
-                            userId: otherUserId,
-                            title: `New message from ${visibleSenderName}`,
-                            message: notifPreview,
-                            type: 'CHAT_MESSAGE',
-                            payload: JSON.stringify({
-                                conversationId,
-                                senderId: authenticatedUserId,
-                                senderName: visibleSenderName,
-                                url: `/chat/${conversationId}?otherName=${encodeURIComponent(visibleSenderName)}`
-                            })
-                        }
-                    });
-                } catch (notifErr) {
-                    console.error('[Chat notification error]', notifErr);
-                }
-
-                // Always send Expo Push Notification so mobile notification drawer displays it
-                try {
-                    const recipient = await prisma.user.findUnique({ where: { id: otherUserId } });
-                    if (recipient) {
-                        await sendPushToUser(
-                            recipient,
-                            `New message from ${visibleSenderName}`,
-                            pushPreview,
-                            {
-                                url: `/chat/${conversationId}?otherName=${encodeURIComponent(visibleSenderName)}`,
+                    // Create persistent in-app notification in DB for recipient
+                    try {
+                        await prisma.notification.create({
+                            data: {
+                                userId: otherUserId,
+                                title: `New message from ${visibleSenderName}`,
+                                message: notifPreview,
                                 type: 'CHAT_MESSAGE',
-                                conversationId,
-                                senderId: authenticatedUserId,
-                                senderName: visibleSenderName,
+                                payload: JSON.stringify({
+                                    conversationId,
+                                    senderId: authenticatedUserId,
+                                    senderName: visibleSenderName,
+                                    url: `/chat/${conversationId}?otherName=${encodeURIComponent(visibleSenderName)}`
+                                })
                             }
-                        );
+                        });
+                    } catch (notifErr) {
+                        console.error('[Chat notification error]', notifErr);
                     }
-                } catch (pushErr) {
-                    console.error('[Message push notification error]', pushErr);
+
+                    // Always send Expo Push Notification so mobile notification drawer displays it
+                    try {
+                        const recipient = await prisma.user.findUnique({ where: { id: otherUserId } });
+                        if (recipient) {
+                            await sendPushToUser(
+                                recipient,
+                                `New message from ${visibleSenderName}`,
+                                pushPreview,
+                                {
+                                    url: `/chat/${conversationId}?otherName=${encodeURIComponent(visibleSenderName)}`,
+                                    type: 'CHAT_MESSAGE',
+                                    conversationId,
+                                    senderId: authenticatedUserId,
+                                    senderName: visibleSenderName,
+                                }
+                            );
+                        }
+                    } catch (pushErr) {
+                        console.error('[Message push notification error]', pushErr);
+                    }
                 }
 
             } else if (type === 'MESSAGE_DELIVERED') {
@@ -195,6 +210,19 @@ wss.on('connection', (ws) => {
                 });
 
             } else if (type === 'CALL_OFFER') {
+                const safety = await getUserSafetyStatus(authenticatedUserId!, otherUserId);
+                if (safety.isEitherBlocked) {
+                    if (ws.readyState === WebSocket.OPEN) {
+                        ws.send(JSON.stringify({
+                            type: 'CALL_REJECTED',
+                            conversationId,
+                            reason: 'blocked',
+                        }));
+                    }
+                    return;
+                }
+                const recipientMute = await getRecipientMutePrefs(otherUserId, authenticatedUserId!);
+
                 // End any previous pending calls for this conversation so re-calls work seamlessly
                 await prisma.callRequest.updateMany({
                     where: { conversationId, status: 'PENDING' },
@@ -232,58 +260,62 @@ wss.on('connection', (ws) => {
                             wsBroadcastToUser(currentCallerId, { type: 'CALL_ENDED', conversationId, callRequestId: currentCallReqId, reason: 'timeout' });
                             wsBroadcastToUser(currentRecipientId, { type: 'CALL_ENDED', conversationId, callRequestId: currentCallReqId, reason: 'timeout' });
 
-                            await prisma.notification.create({
-                                data: {
-                                    userId: currentRecipientId,
-                                    title: `Missed call from ${callerName}`,
-                                    message: `You missed a call from ${callerName}. Tap to chat or call back.`,
-                                    type: 'MISSED_CALL',
-                                    payload: JSON.stringify({
-                                        conversationId,
-                                        senderId: currentCallerId,
-                                        senderName: callerName,
-                                        callRequestId: currentCallReqId,
-                                        missedAlerted: false,
-                                        url: '/calls',
-                                    }),
-                                },
-                            }).catch(() => {});
-
-                            const recipientUser = await prisma.user.findUnique({ where: { id: currentRecipientId } });
-                            if (recipientUser) {
-                                await sendPushToUser(recipientUser, 'Call missed', 'Call missed', {
-                                    type: 'CALL_CANCELLED',
-                                    conversationId,
-                                    callRequestId: currentCallReqId,
-                                }, { silentDataOnly: true });
-
-                                await sendPushToUser(
-                                    recipientUser,
-                                    `Missed call from ${callerName}`,
-                                    `You missed a call from ${callerName}. Tap to chat or call back.`,
-                                    {
+                            const latestMute = await getRecipientMutePrefs(currentRecipientId, currentCallerId);
+                            if (!latestMute.muteCalls) {
+                                await prisma.notification.create({
+                                    data: {
+                                        userId: currentRecipientId,
+                                        title: `Missed call from ${callerName}`,
+                                        message: `You missed a call from ${callerName}. Tap to chat or call back.`,
                                         type: 'MISSED_CALL',
-                                        conversationId,
-                                        senderId: currentCallerId,
-                                        senderName: callerName,
-                                        callRequestId: currentCallReqId,
-                                        url: '/calls',
+                                        payload: JSON.stringify({
+                                            conversationId,
+                                            senderId: currentCallerId,
+                                            senderName: callerName,
+                                            callRequestId: currentCallReqId,
+                                            missedAlerted: false,
+                                            url: '/calls',
+                                        }),
                                     },
-                                    { channelId: 'alerts_v3' }
-                                );
+                                }).catch(() => {});
+
+                                const recipientUser = await prisma.user.findUnique({ where: { id: currentRecipientId } });
+                                if (recipientUser) {
+                                    await sendPushToUser(recipientUser, 'Call missed', 'Call missed', {
+                                        type: 'CALL_CANCELLED',
+                                        conversationId,
+                                        callRequestId: currentCallReqId,
+                                    }, { silentDataOnly: true });
+
+                                    await sendPushToUser(
+                                        recipientUser,
+                                        `Missed call from ${callerName}`,
+                                        `You missed a call from ${callerName}. Tap to chat or call back.`,
+                                        {
+                                            type: 'MISSED_CALL',
+                                            conversationId,
+                                            senderId: currentCallerId,
+                                            senderName: callerName,
+                                            callRequestId: currentCallReqId,
+                                            url: '/calls',
+                                        },
+                                        { channelId: 'alerts_v3' }
+                                    );
+                                }
                             }
                         }
                     } catch {}
                 }, 60000);
 
-                // Broadcast to all active sockets of the recipient
+                // Broadcast to all active sockets of the recipient (mutedCall silences in-app incoming ring/popup)
                 wsBroadcastToUser(otherUserId, {
                     type: 'CALL_INCOMING',
                     conversationId,
                     callRequestId: callReq.id,
                     sdp,
                     senderName: callerName,
-                    senderId: authenticatedUserId
+                    senderId: authenticatedUserId,
+                    mutedCall: recipientMute.muteCalls,
                 });
                 if (ws.readyState === WebSocket.OPEN) {
                     try {
@@ -291,61 +323,64 @@ wss.on('connection', (ws) => {
                     } catch {}
                 }
 
-                // Create persistent in-app notification in DB
-                try {
-                    await prisma.notification.create({
-                        data: {
-                            userId: otherUserId,
-                            title: `Call from ${callerName}`,
-                            message: `Incoming call regarding your item. Tap to open.`,
-                            type: 'INCOMING_CALL',
-                            payload: JSON.stringify({ conversationId, senderId: authenticatedUserId, callRequestId: callReq.id })
-                        }
-                    });
-                } catch {}
-
-                // High-priority Push Notification with common ringtone channel for background / closed app users
-                try {
-                    const recipient = await prisma.user.findUnique({ where: { id: otherUserId } });
-                    if (recipient) {
-                        const callUrl = `/call/${conversationId}?otherName=${encodeURIComponent(callerName)}&isInitiator=false&callRequestId=${encodeURIComponent(callReq.id)}`;
-                        await sendPushToUser(
-                            recipient,
-                            `📞 Incoming call from ${callerName}`,
-                            'Tap to answer your FindMyThing call',
-                            {
-                                url: callUrl,
+                if (!recipientMute.muteCalls) {
+                    // Create persistent in-app notification in DB
+                    try {
+                        await prisma.notification.create({
+                            data: {
+                                userId: otherUserId,
+                                title: `Call from ${callerName}`,
+                                message: `Incoming call regarding your item. Tap to open.`,
                                 type: 'INCOMING_CALL',
-                                conversationId,
-                                callRequestId: callReq.id,
-                                senderName: callerName,
-                            },
-                            { channelId: 'calls_v4', sound: 'ringtone.wav', categoryId: 'incoming_call' }
-                        );
-                        // Follow-up ring pulse after 10s if receiver still hasn't answered/rejected (helps wake closed phones)
-                        setTimeout(async () => {
-                            try {
-                                const latest = await prisma.callRequest.findUnique({ where: { id: callReq.id } });
-                                if (latest && latest.status === 'PENDING') {
-                                    await sendPushToUser(
-                                        recipient,
-                                        `📞 Incoming call from ${callerName}`,
-                                        'Ringing... Tap to answer',
-                                        {
-                                            url: callUrl,
-                                            type: 'INCOMING_CALL',
-                                            conversationId,
-                                            callRequestId: callReq.id,
-                                            senderName: callerName,
-                                        },
-                                        { channelId: 'calls_v4', sound: 'ringtone.wav', categoryId: 'incoming_call' }
-                                    );
-                                }
-                            } catch {}
-                        }, 10000);
+                                payload: JSON.stringify({ conversationId, senderId: authenticatedUserId, callRequestId: callReq.id })
+                            }
+                        });
+                    } catch {}
+
+                    // High-priority Push Notification with common ringtone channel for background / closed app users
+                    try {
+                        const recipient = await prisma.user.findUnique({ where: { id: otherUserId } });
+                        if (recipient) {
+                            const callUrl = `/call/${conversationId}?otherName=${encodeURIComponent(callerName)}&isInitiator=false&callRequestId=${encodeURIComponent(callReq.id)}`;
+                            await sendPushToUser(
+                                recipient,
+                                `📞 Incoming call from ${callerName}`,
+                                'Tap to answer your FindMyThing call',
+                                {
+                                    url: callUrl,
+                                    type: 'INCOMING_CALL',
+                                    conversationId,
+                                    callRequestId: callReq.id,
+                                    senderName: callerName,
+                                },
+                                { channelId: 'calls_v4', sound: 'ringtone.wav', categoryId: 'incoming_call' }
+                            );
+                            // Follow-up ring pulse after 10s if receiver still hasn't answered/rejected (helps wake closed phones)
+                            setTimeout(async () => {
+                                try {
+                                    const latest = await prisma.callRequest.findUnique({ where: { id: callReq.id } });
+                                    const latestMute = await getRecipientMutePrefs(otherUserId, authenticatedUserId!);
+                                    if (latest && latest.status === 'PENDING' && !latestMute.muteCalls) {
+                                        await sendPushToUser(
+                                            recipient,
+                                            `📞 Incoming call from ${callerName}`,
+                                            'Ringing... Tap to answer',
+                                            {
+                                                url: callUrl,
+                                                type: 'INCOMING_CALL',
+                                                conversationId,
+                                                callRequestId: callReq.id,
+                                                senderName: callerName,
+                                            },
+                                            { channelId: 'calls_v4', sound: 'ringtone.wav', categoryId: 'incoming_call' }
+                                        );
+                                    }
+                                } catch {}
+                            }, 10000);
+                        }
+                    } catch (callPushErr) {
+                        console.error('[Call push notification error]', callPushErr);
                     }
-                } catch (callPushErr) {
-                    console.error('[Call push notification error]', callPushErr);
                 }
 
             } else if (type === 'CALL_ANSWER') {
@@ -378,6 +413,8 @@ wss.on('connection', (ws) => {
                         data: { status: 'MISSED', endedAt: new Date() },
                     });
                     for (const mc of pendingCalls) {
+                        const mcMute = await getRecipientMutePrefs(mc.recipientId, mc.initiatorId);
+                        if (mcMute.muteCalls) continue;
                         const cName = getVisibleUserName(mc.initiator);
                         await prisma.notification.create({
                             data: {
@@ -400,7 +437,8 @@ wss.on('connection', (ws) => {
                 await prisma.callRequest.updateMany({ where: { conversationId, status: 'ACCEPTED' }, data: { status: 'ENDED', endedAt: new Date() } });
                 wsBroadcastToUser(otherUserId, { type: 'CALL_ENDED', conversationId });
                 try {
-                    if (peerUser) {
+                    const peerMute = await getRecipientMutePrefs(otherUserId, authenticatedUserId!);
+                    if (peerUser && !peerMute.muteCalls) {
                         await sendPushToUser(peerUser, 'Call ended', 'Call ended', {
                             type: 'CALL_CANCELLED',
                             conversationId,
@@ -578,6 +616,41 @@ function getVisibleUserName(user: { id?: string; name?: string | null; publicId?
         return fallback;
     }
     return user.name || user.publicId || fallback;
+}
+
+async function getUserSafetyStatus(meId: string, otherId: string) {
+    const [blocks, mute] = await Promise.all([
+        prisma.blockedUser.findMany({
+            where: {
+                OR: [
+                    { blockerId: meId, blockedId: otherId },
+                    { blockerId: otherId, blockedId: meId },
+                ],
+            },
+        }),
+        prisma.userMute.findUnique({
+            where: { muterId_mutedUserId: { muterId: meId, mutedUserId: otherId } },
+        }),
+    ]);
+    const isBlockedByMe = blocks.some(b => b.blockerId === meId && b.blockedId === otherId);
+    const hasBlockedMe = blocks.some(b => b.blockerId === otherId && b.blockedId === meId);
+    return {
+        isBlockedByMe,
+        hasBlockedMe,
+        isEitherBlocked: isBlockedByMe || hasBlockedMe,
+        muteChat: Boolean(mute?.muteChat),
+        muteCalls: Boolean(mute?.muteCalls),
+    };
+}
+
+async function getRecipientMutePrefs(recipientId: string, senderId: string) {
+    const mute = await prisma.userMute.findUnique({
+        where: { muterId_mutedUserId: { muterId: recipientId, mutedUserId: senderId } },
+    });
+    return {
+        muteChat: Boolean(mute?.muteChat),
+        muteCalls: Boolean(mute?.muteCalls),
+    };
 }
 
 function isValidExpoPushToken(token?: string | null): token is string {
@@ -1601,6 +1674,10 @@ app.delete('/api/auth/account', authenticateToken, async (req: any, res: any) =>
                 await tx.item.deleteMany({ where: { id: { in: itemIds } } });
             }
 
+            await tx.blockedUser.deleteMany({ where: { OR: [{ blockerId: userId }, { blockedId: userId }] } });
+            await tx.userReport.deleteMany({ where: { OR: [{ reporterId: userId }, { reportedUserId: userId }] } });
+            await tx.userMute.deleteMany({ where: { OR: [{ muterId: userId }, { mutedUserId: userId }] } });
+
             await tx.user.delete({ where: { id: userId } });
         });
         res.json({ success: true });
@@ -1921,6 +1998,11 @@ app.get('/api/calls/pending', authenticateToken, async (req: any, res: any) => {
         });
         if (!call) return res.json({ call: null });
 
+        const safety = await getUserSafetyStatus(userId, call.initiatorId);
+        if (safety.isEitherBlocked || safety.muteCalls) {
+            return res.json({ call: null });
+        }
+
         let parsedSdp = null;
         try { parsedSdp = call.sdp ? JSON.parse(call.sdp) : null; } catch {}
         const iceCandidates = pendingCallIceMap.get(call.conversationId) || [];
@@ -2157,9 +2239,19 @@ app.get('/api/calls/history', authenticateToken, async (req: any, res: any) => {
             },
         });
 
+        const [mutes, blocks] = await Promise.all([
+            prisma.userMute.findMany({ where: { muterId: userId } }),
+            prisma.blockedUser.findMany({ where: { OR: [{ blockerId: userId }, { blockedId: userId }] } }),
+        ]);
+        const muteMap = new Map(mutes.map(m => [m.mutedUserId, m]));
+        const blockedByMeSet = new Set(blocks.filter(b => b.blockerId === userId).map(b => b.blockedId));
+        const blockedMeSet = new Set(blocks.filter(b => b.blockedId === userId).map(b => b.blockerId));
+
         const formatted = calls.map((c: any) => {
             const isOutgoing = c.initiatorId === userId;
             const other = isOutgoing ? c.recipient : c.initiator;
+            const otherUserId = other?.id || (isOutgoing ? c.recipientId : c.initiatorId);
+            const mute = muteMap.get(otherUserId);
             const durationSeconds = c.endedAt && c.createdAt && c.status === 'ENDED'
                 ? Math.max(0, Math.round((new Date(c.endedAt).getTime() - new Date(c.createdAt).getTime()) / 1000))
                 : 0;
@@ -2168,8 +2260,12 @@ app.get('/api/calls/history', authenticateToken, async (req: any, res: any) => {
                 conversationId: c.conversationId,
                 status: c.status,
                 direction: isOutgoing ? 'outgoing' : 'incoming',
-                otherUserId: other?.id || (isOutgoing ? c.recipientId : c.initiatorId),
+                otherUserId,
                 otherName: getVisibleUserName(other, 'User'),
+                muteChat: Boolean(mute?.muteChat),
+                muteCalls: Boolean(mute?.muteCalls),
+                isBlockedByMe: blockedByMeSet.has(otherUserId),
+                hasBlockedMe: blockedMeSet.has(otherUserId),
                 createdAt: c.createdAt,
                 endedAt: c.endedAt,
                 durationSeconds,
@@ -2255,16 +2351,26 @@ app.get('/api/calls/missed-unseen', authenticateToken, async (req: any, res: any
             try {
                 const payload = n.payload ? JSON.parse(n.payload) : {};
                 if (payload.missedAlerted === false) {
-                    unseen.push({
-                        notificationId: n.id,
-                        title: n.title,
-                        message: n.message,
-                        conversationId: payload.conversationId,
-                        senderId: payload.senderId,
-                        senderName: payload.senderName || 'Someone',
-                        callRequestId: payload.callRequestId,
-                        createdAt: n.createdAt,
-                    });
+                    const senderId = payload.senderId ? String(payload.senderId) : '';
+                    let skipAlert = false;
+                    if (senderId) {
+                        const safety = await getUserSafetyStatus(userId, senderId);
+                        if (safety.isEitherBlocked || safety.muteCalls) {
+                            skipAlert = true;
+                        }
+                    }
+                    if (!skipAlert) {
+                        unseen.push({
+                            notificationId: n.id,
+                            title: n.title,
+                            message: n.message,
+                            conversationId: payload.conversationId,
+                            senderId: payload.senderId,
+                            senderName: payload.senderName || 'Someone',
+                            callRequestId: payload.callRequestId,
+                            createdAt: n.createdAt,
+                        });
+                    }
                     await prisma.notification.update({
                         where: { id: n.id },
                         data: { payload: JSON.stringify({ ...payload, missedAlerted: true }) },
@@ -4597,6 +4703,185 @@ app.get('/api/users/me/pending-requests', authenticateToken, async (req: any, re
     }
 });
 
+// ====== User Public Profile, Report, Block & Mute REST API ======
+
+app.get('/api/users/blocked', authenticateToken, async (req: any, res: any) => {
+    try {
+        const userId = req.user.id;
+        const blocks = await prisma.blockedUser.findMany({
+            where: { blockerId: userId },
+            orderBy: { createdAt: 'desc' },
+            include: {
+                blocked: { select: { id: true, name: true, publicId: true, showNameToOthers: true } },
+            },
+        });
+        res.json(blocks.map((b: any) => ({
+            id: b.blockedId,
+            displayName: getVisibleUserName(b.blocked, 'User'),
+            publicId: b.blocked?.publicId || null,
+            blockedAt: b.createdAt,
+        })));
+    } catch (e: any) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.get('/api/users/:userId/profile', authenticateToken, async (req: any, res: any) => {
+    try {
+        const meId = req.user.id;
+        const targetId = String(req.params.userId || '').trim();
+        if (!targetId) return res.status(400).json({ error: 'User ID required' });
+
+        const targetUser = await prisma.user.findUnique({
+            where: { id: targetId },
+            select: {
+                id: true,
+                name: true,
+                publicId: true,
+                showNameToOthers: true,
+                createdAt: true,
+            },
+        });
+        if (!targetUser) return res.status(404).json({ error: 'User not found' });
+
+        const [itemsReported, itemsRecovered, complaintsFiled, safety, existingReport] = await Promise.all([
+            prisma.item.count({ where: { userId: targetId } }),
+            prisma.item.count({ where: { userId: targetId, status: 'RECOVERED' } }),
+            prisma.complaint.count({ where: { userId: targetId } }),
+            getUserSafetyStatus(meId, targetId),
+            prisma.userReport.findFirst({ where: { reporterId: meId, reportedUserId: targetId } }),
+        ]);
+
+        res.json({
+            id: targetUser.id,
+            displayName: getVisibleUserName(targetUser, 'User'),
+            publicId: targetUser.publicId || (await ensureUserPublicId(targetUser)),
+            showNameToOthers: targetUser.showNameToOthers,
+            memberSince: targetUser.createdAt,
+            stats: {
+                itemsReported,
+                itemsRecovered,
+                complaintsFiled,
+            },
+            isBlockedByMe: safety.isBlockedByMe,
+            hasBlockedMe: safety.hasBlockedMe,
+            muteChat: safety.muteChat,
+            muteCalls: safety.muteCalls,
+            alreadyReportedByMe: Boolean(existingReport),
+        });
+    } catch (e: any) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.post('/api/users/:userId/block', authenticateToken, async (req: any, res: any) => {
+    try {
+        const meId = req.user.id;
+        const targetId = String(req.params.userId || '').trim();
+        if (!targetId || targetId === meId) {
+            return res.status(400).json({ error: 'Invalid user to block' });
+        }
+        const targetExists = await prisma.user.findUnique({ where: { id: targetId }, select: { id: true } });
+        if (!targetExists) return res.status(404).json({ error: 'User not found' });
+
+        await prisma.blockedUser.upsert({
+            where: { blockerId_blockedId: { blockerId: meId, blockedId: targetId } },
+            create: { blockerId: meId, blockedId: targetId },
+            update: {},
+        });
+        wsBroadcastToUser(targetId, { type: 'USER_BLOCK_UPDATED', byUserId: meId, targetUserId: targetId, blocked: true });
+        res.json({ success: true, blocked: true });
+    } catch (e: any) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.delete('/api/users/:userId/block', authenticateToken, async (req: any, res: any) => {
+    try {
+        const meId = req.user.id;
+        const targetId = String(req.params.userId || '').trim();
+        await prisma.blockedUser.deleteMany({
+            where: { blockerId: meId, blockedId: targetId },
+        });
+        wsBroadcastToUser(targetId, { type: 'USER_BLOCK_UPDATED', byUserId: meId, targetUserId: targetId, blocked: false });
+        res.json({ success: true, blocked: false });
+    } catch (e: any) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.post('/api/users/:userId/report', authenticateToken, async (req: any, res: any) => {
+    try {
+        const meId = req.user.id;
+        const targetId = String(req.params.userId || '').trim();
+        const { reason, details, contextType, conversationId } = req.body || {};
+
+        if (!targetId || targetId === meId) {
+            return res.status(400).json({ error: 'Invalid user to report' });
+        }
+        if (typeof reason !== 'string' || !reason.trim()) {
+            return res.status(400).json({ error: 'Report reason is required' });
+        }
+        const targetExists = await prisma.user.findUnique({ where: { id: targetId }, select: { id: true } });
+        if (!targetExists) return res.status(404).json({ error: 'User not found' });
+
+        const report = await prisma.userReport.create({
+            data: {
+                reporterId: meId,
+                reportedUserId: targetId,
+                reason: reason.trim().slice(0, 120),
+                details: typeof details === 'string' && details.trim() ? details.trim().slice(0, 1000) : null,
+                contextType: typeof contextType === 'string' ? contextType.slice(0, 32) : 'PROFILE',
+                conversationId: typeof conversationId === 'string' ? conversationId : null,
+            },
+        });
+        res.json({ success: true, reportId: report.id });
+    } catch (e: any) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.put('/api/users/:userId/mute', authenticateToken, async (req: any, res: any) => {
+    try {
+        const meId = req.user.id;
+        const targetId = String(req.params.userId || '').trim();
+        if (!targetId || targetId === meId) {
+            return res.status(400).json({ error: 'Invalid target user' });
+        }
+        const targetExists = await prisma.user.findUnique({ where: { id: targetId }, select: { id: true } });
+        if (!targetExists) return res.status(404).json({ error: 'User not found' });
+
+        const existing = await prisma.userMute.findUnique({
+            where: { muterId_mutedUserId: { muterId: meId, mutedUserId: targetId } },
+        });
+
+        const nextMuteChat = typeof req.body?.muteChat === 'boolean' ? req.body.muteChat : Boolean(existing?.muteChat);
+        const nextMuteCalls = typeof req.body?.muteCalls === 'boolean' ? req.body.muteCalls : Boolean(existing?.muteCalls);
+
+        if (!nextMuteChat && !nextMuteCalls) {
+            await prisma.userMute.deleteMany({ where: { muterId: meId, mutedUserId: targetId } });
+            return res.json({ success: true, muteChat: false, muteCalls: false });
+        }
+
+        const saved = await prisma.userMute.upsert({
+            where: { muterId_mutedUserId: { muterId: meId, mutedUserId: targetId } },
+            create: {
+                muterId: meId,
+                mutedUserId: targetId,
+                muteChat: nextMuteChat,
+                muteCalls: nextMuteCalls,
+            },
+            update: {
+                muteChat: nextMuteChat,
+                muteCalls: nextMuteCalls,
+            },
+        });
+        res.json({ success: true, muteChat: saved.muteChat, muteCalls: saved.muteCalls });
+    } catch (e: any) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
 // ====== Chat REST API ======
 
 // Create or get existing conversation
@@ -4658,14 +4943,28 @@ app.get('/api/conversations', authenticateToken, async (req: any, res: any) => {
             },
             orderBy: { updatedAt: 'desc' }
         });
+        const [mutes, blocks] = await Promise.all([
+            prisma.userMute.findMany({ where: { muterId: userId } }),
+            prisma.blockedUser.findMany({ where: { OR: [{ blockerId: userId }, { blockedId: userId }] } }),
+        ]);
+        const muteMap = new Map(mutes.map(m => [m.mutedUserId, m]));
+        const blockedByMeSet = new Set(blocks.filter(b => b.blockerId === userId).map(b => b.blockedId));
+        const blockedMeSet = new Set(blocks.filter(b => b.blockedId === userId).map(b => b.blockerId));
+
         const byOtherUser = new Map<string, any>();
         for (const c of conversations) {
+            const otherId = c.initiatorId === userId ? c.recipientId : c.initiatorId;
+            const mute = muteMap.get(otherId);
             const formatted = {
                 ...c,
+                otherUserId: otherId,
+                muteChat: Boolean(mute?.muteChat),
+                muteCalls: Boolean(mute?.muteCalls),
+                isBlockedByMe: blockedByMeSet.has(otherId),
+                hasBlockedMe: blockedMeSet.has(otherId),
                 initiator: { id: c.initiator.id, name: getVisibleUserName(c.initiator) },
                 recipient: { id: c.recipient.id, name: getVisibleUserName(c.recipient) },
             };
-            const otherId = c.initiatorId === userId ? c.recipientId : c.initiatorId;
             const existing = byOtherUser.get(otherId);
             if (!existing) {
                 byOtherUser.set(otherId, formatted);
@@ -4691,10 +4990,15 @@ app.get('/api/conversations/:id', authenticateToken, async (req: any, res: any) 
         });
         if (!conv) return res.status(404).json({ error: 'Conversation not found' });
         const other = conv.initiatorId === userId ? conv.recipient : conv.initiator;
+        const safety = await getUserSafetyStatus(userId, other.id);
         res.json({
             id: conv.id,
             otherUserId: other.id,
             otherName: getVisibleUserName(other, 'User'),
+            isBlockedByMe: safety.isBlockedByMe,
+            hasBlockedMe: safety.hasBlockedMe,
+            muteChat: safety.muteChat,
+            muteCalls: safety.muteCalls,
         });
     } catch (e: any) {
         res.status(500).json({ error: e.message });
@@ -4748,13 +5052,19 @@ app.post('/api/conversations/:id/messages', authenticateToken, async (req: any, 
         const conv = await prisma.conversation.findFirst({ where: { id, OR: [{ initiatorId: userId }, { recipientId: userId }] } });
         if (!conv) return res.status(403).json({ error: 'Not in this conversation' });
 
+        const otherUserId = conv.initiatorId === userId ? conv.recipientId : conv.initiatorId;
+        const safety = await getUserSafetyStatus(userId, otherUserId);
+        if (safety.isEitherBlocked) {
+            return res.status(403).json({ error: 'Cannot send messages because a user is blocked.' });
+        }
+        const recipientMute = await getRecipientMutePrefs(otherUserId, userId);
+
         const message = await prisma.message.create({
             data: { content, conversationId: id, senderId: userId },
             include: { sender: { select: { id: true, name: true, publicId: true, showNameToOthers: true } } }
         });
         await prisma.conversation.update({ where: { id }, data: { updatedAt: new Date() } });
 
-        const otherUserId = conv.initiatorId === userId ? conv.recipientId : conv.initiatorId;
         const senderName = getVisibleUserName(message.sender, 'Someone');
         wsBroadcastToUser(otherUserId, {
             type: 'CHAT_MESSAGE',
@@ -4766,15 +5076,18 @@ app.post('/api/conversations/:id/messages', authenticateToken, async (req: any, 
             createdAt: message.createdAt,
             delivered: Boolean(wsClients.get(otherUserId)?.size),
             read: false,
+            mutedChat: recipientMute.muteChat,
         });
-        await notifyUserAction({
-            userId: otherUserId,
-            title: `New message from ${senderName}`,
-            message: summarizeChatMessageContent(content, 100),
-            type: 'CHAT_MESSAGE',
-            url: `/chat/${id}?otherName=${encodeURIComponent(senderName)}`,
-            payload: { conversationId: id, senderId: userId, senderName },
-        });
+        if (!recipientMute.muteChat) {
+            await notifyUserAction({
+                userId: otherUserId,
+                title: `New message from ${senderName}`,
+                message: summarizeChatMessageContent(content, 100),
+                type: 'CHAT_MESSAGE',
+                url: `/chat/${id}?otherName=${encodeURIComponent(senderName)}`,
+                payload: { conversationId: id, senderId: userId, senderName },
+            });
+        }
 
         res.json({
             ...message,

@@ -1,7 +1,8 @@
 import { ChevronDown } from 'lucide-react-native';
 import { useState } from 'react';
-import { Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, ViewStyle } from 'react-native';
+import { Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View, ViewStyle } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
+import AppTextInput from './AppTextInput';
 
 interface CategoryPickerProps {
     label: string;
@@ -24,7 +25,7 @@ const CATEGORIES = [
 ];
 
 export default function CategoryPicker({ label, value, onChange, style }: CategoryPickerProps) {
-    const { colors } = useTheme();
+    const { theme, colors } = useTheme();
     const [modalVisible, setModalVisible] = useState(false);
     const [customCategory, setCustomCategory] = useState('');
     const [showCustomInput, setShowCustomInput] = useState(false);
@@ -73,13 +74,13 @@ export default function CategoryPicker({ label, value, onChange, style }: Catego
                     styles.input,
                     {
                         backgroundColor: colors.surface,
-                        borderColor: isFocused ? colors.primary : colors.border,
-                        borderWidth: isFocused ? 2 : 1,
+                        borderColor: isFocused ? colors.primary : colors.inputBorder,
+                        borderWidth: isFocused ? 2 : (theme === 'light' ? 1.5 : 1),
                     }
                 ]}
                 activeOpacity={0.7}
             >
-                <Text style={[styles.inputText, { color: value ? colors.text : colors.textSecondary }]}>
+                <Text style={[styles.inputText, { color: value ? colors.text : colors.placeholder }]}>
                     {value || 'Select a category'}
                 </Text>
                 <ChevronDown size={20} color={colors.textSecondary} />
@@ -125,17 +126,16 @@ export default function CategoryPicker({ label, value, onChange, style }: Catego
                         ) : (
                             <>
                                 <Text style={[styles.modalTitle, { color: colors.text }]}>Enter Custom Category</Text>
-                                <TextInput
+                                <AppTextInput
+                                    bordered
                                     style={[
                                         styles.customInput,
                                         {
                                             backgroundColor: colors.background,
-                                            borderColor: colors.border,
                                             color: colors.text
                                         }
                                     ]}
                                     placeholder="Type your category here..."
-                                    placeholderTextColor={colors.textSecondary}
                                     value={customCategory}
                                     onChangeText={setCustomCategory}
                                     autoFocus

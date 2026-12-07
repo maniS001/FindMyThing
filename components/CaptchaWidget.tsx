@@ -3,11 +3,11 @@ import React, { forwardRef, useCallback, useImperativeHandle, useState } from 'r
 import {
     StyleSheet,
     Text,
-    TextInput,
     TouchableOpacity,
     View,
 } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
+import AppTextInput from './AppTextInput';
 
 export interface CaptchaRef {
     /** Returns typed answer and the correct answer for local validation. */
@@ -95,14 +95,15 @@ const CaptchaWidget = forwardRef<CaptchaRef>((_, ref) => {
             </View>
 
             {/* Answer Input */}
-            <TextInput
+            <AppTextInput
+                bordered
+                focusedBorderColor={shakeError ? '#ff4d4f' : undefined}
                 style={[styles.input, {
                     color: colors.text,
                     backgroundColor: colors.surface,
-                    borderColor: shakeError ? '#ff4d4f' : colors.border,
+                    ...(shakeError ? { borderColor: '#ff4d4f' } : {}),
                 }]}
                 placeholder="Type the answer"
-                placeholderTextColor={colors.textSecondary}
                 keyboardType="number-pad"
                 value={answer}
                 onChangeText={(t) => { setAnswer(t); setShakeError(false); }}

@@ -7,36 +7,46 @@ interface InputProps extends TextInputProps {
     error?: string;
 }
 
-export default function Input({ label, error, style, ...props }: InputProps) {
-    const { colors } = useTheme();
+export default function Input({
+    label,
+    error,
+    style,
+    placeholder,
+    placeholderTextColor,
+    onFocus,
+    onBlur,
+    ...props
+}: InputProps) {
+    const { theme, colors } = useTheme();
     const [isFocused, setIsFocused] = useState(false);
 
     return (
         <View style={styles.container}>
             {label && <Text style={[styles.label, { color: colors.textSecondary }]}>{label}</Text>}
             <TextInput
+                {...props}
                 style={[
                     styles.input,
                     props.multiline && { height: 120, textAlignVertical: 'top', paddingTop: 16 },
                     {
                         backgroundColor: colors.surface,
-                        borderColor: error ? colors.error : (isFocused ? colors.primary : colors.border),
-                        borderWidth: isFocused ? 2 : 1,
+                        borderColor: error ? colors.error : (isFocused ? colors.primary : colors.inputBorder),
+                        borderWidth: isFocused ? 2 : (theme === 'light' ? 1.5 : 1),
                         color: colors.text
                     },
                     error ? styles.inputError : null,
                     style
                 ]}
-                placeholderTextColor={colors.textSecondary}
+                placeholder={isFocused ? '' : placeholder}
+                placeholderTextColor={placeholderTextColor ?? colors.placeholder}
                 onFocus={(e) => {
                     setIsFocused(true);
-                    props.onFocus?.(e);
+                    onFocus?.(e);
                 }}
                 onBlur={(e) => {
                     setIsFocused(false);
-                    props.onBlur?.(e);
+                    onBlur?.(e);
                 }}
-                {...props}
             />
             {error && <Text style={[styles.errorText, { color: colors.error }]}>{error}</Text>}
         </View>

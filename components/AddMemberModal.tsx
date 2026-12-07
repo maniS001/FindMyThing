@@ -11,7 +11,6 @@ import {
     Share,
     StyleSheet,
     Text,
-    TextInput,
     TouchableOpacity,
     View,
 } from 'react-native';
@@ -21,6 +20,7 @@ import * as SMS from 'expo-sms';
 import { API_URL, APP_WEB_URL } from '../constants/api';
 import { useTheme } from '../contexts/ThemeContext';
 import { showAlert } from '../utils/alert';
+import AppTextInput from './AppTextInput';
 
 interface AddMemberModalProps {
     visible: boolean;
@@ -278,15 +278,14 @@ export default function AddMemberModal({
 
                                     <View style={styles.phoneInputContainer}>
                                         <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Manual Entry</Text>
-                                        <View style={[styles.phoneRow, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                                        <View style={[styles.phoneRow, { backgroundColor: colors.background, borderColor: colors.inputBorder, borderWidth: 1.5 }]}>
                                             <TouchableOpacity style={styles.countryPickerButton} onPress={() => setShowCountryPicker(true)}>
                                                 <Text style={[styles.countryCodeText, { color: colors.text }]}>{selectedCountry.flag} {selectedCountry.code}</Text>
                                                 <ChevronDown size={16} color={colors.textSecondary} style={{ marginLeft: 6 }} />
                                             </TouchableOpacity>
-                                            <TextInput
+                                            <AppTextInput
                                                 style={[styles.phoneInput, { color: colors.text }]}
                                                 placeholder="Phone Number"
-                                                placeholderTextColor={colors.textSecondary}
                                                 value={memberIdentifier}
                                                 onChangeText={setMemberIdentifier}
                                                 keyboardType="phone-pad"
@@ -377,10 +376,10 @@ export default function AddMemberModal({
                             </TouchableOpacity>
                         </View>
                         <View style={{ paddingHorizontal: 4, paddingBottom: 10 }}>
-                            <TextInput
-                                style={{ backgroundColor: colors.background, color: colors.text, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.border }}
+                            <AppTextInput
+                                bordered
+                                style={{ backgroundColor: colors.background, color: colors.text, padding: 12, borderRadius: 12 }}
                                 placeholder="Search contacts..."
-                                placeholderTextColor={colors.textSecondary}
                                 value={contactSearchQuery}
                                 onChangeText={setContactSearchQuery}
                             />

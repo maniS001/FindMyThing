@@ -13,7 +13,9 @@ interface ThemeContextType {
         secondary: string;
         text: string;
         textSecondary: string;
+        placeholder: string;
         border: string;
+        inputBorder: string;
         card: string;
         error: string;
         success: string;
@@ -30,7 +32,9 @@ const lightColors = {
     secondary: '#10B981',
     text: '#1E293B',
     textSecondary: '#64748B',
+    placeholder: '#94A3B8',
     border: '#E2E8F0',
+    inputBorder: '#64748B',
     card: '#FFFFFF',
     error: '#EF4444',
     success: '#10B981',
@@ -46,7 +50,9 @@ const darkColors = {
     secondary: '#34D399',
     text: '#F1F5F9',
     textSecondary: '#94A3B8',
+    placeholder: '#64748B',
     border: '#334155',
+    inputBorder: '#475569',
     card: '#1E293B',
     error: '#F87171',
     success: '#34D399',

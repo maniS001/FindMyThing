@@ -2,8 +2,9 @@ import React, { useCallback, useRef, useState } from 'react';
 import { View, Text, TouchableOpacity, FlatList, StyleSheet, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { MessageCircle, Trash2 } from 'lucide-react-native';
+import { BellOff, MessageCircle, ShieldAlert, Trash2 } from 'lucide-react-native';
 import ConfirmModal from '../../components/ConfirmModal';
+import UserProfileModal from '../../components/UserProfileModal';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL } from '../../constants/api';
@@ -15,6 +16,11 @@ interface Conversation {
     id: string;
     initiatorId: string;
     recipientId: string;
+    otherUserId?: string;
+    muteChat?: boolean;
+    muteCalls?: boolean;
+    isBlockedByMe?: boolean;
+    hasBlockedMe?: boolean;
     initiator: { id: string; name: string };
     recipient: { id: string; name: string };
     complaint?: { id: string; name: string } | null;
@@ -30,6 +36,7 @@ export default function ChatInbox() {
     const [loading, setLoading] = useState(true);
     const [deleteTarget, setDeleteTarget] = useState<Conversation | null>(null);
     const [deleting, setDeleting] = useState(false);
+    const [profileTarget, setProfileTarget] = useState<{ userId: string; name: string; conversationId: string } | null>(null);
     const navLockRef = useRef(false);
     const longPressGuardRef = useRef(false);
 
@@ -97,12 +104,24 @@ export default function ChatInbox() {
                 onLongPress={() => confirmDeleteConversation(item)}
                 delayLongPress={350}
             >
-                <View style={[styles.avatar, { backgroundColor: '#7C3AED' }]}>
+                <TouchableOpacity
+                    activeOpacity={0.8}
+                    onPress={() => setProfileTarget({ userId: other.id, name: other.name, conversationId: item.id })}
+                    style={[styles.avatar, { backgroundColor: item.isBlockedByMe ? '#64748B' : '#7C3AED' }]}
+                >
                     <Text style={styles.avatarText}>{other.name[0].toUpperCase()}</Text>
-                </View>
+                </TouchableOpacity>
                 <View style={styles.rowContent}>
                     <View style={styles.rowHeader}>
-                        <Text style={[styles.name, { color: colors.text }]}>{other.name}</Text>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, marginRight: 8 }}>
+                            <Text style={[styles.name, { color: colors.text }]} numberOfLines={1}>{other.name}</Text>
+                            {item.muteChat && <BellOff size={14} color="#F59E0B" />}
+                            {item.isBlockedByMe && (
+                                <View style={{ backgroundColor: '#EF444420', paddingHorizontal: 6, paddingVertical: 1, borderRadius: 6 }}>
+                                    <Text style={{ color: '#EF4444', fontSize: 10, fontWeight: '700' }}>Blocked</Text>
+                                </View>
+                            )}
+                        </View>
                         <Text style={[styles.time, { color: colors.textSecondary }]}>
                             {new Date(item.updatedAt).toLocaleDateString()}
                         </Text>
@@ -111,6 +130,13 @@ export default function ChatInbox() {
                         {lastMsg ? formatChatMessagePreview(lastMsg.content) : 'Start the conversation'}
                     </Text>
                 </View>
+                <TouchableOpacity
+                    onPress={() => setProfileTarget({ userId: other.id, name: other.name, conversationId: item.id })}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    style={{ padding: 6 }}
+                >
+                    <ShieldAlert size={16} color={colors.textSecondary} />
+                </TouchableOpacity>
                 <TouchableOpacity
                     onPress={() => confirmDeleteConversation(item)}
                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
@@ -154,6 +180,28 @@ export default function ChatInbox() {
                 loading={deleting}
                 onCancel={() => { if (!deleting) setDeleteTarget(null); }}
                 onConfirm={() => { if (deleteTarget) deleteConversation(deleteTarget.id); }}
+            />
+
+            <UserProfileModal
+                visible={!!profileTarget}
+                userId={profileTarget?.userId || null}
+                fallbackName={profileTarget?.name || 'User'}
+                conversationId={profileTarget?.conversationId}
+                contextType="CHAT"
+                onClose={() => setProfileTarget(null)}
+                onStatusChange={(st) => {
+                    setConversations(prev => prev.map(c => {
+                        const other = getOther(c);
+                        if (other.id !== st.userId) return c;
+                        return {
+                            ...c,
+                            isBlockedByMe: st.isBlockedByMe,
+                            hasBlockedMe: st.hasBlockedMe,
+                            muteChat: st.muteChat,
+                            muteCalls: st.muteCalls,
+                        };
+                    }));
+                }}
             />
         </SafeAreaView>
     );

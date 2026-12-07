@@ -83,7 +83,7 @@ export default function LocationPicker({
     onChange,
     placeholder = 'Choose Current Location or Select on Map',
 }: LocationPickerProps) {
-    const { colors } = useTheme();
+    const { theme, colors } = useTheme();
     const [locating, setLocating] = useState(false);
 
     const [userCoords, setUserCoords] = useState<{ lat: number; lon: number } | null>(null);
@@ -356,13 +356,13 @@ export default function LocationPicker({
             <TouchableOpacity
                 onPress={openMapModal}
                 activeOpacity={0.85}
-                style={[styles.inputContainer, { borderColor: colors.border, backgroundColor: colors.surface, cursor: 'pointer' } as any]}
+                style={[styles.inputContainer, { borderColor: colors.inputBorder, borderWidth: theme === 'light' ? 1.5 : 1, backgroundColor: colors.surface, cursor: 'pointer' } as any]}
             >
                 <MapPin size={20} color={value ? colors.primary : colors.textSecondary} style={[styles.icon, { marginTop: 2 }]} />
                 <Text
                     style={[
                         styles.input,
-                        { color: value ? colors.text : colors.textSecondary },
+                        { color: value ? colors.text : colors.placeholder },
                     ]}
                 >
                     {value || placeholder}

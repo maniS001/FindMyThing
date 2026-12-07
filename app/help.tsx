@@ -18,11 +18,11 @@ import {
     ScrollView,
     StyleSheet,
     Text,
-    TextInput,
     TouchableOpacity,
     View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import AppTextInput from '../components/AppTextInput';
 import { API_URL } from '../constants/api';
 import { useTheme } from '../contexts/ThemeContext';
 
@@ -383,10 +383,10 @@ export default function HelpScreen() {
 
                 {/* Input Bar */}
                 <View style={[styles.inputContainer, { backgroundColor: colors.surface, borderTopColor: colors.border, marginBottom: keyboardHeight }]}>
-                    <TextInput
-                        style={[styles.textInput, { color: colors.text, backgroundColor: colors.background, borderColor: colors.border }]}
+                    <AppTextInput
+                        bordered
+                        style={[styles.textInput, { color: colors.text, backgroundColor: colors.background }]}
                         placeholder="Ask FindBot about any issue or feature..."
-                        placeholderTextColor={colors.textSecondary}
                         value={inputText}
                         onChangeText={setInputText}
                         onSubmitEditing={() => handleSend()}

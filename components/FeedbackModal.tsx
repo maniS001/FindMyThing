@@ -1,7 +1,8 @@
 import { Star } from 'lucide-react-native';
 import { useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
+import AppTextInput from './AppTextInput';
 import Button from './Button';
 
 interface FeedbackModalProps {
@@ -57,17 +58,16 @@ export default function FeedbackModal({ visible, onClose, onSubmit, loading }: F
                         ))}
                     </View>
 
-                    <TextInput
+                    <AppTextInput
+                        bordered
                         style={[
                             styles.input,
                             {
                                 backgroundColor: colors.background,
-                                borderColor: colors.border,
                                 color: colors.text
                             }
                         ]}
                         placeholder="Leave a comment (optional)..."
-                        placeholderTextColor={colors.textSecondary}
                         multiline
                         numberOfLines={3}
                         value={comment}

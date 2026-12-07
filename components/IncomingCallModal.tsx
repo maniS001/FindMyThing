@@ -92,6 +92,7 @@ export default function IncomingCallModal() {
 
     useEffect(() => {
         const handleIncoming = (payload: WSPayload) => {
+            if (payload.mutedCall) return;
             if (pathnameRef.current.startsWith(`/call/${payload.conversationId}`)) return;
             if (activeCallRef.current && (activeCallRef.current.status === 'active' || activeCallRef.current.status === 'connecting')) {
                 return;

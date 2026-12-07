@@ -12,7 +12,7 @@ interface DatePickerProps {
 }
 
 export default function DatePicker({ label, value, onChange, style }: DatePickerProps) {
-    const { colors } = useTheme();
+    const { theme, colors } = useTheme();
     const [show, setShow] = useState(false);
     const [isFocused, setIsFocused] = useState(false);
 
@@ -46,8 +46,8 @@ export default function DatePicker({ label, value, onChange, style }: DatePicker
                     styles.input,
                     {
                         backgroundColor: colors.surface,
-                        borderColor: isFocused ? colors.primary : colors.border,
-                        borderWidth: isFocused ? 2 : 1,
+                        borderColor: isFocused ? colors.primary : colors.inputBorder,
+                        borderWidth: isFocused ? 2 : (theme === 'light' ? 1.5 : 1),
                     }
                 ]}>
                     {/* @ts-ignore - React Native Web supports standard HTML elements via createElement */}
@@ -82,8 +82,8 @@ export default function DatePicker({ label, value, onChange, style }: DatePicker
                     styles.input,
                     {
                         backgroundColor: colors.surface,
-                        borderColor: isFocused ? colors.primary : colors.border,
-                        borderWidth: isFocused ? 2 : 1,
+                        borderColor: isFocused ? colors.primary : colors.inputBorder,
+                        borderWidth: isFocused ? 2 : (theme === 'light' ? 1.5 : 1),
                     }
                 ]}
                 activeOpacity={0.7}

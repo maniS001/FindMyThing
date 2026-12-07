@@ -22,11 +22,11 @@ import {
     ScrollView,
     StyleSheet,
     Text,
-    TextInput,
     TouchableOpacity,
     View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import AppTextInput from '../components/AppTextInput';
 import { useTheme } from '../contexts/ThemeContext';
 
 interface ManualSection {
@@ -196,7 +196,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
 
 export default function ManualScreen() {
     const router = useRouter();
-    const { colors } = useTheme();
+    const { theme, colors } = useTheme();
     const [searchQuery, setSearchQuery] = useState('');
     const [expandedSections, setExpandedSections] = useState<{ [key: string]: boolean }>({
         overview: true,
@@ -254,12 +254,11 @@ export default function ManualScreen() {
 
             <ScrollView contentContainerStyle={styles.content}>
                 {/* Search Bar */}
-                <View style={[styles.searchBar, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <View style={[styles.searchBar, { backgroundColor: colors.surface, borderColor: colors.inputBorder, borderWidth: theme === 'light' ? 1.5 : 1 }]}>
                     <Search size={18} color={colors.textSecondary} />
-                    <TextInput
+                    <AppTextInput
                         style={[styles.searchInput, { color: colors.text }]}
                         placeholder="Search manual (e.g. QR handover, call, wallet)..."
-                        placeholderTextColor={colors.textSecondary}
                         value={searchQuery}
                         onChangeText={setSearchQuery}
                     />

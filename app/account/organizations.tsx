@@ -1,8 +1,9 @@
 import { useState, useCallback } from 'react';
 import {
     View, Text, StyleSheet, FlatList, TouchableOpacity,
-    ActivityIndicator, TextInput, Modal, KeyboardAvoidingView, Platform, Alert
+    ActivityIndicator, Modal, KeyboardAvoidingView, Platform, Alert
 } from 'react-native';
+import AppTextInput from '../../components/AppTextInput';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Plus, FileText, X, Users, ChevronRight, Trash2 } from 'lucide-react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -273,10 +274,10 @@ export default function OrganizationsScreen() {
                             <Text style={[styles.modalSub, { color: colors.textSecondary }]}>
                                 Organizations group multiple communities. You can add your communities to it.
                             </Text>
-                            <TextInput
-                                style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.background }]}
+                            <AppTextInput
+                                bordered
+                                style={[styles.input, { color: colors.text, backgroundColor: colors.background }]}
                                 placeholder="Organization Name *"
-                                placeholderTextColor={colors.textSecondary}
                                 value={newOrgName}
                                 onChangeText={setNewOrgName}
                                 autoFocus

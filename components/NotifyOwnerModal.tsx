@@ -1,8 +1,9 @@
 import { Package, Trash2 } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
 import { Item } from '../store';
+import AppTextInput from './AppTextInput';
 import Button from './Button';
 
 interface NotifyOwnerModalProps {
@@ -147,19 +148,19 @@ export default function NotifyOwnerModal({ visible, onClose, onSubmit, loading, 
                                 </View>
 
                                 <View style={styles.inputGroup}>
-                                    <TextInput
-                                        style={[styles.input, { backgroundColor: colors.background, color: colors.text, borderColor: colors.border }]}
+                                    <AppTextInput
+                                        bordered
+                                        style={[styles.input, { backgroundColor: colors.background, color: colors.text }]}
                                         placeholder="E.g. What is the wallpaper?"
-                                        placeholderTextColor={colors.textSecondary}
                                         value={q.question}
                                         onChangeText={(text) => handleQuestionChange(text, index, 'question')}
                                     />
                                 </View>
                                 <View style={styles.inputGroup}>
-                                    <TextInput
-                                        style={[styles.input, { backgroundColor: colors.background, color: colors.text, borderColor: colors.border }]}
+                                    <AppTextInput
+                                        bordered
+                                        style={[styles.input, { backgroundColor: colors.background, color: colors.text }]}
                                         placeholder="The correct answer"
-                                        placeholderTextColor={colors.textSecondary}
                                         value={q.answer}
                                         onChangeText={(text) => handleQuestionChange(text, index, 'answer')}
                                     />
@@ -176,10 +177,10 @@ export default function NotifyOwnerModal({ visible, onClose, onSubmit, loading, 
 
                         <View style={styles.inputGroup}>
                             <Text style={[styles.label, { color: colors.text }]}>Message to Owner</Text>
-                            <TextInput
-                                style={[styles.input, styles.textArea, { backgroundColor: colors.background, color: colors.text, borderColor: colors.border }]}
+                            <AppTextInput
+                                bordered
+                                style={[styles.input, styles.textArea, { backgroundColor: colors.background, color: colors.text }]}
                                 placeholder="Hi, I think I found your item..."
-                                placeholderTextColor={colors.textSecondary}
                                 multiline
                                 numberOfLines={3}
                                 value={description}
@@ -189,10 +190,10 @@ export default function NotifyOwnerModal({ visible, onClose, onSubmit, loading, 
 
                         <View style={styles.inputGroup}>
                             <Text style={[styles.label, { color: colors.text }]}>Your Contact Number</Text>
-                            <TextInput
-                                style={[styles.input, { backgroundColor: colors.background, color: colors.text, borderColor: colors.border }]}
-                                placeholder="+1 234 567 8900"
-                                placeholderTextColor={colors.textSecondary}
+                            <AppTextInput
+                                bordered
+                                style={[styles.input, { backgroundColor: colors.background, color: colors.text }]}
+                                placeholder="Phone number"
                                 keyboardType="phone-pad"
                                 value={phone}
                                 onChangeText={setPhone}

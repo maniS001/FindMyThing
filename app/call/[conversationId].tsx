@@ -7,7 +7,8 @@ import {
     RTCPeerConnection, RTCSessionDescription, RTCIceCandidate,
     mediaDevices, MediaStream
 } from 'react-native-webrtc';
-import { Phone, PhoneOff, Mic, MicOff, Volume2, VolumeX, ChevronDown, Bluetooth, Headphones, Check } from 'lucide-react-native';
+import { Phone, PhoneOff, Mic, MicOff, Volume2, VolumeX, ChevronDown, Bluetooth, Headphones, Check, ShieldAlert } from 'lucide-react-native';
+import UserProfileModal from '../../components/UserProfileModal';
 import { API_URL } from '../../constants/api';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useCall } from '../../contexts/CallContext';
@@ -41,6 +42,8 @@ export default function CallScreen() {
     const initiator = isInitiator === 'true';
 
     const [displayName, setDisplayName] = useState(otherName || 'User');
+    const [otherUserId, setOtherUserId] = useState<string | null>(null);
+    const [profileModalVisible, setProfileModalVisible] = useState(false);
     const [callState, setCallState] = useState<CallState>(initiator || autoAccept === 'true' ? 'connecting' : 'ringing');
     const [muted, setMuted] = useState(false);
     const [audioRoute, setAudioRoute] = useState<'bluetooth' | 'wired' | 'earpiece' | 'speaker'>('earpiece');
@@ -523,6 +526,30 @@ export default function CallScreen() {
         pcRef.current = null;
     };
 
+    useEffect(() => {
+        if (!conversationId) return;
+        let cancelled = false;
+        AsyncStorage.getItem('token')
+            .then((tok) => {
+                if (!tok || cancelled) return null;
+                return fetch(`${API_URL}/conversations/${conversationId}`, {
+                    headers: { Authorization: `Bearer ${tok}` },
+                });
+            })
+            .then((res) => (res && res.ok ? res.json() : null))
+            .then((meta) => {
+                if (cancelled || !meta) return;
+                if (meta.otherUserId) setOtherUserId(meta.otherUserId);
+                if (meta.otherName && (!otherName || otherName === 'User')) {
+                    setDisplayName(meta.otherName);
+                }
+            })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+        };
+    }, [conversationId, otherName]);
+
     const formatDuration = (s: number) =>
         `${Math.floor(s / 60).toString().padStart(2, '0')}:${(s % 60).toString().padStart(2, '0')}`;
 
@@ -551,10 +578,26 @@ export default function CallScreen() {
                     <ChevronDown size={28} color="#FFF" />
                 </TouchableOpacity>
                 <Text style={styles.headerTitle}>In-App Call</Text>
-                <View style={{ width: 40 }} />
+                {otherUserId ? (
+                    <TouchableOpacity
+                        style={styles.minimizeBtn}
+                        onPress={() => setProfileModalVisible(true)}
+                        activeOpacity={0.7}
+                    >
+                        <ShieldAlert size={20} color="#FBBF24" />
+                    </TouchableOpacity>
+                ) : (
+                    <View style={{ width: 40 }} />
+                )}
             </View>
 
-            <View style={styles.top}>
+            <TouchableOpacity
+                style={styles.top}
+                activeOpacity={otherUserId ? 0.8 : 1}
+                onPress={() => {
+                    if (otherUserId) setProfileModalVisible(true);
+                }}
+            >
                 <View style={styles.avatar}>
                     <Text style={styles.avatarText}>{(displayName || '?')[0].toUpperCase()}</Text>
                 </View>
@@ -562,10 +605,13 @@ export default function CallScreen() {
                 <Text style={[styles.status, callState === 'active' && { color: '#10B981', fontWeight: '700' }]}>
                     {stateLabels[callState]}
                 </Text>
+                {otherUserId && (
+                    <Text style={styles.profileTapHint}>Tap profile to mute, report or block</Text>
+                )}
                 {callState === 'connecting' && (
                     <Text style={styles.hint}>Waiting for {displayName} to answer...</Text>
                 )}
-            </View>
+            </TouchableOpacity>
 
             <View style={styles.controls}>
                 {(callState === 'connecting' || callState === 'active') && (
@@ -574,8 +620,10 @@ export default function CallScreen() {
                             style={[styles.ctrlBtn, { backgroundColor: muted ? '#EF4444' : 'rgba(255,255,255,0.15)' }]}
                             onPress={toggleMute}
                         >
-                            {muted ? <MicOff size={26} color="#FFF" /> : <Mic size={26} color="#FFF" />}
-                            <Text style={styles.ctrlLabel}>{muted ? 'Unmute' : 'Mute'}</Text>
+                            {muted ? <MicOff size={22} color="#FFF" /> : <Mic size={22} color="#FFF" />}
+                            <Text style={styles.ctrlLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+                                {muted ? 'Unmute' : 'Mute'}
+                            </Text>
                         </TouchableOpacity>
 
                         <TouchableOpacity
@@ -594,15 +642,15 @@ export default function CallScreen() {
                             onPress={toggleSpeaker}
                         >
                             {audioRoute === 'bluetooth' ? (
-                                <Bluetooth size={26} color="#FFF" />
+                                <Bluetooth size={22} color="#FFF" />
                             ) : audioRoute === 'wired' ? (
-                                <Headphones size={26} color="#FFF" />
+                                <Headphones size={22} color="#FFF" />
                             ) : audioRoute === 'speaker' ? (
-                                <Volume2 size={26} color="#FFF" />
+                                <Volume2 size={22} color="#FFF" />
                             ) : (
-                                <VolumeX size={26} color="#FFF" />
+                                <VolumeX size={22} color="#FFF" />
                             )}
-                            <Text style={styles.ctrlLabel} numberOfLines={1}>
+                            <Text style={styles.ctrlLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
                                 {audioRoute === 'bluetooth'
                                     ? 'Bluetooth'
                                     : audioRoute === 'wired'
@@ -675,6 +723,20 @@ export default function CallScreen() {
                     </View>
                 </TouchableOpacity>
             </Modal>
+
+            <UserProfileModal
+                visible={profileModalVisible}
+                userId={otherUserId}
+                fallbackName={displayName}
+                conversationId={conversationId}
+                contextType="CALL"
+                onClose={() => setProfileModalVisible(false)}
+                onStatusChange={(st) => {
+                    if (st.isBlockedByMe) {
+                        handleEndCall();
+                    }
+                }}
+            />
         </SafeAreaView>
     );
 }
@@ -700,7 +762,7 @@ const styles = StyleSheet.create({
         fontSize: 14,
         fontWeight: '600',
     },
-    top: { alignItems: 'center', gap: 16, marginTop: 40 },
+    top: { alignItems: 'center', gap: 14, marginTop: 32 },
     avatar: {
         width: 108, height: 108, borderRadius: 54,
         backgroundColor: '#2563EB', justifyContent: 'center', alignItems: 'center',
@@ -710,11 +772,12 @@ const styles = StyleSheet.create({
     avatarText: { color: '#FFF', fontWeight: 'bold', fontSize: 48 },
     name: { color: '#FFF', fontSize: 26, fontWeight: '700' },
     status: { color: 'rgba(255,255,255,0.7)', fontSize: 18, marginTop: 4 },
+    profileTapHint: { color: 'rgba(255,255,255,0.5)', fontSize: 12, marginTop: -6 },
     hint: { color: 'rgba(255,255,255,0.4)', fontSize: 14 },
     controls: { alignItems: 'center', gap: 28, paddingHorizontal: 40, marginBottom: 40 },
     midRow: { flexDirection: 'row', gap: 32 },
-    ctrlBtn: { width: 72, height: 72, borderRadius: 36, justifyContent: 'center', alignItems: 'center', gap: 4 },
-    ctrlLabel: { color: '#FFF', fontSize: 11, fontWeight: '500' },
+    ctrlBtn: { width: 72, height: 72, borderRadius: 36, justifyContent: 'center', alignItems: 'center', gap: 2, paddingHorizontal: 5 },
+    ctrlLabel: { color: '#FFF', fontSize: 9.5, fontWeight: '600', textAlign: 'center', maxWidth: 60 },
     ringerRow: { flexDirection: 'row', gap: 60 },
     bigBtn: { width: 80, height: 80, borderRadius: 40, justifyContent: 'center', alignItems: 'center', gap: 4, elevation: 8 },
     bigBtnLabel: { color: '#FFF', fontSize: 12, fontWeight: '600' },

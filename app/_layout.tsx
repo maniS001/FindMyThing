@@ -247,6 +247,7 @@ function RootLayoutContent() {
 
     const handleIncomingMessage = async (payload: any) => {
       if (!payload || payload.senderId === user?.id) return;
+      if (payload.mutedChat) return;
       const currentChatId = pathname.startsWith('/chat/') ? pathname.replace('/chat/', '') : null;
       if (currentChatId === payload.conversationId) return;
 

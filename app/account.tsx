@@ -1,5 +1,5 @@
 import { useFocusEffect, useRouter } from 'expo-router';
-import { AlertCircle, ArrowLeft, Bell, CheckCircle, Edit2, FileText, LogOut, Package, RefreshCw, Star, XCircle } from 'lucide-react-native';
+import { AlertCircle, ArrowLeft, Bell, CheckCircle, Edit2, FileText, LogOut, Package, Phone, RefreshCw, Star, XCircle } from 'lucide-react-native';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -395,9 +395,21 @@ export default function AccountScreen() {
                                 {user?.name?.charAt(0).toUpperCase() || 'U'}
                             </Text>
                         </View>
-                        <View>
-                            <Text style={[styles.userName, { color: colors.text }]}>{user?.name}</Text>
-                            <Text style={[styles.userEmail, { color: colors.textSecondary }]}>{user?.email}</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={[styles.userName, { color: colors.text }]}>{profile?.name || user?.name}</Text>
+                            {!!(profile?.phone || user?.phone) && (
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 }}>
+                                    <Phone size={13} color={colors.textSecondary} />
+                                    <Text style={[styles.userEmail, { color: colors.textSecondary }]}>
+                                        {profile?.phone || user?.phone}
+                                    </Text>
+                                </View>
+                            )}
+                            {!!(profile?.email || user?.email) && (
+                                <Text style={[styles.userEmail, { color: colors.textSecondary }]}>
+                                    {profile?.email || user?.email}
+                                </Text>
+                            )}
                         </View>
                     </View>
                 </View>

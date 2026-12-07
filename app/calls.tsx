@@ -11,6 +11,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import {
+    BellOff,
     MessageCircle,
     Phone,
     PhoneIncoming,
@@ -19,6 +20,7 @@ import {
     Trash2,
 } from 'lucide-react-native';
 import ConfirmModal from '../components/ConfirmModal';
+import UserProfileModal from '../components/UserProfileModal';
 import { API_URL } from '../constants/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -31,6 +33,10 @@ interface CallHistoryItem {
     direction: 'incoming' | 'outgoing';
     otherUserId: string;
     otherName: string;
+    muteChat?: boolean;
+    muteCalls?: boolean;
+    isBlockedByMe?: boolean;
+    hasBlockedMe?: boolean;
     createdAt: string;
     endedAt?: string | null;
     durationSeconds?: number;
@@ -57,6 +63,7 @@ export default function CallHistoryScreen() {
     const [refreshing, setRefreshing] = useState(false);
     const [deleteTarget, setDeleteTarget] = useState<CallHistoryItem | 'ALL' | null>(null);
     const [deleting, setDeleting] = useState(false);
+    const [profileTarget, setProfileTarget] = useState<CallHistoryItem | null>(null);
     const navLockRef = useRef(false);
 
     const fetchCalls = useCallback(async () => {
@@ -91,6 +98,15 @@ export default function CallHistoryScreen() {
     const handleOpenAction = (item: CallHistoryItem, mode: 'call' | 'chat') => {
         if (!item.conversationId) {
             showAlert('Unavailable', 'Conversation is unavailable for this call.');
+            return;
+        }
+        if (mode === 'call' && (item.isBlockedByMe || item.hasBlockedMe)) {
+            showAlert(
+                'Call Unavailable',
+                item.isBlockedByMe
+                    ? 'You blocked this user. Open their profile to unblock before calling.'
+                    : 'You cannot call this user right now.'
+            );
             return;
         }
         if (navLockRef.current) return;
@@ -162,6 +178,7 @@ export default function CallHistoryScreen() {
         return (
             <TouchableOpacity
                 activeOpacity={0.9}
+                onPress={() => { if (item.otherUserId) setProfileTarget(item); }}
                 onLongPress={() => setDeleteTarget(item)}
                 delayLongPress={350}
                 style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}
@@ -177,9 +194,17 @@ export default function CallHistoryScreen() {
                 </View>
 
                 <View style={styles.infoCol}>
-                    <Text style={[styles.name, { color: colors.text }]} numberOfLines={1}>
-                        {item.otherName || 'User'}
-                    </Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Text style={[styles.name, { color: colors.text, flexShrink: 1 }]} numberOfLines={1}>
+                            {item.otherName || 'User'}
+                        </Text>
+                        {item.muteCalls && <BellOff size={13} color="#F59E0B" />}
+                        {item.isBlockedByMe && (
+                            <View style={{ backgroundColor: '#EF444420', paddingHorizontal: 5, paddingVertical: 1, borderRadius: 5 }}>
+                                <Text style={{ color: '#EF4444', fontSize: 10, fontWeight: '700' }}>Blocked</Text>
+                            </View>
+                        )}
+                    </View>
                     <View style={styles.metaRow}>
                         <Text style={[styles.statusText, { color: statusColor }]}>{statusLabel}</Text>
                         {!!durText && (
@@ -222,7 +247,7 @@ export default function CallHistoryScreen() {
                     <View style={{ flex: 1 }}>
                         <Text style={[styles.headerTitle, { color: colors.text }]}>Call History</Text>
                         <Text style={[styles.headerSub, { color: colors.textSecondary }]}>
-                            Tap Call or Message to reach back in-app
+                            Tap a call to view profile, mute, report or block
                         </Text>
                     </View>
                     {calls.length > 0 && (
@@ -283,6 +308,28 @@ export default function CallHistoryScreen() {
                 loading={deleting}
                 onCancel={() => { if (!deleting) setDeleteTarget(null); }}
                 onConfirm={handleConfirmDelete}
+            />
+
+            <UserProfileModal
+                visible={!!profileTarget}
+                userId={profileTarget?.otherUserId || null}
+                fallbackName={profileTarget?.otherName || 'User'}
+                conversationId={profileTarget?.conversationId}
+                contextType="CALL"
+                onClose={() => setProfileTarget(null)}
+                onStatusChange={(st) => {
+                    setCalls(prev => prev.map(c =>
+                        c.otherUserId === st.userId
+                            ? {
+                                ...c,
+                                isBlockedByMe: st.isBlockedByMe,
+                                hasBlockedMe: st.hasBlockedMe,
+                                muteChat: st.muteChat,
+                                muteCalls: st.muteCalls,
+                            }
+                            : c
+                    ));
+                }}
             />
         </SafeAreaView>
     );

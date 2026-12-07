@@ -1,13 +1,14 @@
 import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import {
-    View, Text, TextInput, TouchableOpacity, FlatList, Image, Modal, Linking,
-    StyleSheet, KeyboardAvoidingView, Platform, ActivityIndicator, Keyboard, BackHandler
+    View, Text, TouchableOpacity, FlatList, Image, Modal, Linking,
+    StyleSheet, KeyboardAvoidingView, Platform, ActivityIndicator, Keyboard, BackHandler, TextInput
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
     Phone, Send, ArrowLeft, Check, CheckCheck, Clock,
-    Plus, X, Camera, Image as ImageIcon, MapPin, ExternalLink
+    Plus, X, Camera, Image as ImageIcon, MapPin, ExternalLink,
+    BellOff, MoreVertical, ShieldBan
 } from 'lucide-react-native';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
@@ -21,8 +22,10 @@ import {
     encodeChatMessagePayload,
     parseChatMessageContent,
 } from '../../utils/chatMessagePayload';
+import AppTextInput from '../../components/AppTextInput';
 import ChatLocationModal from '../../components/ChatLocationModal';
 import ConfirmModal from '../../components/ConfirmModal';
+import UserProfileModal from '../../components/UserProfileModal';
 import { showAlert } from '../../utils/alert';
 
 interface Message {
@@ -61,6 +64,12 @@ export default function ChatScreen() {
 
     const [messages, setMessages] = useState<Message[]>([]);
     const [resolvedOtherName, setResolvedOtherName] = useState(otherName ? String(otherName) : '');
+    const [otherUserId, setOtherUserId] = useState<string | null>(null);
+    const [isBlockedByMe, setIsBlockedByMe] = useState(false);
+    const [hasBlockedMe, setHasBlockedMe] = useState(false);
+    const [muteChat, setMuteChat] = useState(false);
+    const [muteCalls, setMuteCalls] = useState(false);
+    const [profileModalVisible, setProfileModalVisible] = useState(false);
     const [text, setText] = useState('');
     const [loading, setLoading] = useState(true);
     const [keyboardHeight, setKeyboardHeight] = useState(0);
@@ -157,6 +166,13 @@ export default function ChatScreen() {
                 if (meta?.otherName) {
                     setResolvedOtherName(meta.otherName);
                 }
+                if (meta?.otherUserId) {
+                    setOtherUserId(meta.otherUserId);
+                }
+                if (typeof meta?.isBlockedByMe === 'boolean') setIsBlockedByMe(meta.isBlockedByMe);
+                if (typeof meta?.hasBlockedMe === 'boolean') setHasBlockedMe(meta.hasBlockedMe);
+                if (typeof meta?.muteChat === 'boolean') setMuteChat(meta.muteChat);
+                if (typeof meta?.muteCalls === 'boolean') setMuteCalls(meta.muteCalls);
             })
             .catch(() => {});
 
@@ -179,6 +195,7 @@ export default function ChatScreen() {
                     const peerMsg = mapped.find((m) => m.senderId !== user?.id && m.senderName && m.senderName !== 'Unknown');
                     if (peerMsg) {
                         setResolvedOtherName((curr) => curr || peerMsg.senderName);
+                        setOtherUserId((curr) => curr || peerMsg.senderId);
                     }
                     chatService.sendReadReceipt(conversationId);
                     setTimeout(() => {
@@ -237,18 +254,25 @@ export default function ChatScreen() {
     }, [conversationId]);
 
     useEffect(() => {
+        const handleBlockUpdated = (payload: WSPayload) => {
+            if (payload.byUserId && payload.byUserId === otherUserId && payload.targetUserId === user?.id) {
+                setHasBlockedMe(Boolean(payload.blocked));
+            }
+        };
         chatService.on('CHAT_MESSAGE', handleIncoming);
         chatService.on('MESSAGE_DELIVERED', handleDelivered);
         chatService.on('MESSAGES_READ', handleRead);
         chatService.on('MESSAGE_DELETED', handleMessageDeleted);
+        chatService.on('USER_BLOCK_UPDATED', handleBlockUpdated);
 
         return () => {
             chatService.off('CHAT_MESSAGE', handleIncoming);
             chatService.off('MESSAGE_DELIVERED', handleDelivered);
             chatService.off('MESSAGES_READ', handleRead);
             chatService.off('MESSAGE_DELETED', handleMessageDeleted);
+            chatService.off('USER_BLOCK_UPDATED', handleBlockUpdated);
         };
-    }, [handleIncoming, handleDelivered, handleRead, handleMessageDeleted]);
+    }, [handleIncoming, handleDelivered, handleRead, handleMessageDeleted, otherUserId, user?.id]);
 
     const sendViaRest = useCallback(async (content: string, tempId: string) => {
         if (!token) {
@@ -381,6 +405,15 @@ export default function ChatScreen() {
     };
 
     const startCall = () => {
+        if (isBlockedByMe || hasBlockedMe) {
+            showAlert(
+                'Call Unavailable',
+                isBlockedByMe
+                    ? 'You blocked this user. Unblock them from their profile to call.'
+                    : 'You cannot call this user right now.'
+            );
+            return;
+        }
         if (callLockRef.current) return;
         callLockRef.current = true;
         soundEffects.startRingback();
@@ -541,14 +574,41 @@ export default function ChatScreen() {
                 <TouchableOpacity onPress={handleGoBack} style={styles.headerBtn}>
                     <ArrowLeft size={22} color={colors.text} />
                 </TouchableOpacity>
-                <View style={styles.headerAvatar}>
-                    <Text style={styles.headerAvatarText}>{(resolvedOtherName || '?')[0].toUpperCase()}</Text>
-                </View>
-                <Text style={[styles.headerName, { color: colors.text }]} numberOfLines={1}>{resolvedOtherName || 'Chat'}</Text>
-                <View style={{ flex: 1 }} />
+                <TouchableOpacity
+                    style={styles.headerProfileTrigger}
+                    activeOpacity={0.75}
+                    onPress={() => { if (otherUserId) setProfileModalVisible(true); }}
+                >
+                    <View style={[styles.headerAvatar, isBlockedByMe && { backgroundColor: '#64748B' }]}>
+                        <Text style={styles.headerAvatarText}>{(resolvedOtherName || '?')[0].toUpperCase()}</Text>
+                    </View>
+                    <View style={{ flex: 1 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                            <Text style={[styles.headerName, { color: colors.text }]} numberOfLines={1}>
+                                {resolvedOtherName || 'Chat'}
+                            </Text>
+                            {(muteChat || muteCalls) && (
+                                <BellOff size={14} color="#F59E0B" />
+                            )}
+                        </View>
+                        {otherUserId ? (
+                            <Text style={{ fontSize: 11, color: colors.textSecondary }}>
+                                {isBlockedByMe ? 'Blocked • Tap to manage' : 'Tap for profile, mute, report'}
+                            </Text>
+                        ) : null}
+                    </View>
+                </TouchableOpacity>
                 <TouchableOpacity style={[styles.callBtn, { backgroundColor: colors.primary + '20' }]} onPress={startCall}>
                     <Phone size={20} color={colors.primary} />
                 </TouchableOpacity>
+                {otherUserId ? (
+                    <TouchableOpacity
+                        style={[styles.headerBtn, { padding: 6 }]}
+                        onPress={() => setProfileModalVisible(true)}
+                    >
+                        <MoreVertical size={20} color={colors.text} />
+                    </TouchableOpacity>
+                ) : null}
             </View>
 
             {/* Messages List */}
@@ -620,7 +680,25 @@ export default function ChatScreen() {
                 </View>
             )}
 
-            {/* Input Bar (pushed above virtual keyboard) */}
+            {/* Input Bar or Blocked Notice */}
+            {(isBlockedByMe || hasBlockedMe) ? (
+                <View style={[styles.blockedBar, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
+                    <ShieldBan size={18} color="#EF4444" />
+                    <Text style={[styles.blockedBarText, { color: colors.textSecondary }]}>
+                        {isBlockedByMe
+                            ? 'You blocked this user. Unblock from their profile to message or call.'
+                            : 'You cannot send messages in this conversation.'}
+                    </Text>
+                    {isBlockedByMe && otherUserId && (
+                        <TouchableOpacity
+                            style={[styles.unblockChip, { backgroundColor: colors.primary }]}
+                            onPress={() => setProfileModalVisible(true)}
+                        >
+                            <Text style={{ color: '#FFF', fontSize: 12, fontWeight: '700' }}>Manage</Text>
+                        </TouchableOpacity>
+                    )}
+                </View>
+            ) : (
             <View style={[
                 styles.inputBar,
                 { backgroundColor: colors.surface, borderTopColor: colors.border },
@@ -632,13 +710,13 @@ export default function ChatScreen() {
                 >
                     {showAttachMenu ? <X size={20} color={colors.primary} /> : <Plus size={20} color={colors.primary} />}
                 </TouchableOpacity>
-                <TextInput
+                <AppTextInput
                     ref={inputRef}
-                    style={[styles.input, { backgroundColor: colors.background, color: colors.text, borderColor: colors.border }]}
+                    bordered
+                    style={[styles.input, { backgroundColor: colors.background, color: colors.text }]}
                     value={text}
                     onChangeText={setText}
                     placeholder={pendingImageUri ? 'Add a caption...' : 'Type a message...'}
-                    placeholderTextColor={colors.textSecondary}
                     multiline
                     maxLength={1000}
                     returnKeyType="send"
@@ -665,6 +743,7 @@ export default function ChatScreen() {
                     )}
                 </TouchableOpacity>
             </View>
+            )}
 
             <ChatLocationModal
                 visible={locationModalVisible}
@@ -694,6 +773,21 @@ export default function ChatScreen() {
                 onCancel={() => { if (!deletingMessage) setDeleteMessageTarget(null); }}
                 onConfirm={() => { if (deleteMessageTarget) deleteMessage(deleteMessageTarget.id); }}
             />
+
+            <UserProfileModal
+                visible={profileModalVisible}
+                userId={otherUserId}
+                fallbackName={resolvedOtherName || 'User'}
+                conversationId={conversationId}
+                contextType="CHAT"
+                onClose={() => setProfileModalVisible(false)}
+                onStatusChange={(st) => {
+                    setIsBlockedByMe(st.isBlockedByMe);
+                    setHasBlockedMe(st.hasBlockedMe);
+                    setMuteChat(st.muteChat);
+                    setMuteCalls(st.muteCalls);
+                }}
+            />
         </SafeAreaView>
     );
 }
@@ -705,13 +799,37 @@ const styles = StyleSheet.create({
         paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, gap: 12
     },
     headerBtn: { padding: 4 },
+    headerProfileTrigger: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+    },
     headerAvatar: {
         width: 38, height: 38, borderRadius: 19,
         backgroundColor: '#7C3AED', justifyContent: 'center', alignItems: 'center'
     },
     headerAvatarText: { color: '#FFF', fontWeight: 'bold', fontSize: 16 },
-    headerName: { fontSize: 17, fontWeight: '600', flex: 1 },
+    headerName: { fontSize: 17, fontWeight: '600', flexShrink: 1 },
     callBtn: { padding: 10, borderRadius: 20 },
+    blockedBar: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+        borderTopWidth: 1,
+        gap: 10,
+    },
+    blockedBarText: {
+        flex: 1,
+        fontSize: 13,
+        lineHeight: 18,
+    },
+    unblockChip: {
+        paddingHorizontal: 12,
+        paddingVertical: 7,
+        borderRadius: 10,
+    },
     center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
     list: { padding: 16, gap: 8 },
     dateDivider: {

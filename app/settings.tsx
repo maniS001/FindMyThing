@@ -24,11 +24,11 @@ import {
     StyleSheet,
     Switch,
     Text,
-    TextInput,
     TouchableOpacity,
     View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import AppTextInput from '../components/AppTextInput';
 import ConfirmModal from '../components/ConfirmModal';
 import { API_URL } from '../constants/api';
 import { useAuth } from '../contexts/AuthContext';
@@ -49,6 +49,8 @@ export default function SettingsScreen() {
     const [savingProfile, setSavingProfile] = useState(false);
     const [togglingVisibility, setTogglingVisibility] = useState(false);
     const [preferredRadius, setPreferredRadius] = useState('10');
+    const [blockedUsers, setBlockedUsers] = useState<{ id: string; displayName: string; publicId?: string | null }[]>([]);
+    const [unblockingId, setUnblockingId] = useState<string | null>(null);
 
     useEffect(() => {
         if (user?.name) setDisplayName(user.name);
@@ -65,11 +67,16 @@ export default function SettingsScreen() {
             const activeToken = authToken || (await AsyncStorage.getItem('token'));
             if (!activeToken) return;
             try {
-                const res = await fetch(`${API_URL}/auth/me?_t=${Date.now()}`, {
-                    headers: { Authorization: `Bearer ${activeToken}` },
-                });
-                if (res.ok) {
-                    const data = await res.json();
+                const [meRes, blockedRes] = await Promise.all([
+                    fetch(`${API_URL}/auth/me?_t=${Date.now()}`, {
+                        headers: { Authorization: `Bearer ${activeToken}` },
+                    }),
+                    fetch(`${API_URL}/users/blocked`, {
+                        headers: { Authorization: `Bearer ${activeToken}` },
+                    }),
+                ]);
+                if (meRes.ok) {
+                    const data = await meRes.json();
                     if (data?.name) setDisplayName(data.name);
                     if (data?.publicId) setPublicId(data.publicId);
                     if (typeof data?.showNameToOthers === 'boolean') {
@@ -81,10 +88,35 @@ export default function SettingsScreen() {
                         showNameToOthers: data.showNameToOthers !== false,
                     });
                 }
+                if (blockedRes.ok) {
+                    const blockedList = await blockedRes.json();
+                    if (Array.isArray(blockedList)) {
+                        setBlockedUsers(blockedList);
+                    }
+                }
             } catch {}
         };
         loadLatestProfile();
     }, [authToken]);
+
+    const handleUnblockUser = async (targetId: string, name: string) => {
+        const activeToken = authToken || (await AsyncStorage.getItem('token'));
+        if (!activeToken) return;
+        setUnblockingId(targetId);
+        try {
+            const res = await fetch(`${API_URL}/users/${targetId}/block`, {
+                method: 'DELETE',
+                headers: { Authorization: `Bearer ${activeToken}` },
+            });
+            if (!res.ok) throw new Error('Failed to unblock user');
+            setBlockedUsers(prev => prev.filter(u => u.id !== targetId));
+            showAlert('Unblocked', `${name} has been unblocked.`);
+        } catch (err: any) {
+            showAlert('Error', err?.message || 'Could not unblock user.');
+        } finally {
+            setUnblockingId(null);
+        }
+    };
 
     const handleSaveDisplayName = async () => {
         const cleaned = displayName.trim();
@@ -207,14 +239,13 @@ export default function SettingsScreen() {
 
                     <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Display Name</Text>
                     <View style={styles.nameEditRow}>
-                        <View style={[styles.nameInputWrap, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                        <View style={[styles.nameInputWrap, { backgroundColor: colors.background, borderColor: colors.inputBorder, borderWidth: theme === 'light' ? 1.5 : 1 }]}>
                             <UserIcon size={17} color={colors.textSecondary} />
-                            <TextInput
+                            <AppTextInput
                                 style={[styles.nameInput, { color: colors.text }]}
                                 value={displayName}
                                 onChangeText={setDisplayName}
                                 placeholder="Enter your name"
-                                placeholderTextColor={colors.textSecondary}
                                 maxLength={60}
                             />
                         </View>
@@ -329,6 +360,49 @@ export default function SettingsScreen() {
                             thumbColor={theme === 'dark' ? '#FFF' : '#F4F3F4'}
                         />
                     </View>
+                </View>
+
+                {/* Blocked Users */}
+                <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                    <Text style={[styles.cardTitle, { color: colors.text }]}>
+                        Blocked Users
+                    </Text>
+                    {blockedUsers.length === 0 ? (
+                        <Text style={[styles.settingDescription, { color: colors.textSecondary }]}>
+                            No blocked users. You can block or report someone from their profile in Chats or Calls.
+                        </Text>
+                    ) : (
+                        blockedUsers.map((bu, idx) => (
+                            <View key={bu.id}>
+                                {idx > 0 && <View style={[styles.divider, { backgroundColor: colors.border }]} />}
+                                <View style={[styles.settingRow, { paddingVertical: 8 }]}>
+                                    <View style={{ flex: 1, marginRight: 10 }}>
+                                        <Text style={[styles.settingLabel, { color: colors.text }]}>{bu.displayName}</Text>
+                                        {!!bu.publicId && (
+                                            <Text style={[styles.settingDescription, { color: colors.textSecondary }]}>
+                                                ID: {bu.publicId}
+                                            </Text>
+                                        )}
+                                    </View>
+                                    <TouchableOpacity
+                                        style={{
+                                            paddingHorizontal: 12,
+                                            paddingVertical: 6,
+                                            borderRadius: 8,
+                                            borderWidth: 1,
+                                            borderColor: colors.primary,
+                                        }}
+                                        disabled={unblockingId === bu.id}
+                                        onPress={() => handleUnblockUser(bu.id, bu.displayName)}
+                                    >
+                                        <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '700' }}>
+                                            {unblockingId === bu.id ? 'Unblocking...' : 'Unblock'}
+                                        </Text>
+                                    </TouchableOpacity>
+                                </View>
+                            </View>
+                        ))
+                    )}
                 </View>
 
                 {/* Support & Resources */}
