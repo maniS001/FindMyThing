@@ -65,7 +65,8 @@ class CallFirebaseMessagingService : ExpoFirebaseMessagingService() {
                         message,
                         "/calls",
                         CallNotificationHelper.CHANNEL_ALERTS_V3,
-                        "MISSED_CALL"
+                        "MISSED_CALL",
+                        if (callRequestId.isNotBlank()) "missed:$callRequestId" else null
                     )
                 }
                 if (callRequestId.isNotBlank()) {
@@ -83,7 +84,9 @@ class CallFirebaseMessagingService : ExpoFirebaseMessagingService() {
                 ?: payloadObj?.optString("url", "")
                 ?: "/notifications"
             val channelId = data["channelId"]
-            CallNotificationHelper.showStandardNotification(this, title, message, urlPath, channelId, eventType)
+            val dedupeKey = data["dedupeKey"]?.takeIf { it.isNotBlank() }
+                ?: remoteMessage.messageId
+            CallNotificationHelper.showStandardNotification(this, title, message, urlPath, channelId, eventType, dedupeKey)
             return
         }
 

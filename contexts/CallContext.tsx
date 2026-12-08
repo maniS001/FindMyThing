@@ -51,14 +51,16 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         }
     }, []);
 
-    // Live call duration timer & native Ongoing Call notification bar
+    // Live call duration timer & native Ongoing Call foreground microphone service
     useEffect(() => {
-        if (activeCall && activeCall.status === 'active') {
+        if (activeCall && (activeCall.status === 'active' || activeCall.status === 'connecting')) {
             callNotificationBridge.showOngoingCall(
                 activeCall.otherName,
                 activeCall.conversationId,
                 activeCall.callRequestId || ''
             );
+        }
+        if (activeCall && activeCall.status === 'active') {
             if (!durationInterval.current) {
                 durationInterval.current = setInterval(() => {
                     setActiveCallState(prev => {

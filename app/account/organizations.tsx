@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import {
     View, Text, StyleSheet, FlatList, TouchableOpacity,
     ActivityIndicator, Modal, KeyboardAvoidingView, Platform, Alert
@@ -30,9 +30,18 @@ export default function OrganizationsScreen() {
     const [addCommModalVisible, setAddCommModalVisible] = useState(false);
     const [selectedOrgId, setSelectedOrgId] = useState<string | null>(null);
     const [addingComm, setAddingComm] = useState(false);
+    const navLockRef = useRef(false);
+
+    const handleOpenCommunity = useCallback((commId: string) => {
+        if (navLockRef.current) return;
+        navLockRef.current = true;
+        router.push(`/account/community/${commId}` as any);
+        setTimeout(() => { navLockRef.current = false; }, 800);
+    }, [router]);
 
     useFocusEffect(
         useCallback(() => {
+            navLockRef.current = false;
             if (!token) return;
             fetchOrgs();
             fetchMyComms();
@@ -234,7 +243,7 @@ export default function OrganizationsScreen() {
                             <View key={c.id} style={[styles.commChip, { backgroundColor: colors.background, borderColor: colors.border }]}>
                                 <TouchableOpacity
                                     style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}
-                                    onPress={() => router.push(`/account/community/${c.id}` as any)}
+                                    onPress={() => handleOpenCommunity(c.id)}
                                 >
                                     <Users size={12} color={colors.primary} />
                                     <Text style={{ color: colors.text, fontSize: 13, fontWeight: '500', marginLeft: 6, flex: 1 }}>{c.name}</Text>

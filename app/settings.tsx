@@ -44,7 +44,7 @@ export default function SettingsScreen() {
 
     // Personalization state
     const [displayName, setDisplayName] = useState(user?.name || '');
-    const [showNameToOthers, setShowNameToOthers] = useState(user?.showNameToOthers !== false);
+    const [showNameToOthers, setShowNameToOthers] = useState(user?.showNameToOthers === true);
     const [publicId, setPublicId] = useState(user?.publicId || '');
     const [savingProfile, setSavingProfile] = useState(false);
     const [togglingVisibility, setTogglingVisibility] = useState(false);
@@ -85,7 +85,7 @@ export default function SettingsScreen() {
                     await updateUser({
                         name: data.name,
                         publicId: data.publicId,
-                        showNameToOthers: data.showNameToOthers !== false,
+                        showNameToOthers: data.showNameToOthers === true,
                     });
                 }
                 if (blockedRes.ok) {
@@ -273,12 +273,12 @@ export default function SettingsScreen() {
                             )}
                             <View style={styles.settingTextContainer}>
                                 <Text style={[styles.settingLabel, { color: colors.text }]}>
-                                    Show My Name to Others
+                                    Show My Name to Everyone
                                 </Text>
                                 <Text style={[styles.settingDescription, { color: colors.textSecondary }]}>
                                     {showNameToOthers
-                                        ? 'Your real name is visible in chats, calls & reports'
-                                        : `Your name is hidden — others see ${publicId || 'your Unique ID'}`}
+                                        ? 'Everyone can see your real name in chats, calls & reports'
+                                        : `Visible only to people who saved your phone number — others see ${publicId || 'your User ID'}`}
                                 </Text>
                             </View>
                         </View>

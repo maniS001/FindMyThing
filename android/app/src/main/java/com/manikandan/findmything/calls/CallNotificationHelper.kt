@@ -77,6 +77,7 @@ object CallNotificationHelper {
     private var lastAnsweredCallId: String? = null
 
     private val handledCallIds = java.util.Collections.synchronizedSet(HashSet<String>())
+    private val recentNotifTimestamps = java.util.Collections.synchronizedMap(HashMap<String, Long>())
     private const val KEY_NOTIFIED_MISSED_IDS = "notified_missed_call_ids"
 
     data class AudioOutputOption(
@@ -489,15 +490,13 @@ object CallNotificationHelper {
         NotificationManagerCompat.from(context).cancel(INCOMING_CALL_NOTIF_ID)
     }
 
-    fun showOngoingCall(
+    fun buildOngoingCallNotification(
         context: Context,
         callerName: String,
         conversationId: String,
         callRequestId: String
-    ) {
+    ): android.app.Notification {
         ensureChannels(context)
-        dismissIncomingCall(context)
-        if (!canPostNotifications(context)) return
 
         val returnPath = "/call/$conversationId?otherName=${Uri.encode(callerName)}&callRequestId=${Uri.encode(callRequestId)}"
         val contentPI = PendingIntent.getActivity(
@@ -520,33 +519,85 @@ object CallNotificationHelper {
             pendingIntentFlags()
         )
 
-        // Avoid CallStyle.forOngoingCall and setColorized(true) outside a ForegroundService,
-        // which throws IllegalArgumentException on Android 14-16 (targetSdk 36) when answered.
-        try {
-            val displayName = callerName.ifBlank { "FindMyThing" }
-            val notification = NotificationCompat.Builder(context, CHANNEL_ONGOING_CALLS)
-                .setSmallIcon(com.manikandan.findmything.R.drawable.ic_stat_findmything)
-                .setContentTitle("Audio call • $displayName")
-                .setContentText("Tap to return to call")
-                .setSubText("Ongoing call")
-                .setUsesChronometer(true)
-                .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-                .setCategory(NotificationCompat.CATEGORY_CALL)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setColor(0xFF10B981.toInt())
-                .setContentIntent(contentPI)
-                .addAction(0, "Hang up", hangupPI)
-                .build()
+        val displayName = callerName.ifBlank { "FindMyThing" }
+        return NotificationCompat.Builder(context, CHANNEL_ONGOING_CALLS)
+            .setSmallIcon(com.manikandan.findmything.R.drawable.ic_stat_findmything)
+            .setContentTitle("Audio call • $displayName")
+            .setContentText("Tap to return to call")
+            .setSubText("Ongoing call")
+            .setUsesChronometer(true)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setColor(0xFF10B981.toInt())
+            .setContentIntent(contentPI)
+            .addAction(0, "Hang up", hangupPI)
+            .build()
+    }
 
+    fun showOngoingCall(
+        context: Context,
+        callerName: String,
+        conversationId: String,
+        callRequestId: String
+    ) {
+        ensureChannels(context)
+        dismissIncomingCall(context)
+
+        val hasMicPermission = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (hasMicPermission) {
+            try {
+                val serviceIntent = Intent(context, CallForegroundService::class.java).apply {
+                    putExtra(EXTRA_CALLER_NAME, callerName)
+                    putExtra(EXTRA_CONVERSATION_ID, conversationId)
+                    putExtra(EXTRA_CALL_REQUEST_ID, callRequestId)
+                }
+                ContextCompat.startForegroundService(context, serviceIntent)
+                return
+            } catch (_: Exception) {
+            }
+        }
+
+        if (!canPostNotifications(context)) return
+        try {
+            val notification = buildOngoingCallNotification(context, callerName, conversationId, callRequestId)
             NotificationManagerCompat.from(context).notify(ONGOING_CALL_NOTIF_ID, notification)
         } catch (_: Exception) {
         }
     }
 
     fun dismissOngoingCall(context: Context) {
+        try {
+            context.stopService(Intent(context, CallForegroundService::class.java))
+        } catch (_: Exception) {
+        }
         NotificationManagerCompat.from(context).cancel(ONGOING_CALL_NOTIF_ID)
+    }
+
+    @Synchronized
+    private fun shouldSkipDuplicateStandardNotification(key: String, windowMs: Long): Boolean {
+        val now = System.currentTimeMillis()
+        val prev = recentNotifTimestamps[key]
+        if (prev != null && (now - prev) < windowMs) {
+            return true
+        }
+        recentNotifTimestamps[key] = now
+        if (recentNotifTimestamps.size > 120) {
+            val cutoff = now - 120_000L
+            val iter = recentNotifTimestamps.entries.iterator()
+            while (iter.hasNext()) {
+                if (iter.next().value < cutoff) {
+                    iter.remove()
+                }
+            }
+        }
+        return false
     }
 
     fun showStandardNotification(
@@ -555,16 +606,27 @@ object CallNotificationHelper {
         message: String,
         urlPath: String,
         requestedChannelId: String?,
-        notifType: String? = null
+        notifType: String? = null,
+        dedupeKey: String? = null
     ) {
         ensureChannels(context)
         if (!canPostNotifications(context)) return
+
+        val effectiveKey = if (!dedupeKey.isNullOrBlank()) {
+            "id:$dedupeKey"
+        } else {
+            "sig:${notifType.orEmpty()}|$title|$message|$urlPath"
+        }
+        val dedupeWindowMs = if (!dedupeKey.isNullOrBlank()) 60_000L else 5_000L
+        if (shouldSkipDuplicateStandardNotification(effectiveKey, dedupeWindowMs)) {
+            return
+        }
 
         wakeScreenBriefly(context, 6_000L)
 
         val channel = CHANNEL_ALERTS_V3
         val targetPath = if (urlPath.isNotBlank()) urlPath else "/notifications"
-        val notifId = (System.currentTimeMillis() % Int.MAX_VALUE).toInt().coerceAtLeast(1000)
+        val notifId = (effectiveKey.hashCode() and 0x7FFFFFFF).coerceAtLeast(1000)
 
         val tapPI = PendingIntent.getActivity(
             context,
@@ -592,7 +654,7 @@ object CallNotificationHelper {
             .setContentIntent(tapPI)
             .build()
 
-        NotificationManagerCompat.from(context).notify(notifId, notification)
+        NotificationManagerCompat.from(context).notify(effectiveKey, notifId, notification)
     }
 
     @Synchronized

@@ -13,8 +13,7 @@ export const pickImageFromGallery = async (allowsMultipleSelection: boolean = fa
 
         const result = await ImagePicker.launchImageLibraryAsync({
             mediaTypes: ['images'],
-            allowsEditing: Platform.OS === 'web' ? false : !allowsMultipleSelection, // Cropping is not supported when multiple selection is enabled, and not supported well on web
-            aspect: [4, 3],
+            allowsEditing: false,
             quality: 1,
             allowsMultipleSelection,
         });
@@ -39,8 +38,7 @@ export const takePhotoWithCamera = async (): Promise<string | null> => {
 
         const result = await ImagePicker.launchCameraAsync({
             mediaTypes: ['images'],
-            allowsEditing: true,
-            aspect: [4, 3],
+            allowsEditing: false,
             quality: 1,
         });
 

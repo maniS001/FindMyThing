@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Platform, PermissionsAndroid, Modal } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Platform, PermissionsAndroid, Modal, AppState } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -7,7 +7,7 @@ import {
     RTCPeerConnection, RTCSessionDescription, RTCIceCandidate,
     mediaDevices, MediaStream
 } from 'react-native-webrtc';
-import { Phone, PhoneOff, Mic, MicOff, Volume2, VolumeX, ChevronDown, Bluetooth, Headphones, Check, ShieldAlert } from 'lucide-react-native';
+import { Phone, PhoneOff, Mic, MicOff, Volume2, VolumeX, ChevronDown, Bluetooth, Headphones, Check, ShieldAlert, MessageCircle } from 'lucide-react-native';
 import UserProfileModal from '../../components/UserProfileModal';
 import { API_URL } from '../../constants/api';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -139,6 +139,12 @@ export default function CallScreen() {
                 track.enabled = true;
                 pc.addTrack(track, stream);
             });
+            // Ensure microphone foreground service starts right after RECORD_AUDIO is granted while still in foreground
+            callNotificationBridge.showOngoingCall(
+                displayName || otherName || 'User',
+                conversationId,
+                activeCallReqIdRef.current || ''
+            );
         } catch (err) {
             console.warn('[WebRTC Native] Mic error:', err);
         }
@@ -353,6 +359,23 @@ export default function CallScreen() {
             }
         };
     }, []);
+
+    // Keep mic & remote audio tracks enabled when transitioning to/from background
+    useEffect(() => {
+        if (Platform.OS === 'web') return;
+        const sub = AppState.addEventListener('change', () => {
+            const rec = webrtcSession.getSession(conversationId);
+            const stream = rec?.localStream || localStreamRef.current;
+            const shouldBeMuted = Boolean(activeCall?.muted);
+            stream?.getAudioTracks?.().forEach((t: any) => {
+                t.enabled = !shouldBeMuted;
+            });
+            rec?.remoteStream?.getAudioTracks?.().forEach((t: any) => {
+                t.enabled = true;
+            });
+        });
+        return () => sub.remove();
+    }, [conversationId, activeCall?.muted]);
 
     useEffect(() => {
         if (!initiator && autoAccept === 'true' && pendingOfferRef.current && !hasAcceptedRef.current && !isAcceptingRef.current) {
@@ -627,6 +650,21 @@ export default function CallScreen() {
                         </TouchableOpacity>
 
                         <TouchableOpacity
+                            style={[styles.ctrlBtn, { backgroundColor: 'rgba(255,255,255,0.15)' }]}
+                            onPress={() => {
+                                (router as any).replace({
+                                    pathname: '/chat/[conversationId]',
+                                    params: { conversationId, otherName: displayName || otherName || 'User' },
+                                });
+                            }}
+                        >
+                            <MessageCircle size={22} color="#FFF" />
+                            <Text style={styles.ctrlLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+                                Message
+                            </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
                             style={[
                                 styles.ctrlBtn,
                                 {
@@ -774,8 +812,8 @@ const styles = StyleSheet.create({
     status: { color: 'rgba(255,255,255,0.7)', fontSize: 18, marginTop: 4 },
     profileTapHint: { color: 'rgba(255,255,255,0.5)', fontSize: 12, marginTop: -6 },
     hint: { color: 'rgba(255,255,255,0.4)', fontSize: 14 },
-    controls: { alignItems: 'center', gap: 28, paddingHorizontal: 40, marginBottom: 40 },
-    midRow: { flexDirection: 'row', gap: 32 },
+    controls: { alignItems: 'center', gap: 28, paddingHorizontal: 24, marginBottom: 40 },
+    midRow: { flexDirection: 'row', gap: 22 },
     ctrlBtn: { width: 72, height: 72, borderRadius: 36, justifyContent: 'center', alignItems: 'center', gap: 2, paddingHorizontal: 5 },
     ctrlLabel: { color: '#FFF', fontSize: 9.5, fontWeight: '600', textAlign: 'center', maxWidth: 60 },
     ringerRow: { flexDirection: 'row', gap: 60 },

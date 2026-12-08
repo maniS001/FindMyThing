@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Phone, PhoneOff, Mic, MicOff, Volume2, VolumeX, ChevronDown, ShieldAlert } from 'lucide-react-native';
+import { Phone, PhoneOff, Mic, MicOff, Volume2, VolumeX, ChevronDown, ShieldAlert, MessageCircle } from 'lucide-react-native';
 import UserProfileModal from '../../components/UserProfileModal';
 import { API_URL } from '../../constants/api';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -525,6 +525,20 @@ export default function CallScreenWeb() {
                             </Text>
                         </TouchableOpacity>
                         <TouchableOpacity
+                            style={[styles.ctrlBtn, { backgroundColor: 'rgba(255,255,255,0.15)' }]}
+                            onPress={() => {
+                                (router as any).replace({
+                                    pathname: '/chat/[conversationId]',
+                                    params: { conversationId, otherName: displayName || otherName || 'User' },
+                                });
+                            }}
+                        >
+                            <MessageCircle size={22} color="#FFF" />
+                            <Text style={styles.ctrlLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+                                Message
+                            </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
                             style={[styles.ctrlBtn, { backgroundColor: speakerOn ? colors.primary : 'rgba(255,255,255,0.15)' }]}
                             onPress={toggleSpeaker}
                         >
@@ -606,8 +620,8 @@ const styles = StyleSheet.create({
     name: { color: '#FFF', fontSize: 26, fontWeight: '700' },
     status: { color: 'rgba(255,255,255,0.7)', fontSize: 18 },
     profileTapHint: { color: 'rgba(255,255,255,0.5)', fontSize: 12, marginTop: -4 },
-    controls: { alignItems: 'center', gap: 32, paddingHorizontal: 40, marginBottom: 40 },
-    midRow: { flexDirection: 'row', gap: 32 },
+    controls: { alignItems: 'center', gap: 32, paddingHorizontal: 24, marginBottom: 40 },
+    midRow: { flexDirection: 'row', gap: 22 },
     ctrlBtn: { width: 72, height: 72, borderRadius: 36, justifyContent: 'center', alignItems: 'center', gap: 2, paddingHorizontal: 5 },
     ctrlLabel: { color: '#FFF', fontSize: 9.5, fontWeight: '600', textAlign: 'center', maxWidth: 60 },
     ringerRow: { flexDirection: 'row', gap: 60 },

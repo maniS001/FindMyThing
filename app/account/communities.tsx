@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import {
     View, Text, StyleSheet, FlatList, TouchableOpacity,
     ActivityIndicator, Modal, KeyboardAvoidingView, Platform, ScrollView, Linking, Alert
@@ -69,6 +69,14 @@ export default function CommunitiesScreen() {
 
     // Join request loading state per community
     const [joiningId, setJoiningId] = useState<string | null>(null);
+    const navLockRef = useRef(false);
+
+    const handleOpenCommunity = useCallback((commId: string) => {
+        if (navLockRef.current) return;
+        navLockRef.current = true;
+        router.push(`/account/community/${commId}`);
+        setTimeout(() => { navLockRef.current = false; }, 800);
+    }, [router]);
 
     const fetchMyComms = useCallback(async () => {
         if (!token) return;
@@ -105,6 +113,7 @@ export default function CommunitiesScreen() {
 
     useFocusEffect(
         useCallback(() => {
+            navLockRef.current = false;
             fetchMyComms();
             fetchPendingRequests();
 
@@ -259,7 +268,7 @@ export default function CommunitiesScreen() {
         return (
             <TouchableOpacity
                 style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}
-                onPress={() => router.push(`/account/community/${item.id}`)}
+                onPress={() => handleOpenCommunity(item.id)}
                 activeOpacity={0.85}
             >
                 <View style={styles.cardHeader}>

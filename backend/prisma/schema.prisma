@@ -13,8 +13,9 @@ model User {
   password         String?  // Optional 
   name             String
   phone            String   @unique // Primary identifier for login
-  publicId         String?  @unique // Unique shareable ID shown when name is hidden
-  showNameToOthers Boolean  @default(true) // Personalization toggle: true = real name, false = publicId
+  publicId           String?  @unique // Unique shareable ID shown when name is hidden
+  showNameToOthers   Boolean  @default(false) // true = visible to everyone, false = visible to phonebook contacts only (others see publicId)
+  knownContactHashes String[] @default([]) // SHA-256 hashes of viewer's phonebook numbers for contact-only name visibility
   location         String?  // User's current location (e.g. "Chennai")
   latitude    Float?   // Latitude coordinate for radius-based notifications
   longitude   Float?   // Longitude coordinate for radius-based notifications
@@ -156,6 +157,7 @@ model Message {
   id             String       @id @default(uuid())
   content        String
   createdAt      DateTime     @default(now())
+  delivered      Boolean      @default(false)
   read           Boolean      @default(false)
 
   conversationId String

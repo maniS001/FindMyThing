@@ -9,6 +9,7 @@ import UserProfileModal from '../../components/UserProfileModal';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL } from '../../constants/api';
+import chatService, { WSPayload } from '../../services/chatService';
 import { formatChatMessagePreview } from '../../utils/chatMessagePayload';
 import { showAlert } from '../../utils/alert';
 
@@ -22,10 +23,11 @@ interface Conversation {
     muteCalls?: boolean;
     isBlockedByMe?: boolean;
     hasBlockedMe?: boolean;
+    unreadCount?: number;
     initiator: { id: string; name: string };
     recipient: { id: string; name: string };
     complaint?: { id: string; name: string } | null;
-    messages: { content: string; createdAt: string }[];
+    messages: { id?: string; content: string; senderId?: string; read?: boolean; createdAt: string }[];
     updatedAt: string;
 }
 
@@ -65,6 +67,81 @@ export default function ChatInbox() {
         }, 250);
         return () => clearTimeout(t);
     }, [searchQuery, fetchConversations, token]);
+
+    // Real-time updates on the Messages page so incoming messages update last preview, order & unread badge immediately
+    useEffect(() => {
+        const handleIncoming = (payload: WSPayload) => {
+            if (!payload?.conversationId) return;
+            const createdAt = payload.createdAt || new Date().toISOString();
+            const isFromOther = Boolean(payload.senderId && payload.senderId !== user?.id);
+
+            let matchedExisting = false;
+            setConversations(prev => {
+                const idx = prev.findIndex(c => {
+                    if (c.id === payload.conversationId) return true;
+                    const other = c.initiatorId === user?.id ? c.recipient : c.initiator;
+                    return Boolean(payload.senderId && payload.senderId !== user?.id && other?.id === payload.senderId);
+                });
+                if (idx === -1) return prev;
+                matchedExisting = true;
+                const target = prev[idx];
+                const lastExisting = target.messages?.[0];
+                if (payload.messageId && lastExisting?.id === payload.messageId) {
+                    return prev;
+                }
+                const updated: Conversation = {
+                    ...target,
+                    updatedAt: createdAt,
+                    unreadCount: isFromOther ? (target.unreadCount || 0) + 1 : (target.unreadCount || 0),
+                    messages: [
+                        {
+                            id: payload.messageId,
+                            content: payload.content || '',
+                            senderId: payload.senderId,
+                            read: Boolean(payload.read),
+                            createdAt,
+                        },
+                    ],
+                };
+                const remaining = prev.filter((_, i) => i !== idx);
+                return [updated, ...remaining];
+            });
+
+            if (!matchedExisting) {
+                fetchConversations(searchQuery);
+            }
+        };
+
+        const handleRead = (payload: WSPayload) => {
+            if (!payload?.conversationId) return;
+            setConversations(prev =>
+                prev.map(c => {
+                    if (c.id !== payload.conversationId) return c;
+                    if (payload.readBy === user?.id) {
+                        return { ...c, unreadCount: 0 };
+                    }
+                    const nextMsgs = c.messages?.[0]
+                        ? [{ ...c.messages[0], read: true }, ...c.messages.slice(1)]
+                        : c.messages;
+                    return { ...c, messages: nextMsgs };
+                })
+            );
+        };
+
+        const handleDeleted = (payload: WSPayload) => {
+            if (!payload?.conversationId) return;
+            fetchConversations(searchQuery);
+        };
+
+        chatService.on('CHAT_MESSAGE', handleIncoming);
+        chatService.on('MESSAGES_READ', handleRead);
+        chatService.on('MESSAGE_DELETED', handleDeleted);
+        return () => {
+            chatService.off('CHAT_MESSAGE', handleIncoming);
+            chatService.off('MESSAGES_READ', handleRead);
+            chatService.off('MESSAGE_DELETED', handleDeleted);
+        };
+    }, [fetchConversations, searchQuery, user?.id]);
 
     const getOther = (conv: Conversation) =>
         conv.initiatorId === user?.id ? conv.recipient : conv.initiator;
@@ -121,6 +198,8 @@ export default function ChatInbox() {
     const renderItem = ({ item }: { item: Conversation }) => {
         const other = getOther(item);
         const lastMsg = item.messages[0];
+        const unreadCount = item.unreadCount || 0;
+        const hasUnread = unreadCount > 0;
         return (
             <TouchableOpacity
                 style={[styles.row, { borderBottomColor: colors.border }]}
@@ -146,13 +225,33 @@ export default function ChatInbox() {
                                 </View>
                             )}
                         </View>
-                        <Text style={[styles.time, { color: colors.textSecondary }]}>
+                        <Text style={[styles.time, { color: hasUnread ? colors.primary : colors.textSecondary, fontWeight: hasUnread ? '700' : '400' }]}>
                             {new Date(item.updatedAt).toLocaleDateString()}
                         </Text>
                     </View>
-                    <Text style={[styles.preview, { color: colors.textSecondary }]} numberOfLines={1}>
-                        {lastMsg ? formatChatMessagePreview(lastMsg.content) : 'Start the conversation'}
-                    </Text>
+                    <View style={styles.previewRow}>
+                        <Text
+                            style={[
+                                styles.preview,
+                                {
+                                    color: hasUnread ? colors.text : colors.textSecondary,
+                                    fontWeight: hasUnread ? '600' : '400',
+                                    flex: 1,
+                                    marginRight: hasUnread ? 8 : 0,
+                                },
+                            ]}
+                            numberOfLines={1}
+                        >
+                            {lastMsg ? formatChatMessagePreview(lastMsg.content) : 'Start the conversation'}
+                        </Text>
+                        {hasUnread && (
+                            <View style={[styles.unreadBadge, { backgroundColor: colors.primary }]}>
+                                <Text style={styles.unreadBadgeText}>
+                                    {unreadCount > 99 ? '99+' : unreadCount}
+                                </Text>
+                            </View>
+                        )}
+                    </View>
                 </View>
                 <TouchableOpacity
                     onPress={() => setProfileTarget({ userId: other.id, name: other.name, conversationId: item.id })}
@@ -279,7 +378,21 @@ const styles = StyleSheet.create({
     avatar: { width: 50, height: 50, borderRadius: 25, justifyContent: 'center', alignItems: 'center' },
     avatarText: { color: '#FFF', fontWeight: 'bold', fontSize: 20 },
     rowContent: { flex: 1 },
-    rowHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 2 },
+    rowHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
+    previewRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    unreadBadge: {
+        minWidth: 22,
+        height: 22,
+        borderRadius: 11,
+        paddingHorizontal: 6,
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    unreadBadgeText: {
+        color: '#FFFFFF',
+        fontSize: 11,
+        fontWeight: '700',
+    },
     name: { fontSize: 16, fontWeight: '600' },
     time: { fontSize: 12 },
     context: { fontSize: 12, fontWeight: '600', marginBottom: 2 },

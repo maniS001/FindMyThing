@@ -3,6 +3,7 @@ import { GoogleGenerativeAI } from '@google/generative-ai';
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import cors from 'cors';
+import crypto from 'crypto';
 import dotenv from 'dotenv';
 import express from 'express';
 import * as http from 'http';
@@ -33,14 +34,53 @@ const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
 // Map userId -> Set of active WebSocket clients (supports multiple tabs / mobile reconnection)
 const wsClients = new Map<string, Set<WebSocket>>();
 
+// Track last heartbeat/activity per socket to prune half-open offline sockets quickly
+const wsLastSeenAt = new Map<WebSocket, number>();
+const WS_STALE_TIMEOUT_MS = 45000;
+
 // Track which conversation each open WebSocket is currently viewing (to suppress duplicate push alerts for the active chat)
 const wsActiveChatMap = new Map<WebSocket, { userId: string; conversationId: string | null; otherUserId: string | null }>();
+
+const hasActiveOnlineSocket = (userId: string): boolean => {
+    const clients = wsClients.get(userId);
+    if (!clients) return false;
+    const now = Date.now();
+    for (const client of clients) {
+        if (client.readyState !== WebSocket.OPEN) continue;
+        const lastSeen = wsLastSeenAt.get(client) || 0;
+        if (now - lastSeen < WS_STALE_TIMEOUT_MS) {
+            return true;
+        }
+    }
+    return false;
+};
+
+setInterval(() => {
+    const now = Date.now();
+    for (const [userId, set] of wsClients.entries()) {
+        for (const client of Array.from(set)) {
+            const lastSeen = wsLastSeenAt.get(client) || 0;
+            if (client.readyState !== WebSocket.OPEN || now - lastSeen > WS_STALE_TIMEOUT_MS) {
+                set.delete(client);
+                wsActiveChatMap.delete(client);
+                wsLastSeenAt.delete(client);
+                try { client.terminate(); } catch {}
+            }
+        }
+        if (set.size === 0) {
+            wsClients.delete(userId);
+        }
+    }
+}, 20000);
 
 const isUserActivelyViewingChat = (userId: string, conversationId?: string | null, senderId?: string | null): boolean => {
     const clients = wsClients.get(userId);
     if (!clients) return false;
+    const now = Date.now();
     for (const client of clients) {
         if (client.readyState !== WebSocket.OPEN) continue;
+        const lastSeen = wsLastSeenAt.get(client) || 0;
+        if (now - lastSeen >= WS_STALE_TIMEOUT_MS) continue;
         const active = wsActiveChatMap.get(client);
         if (!active || !active.conversationId) continue;
         if (conversationId && active.conversationId === conversationId) return true;
@@ -66,9 +106,11 @@ const wsBroadcastToUser = (userId: string, payload: object) => {
 
 wss.on('connection', (ws) => {
     let authenticatedUserId: string | null = null;
+    wsLastSeenAt.set(ws, Date.now());
 
     ws.on('message', async (rawData) => {
         try {
+            wsLastSeenAt.set(ws, Date.now());
             const msg = JSON.parse(rawData.toString());
 
             // PING / HEARTBEAT
@@ -90,6 +132,36 @@ wss.on('connection', (ws) => {
                     wsClients.get(authenticatedUserId!)!.add(ws);
                     ws.send(JSON.stringify({ type: 'AUTH_OK' }));
                     console.log(`[WS] User ${authenticatedUserId} connected (active sockets: ${wsClients.get(authenticatedUserId!)!.size})`);
+
+                    // Mark previously undelivered messages for this user as delivered now that they are online
+                    try {
+                        const undelivered = await prisma.message.findMany({
+                            where: {
+                                delivered: false,
+                                read: false,
+                                senderId: { not: authenticatedUserId! },
+                                conversation: {
+                                    OR: [{ initiatorId: authenticatedUserId! }, { recipientId: authenticatedUserId! }],
+                                },
+                            },
+                            select: { id: true, conversationId: true, senderId: true },
+                        });
+                        if (undelivered.length > 0) {
+                            await prisma.message.updateMany({
+                                where: { id: { in: undelivered.map(m => m.id) } },
+                                data: { delivered: true },
+                            });
+                            for (const m of undelivered) {
+                                wsBroadcastToUser(m.senderId, {
+                                    type: 'MESSAGE_DELIVERED',
+                                    conversationId: m.conversationId,
+                                    messageId: m.id,
+                                });
+                            }
+                        }
+                    } catch (delivErr) {
+                        console.warn('[WS] Failed to flush undelivered receipts:', delivErr);
+                    }
                 } catch {
                     ws.send(JSON.stringify({ type: 'ERROR', error: 'Invalid token' }));
                 }
@@ -150,20 +222,20 @@ wss.on('connection', (ws) => {
                     return;
                 }
                 const recipientMute = await getRecipientMutePrefs(otherUserId, authenticatedUserId!);
+                const hasOpenSocket = hasActiveOnlineSocket(otherUserId);
+                const clientTempId = typeof msg.clientTempId === 'string' ? msg.clientTempId : undefined;
 
                 // Persist message to DB
                 const message = await prisma.message.create({
-                    data: { content, conversationId, senderId: authenticatedUserId! }
+                    data: { content, conversationId, senderId: authenticatedUserId!, delivered: hasOpenSocket }
                 });
                 // Update conversation timestamp
                 await prisma.conversation.update({ where: { id: conversationId }, data: { updatedAt: new Date() } });
 
-                const recipientSockets = wsClients.get(otherUserId);
-                const hasOpenSocket = recipientSockets && Array.from(recipientSockets).some(s => s.readyState === WebSocket.OPEN);
+                const recipient = await prisma.user.findUnique({ where: { id: otherUserId } });
+                const visibleSenderName = getVisibleUserName(senderUser, recipient, 'User');
 
-                const visibleSenderName = getVisibleUserName(senderUser);
-
-                const payload = {
+                const basePayload = {
                     type: 'CHAT_MESSAGE',
                     conversationId,
                     messageId: message.id,
@@ -171,14 +243,14 @@ wss.on('connection', (ws) => {
                     senderId: authenticatedUserId,
                     senderName: visibleSenderName,
                     createdAt: message.createdAt,
-                    delivered: !!hasOpenSocket,
+                    delivered: hasOpenSocket,
                     read: false
                 };
 
-                // Send to sender (with delivered status if recipient has active socket)
-                ws.send(JSON.stringify(payload));
+                // Send to sender (with clientTempId and delivered status if recipient has active socket)
+                ws.send(JSON.stringify({ ...basePayload, ...(clientTempId ? { clientTempId } : {}) }));
                 // Send to receiver (flagged mutedChat when recipient muted this sender)
-                wsBroadcastToUser(otherUserId, { ...payload, mutedChat: recipientMute.muteChat });
+                wsBroadcastToUser(otherUserId, { ...basePayload, mutedChat: recipientMute.muteChat });
 
                 const viewingThisChat = isUserActivelyViewingChat(otherUserId, conversationId, authenticatedUserId);
                 if (!recipientMute.muteChat && !viewingThisChat) {
@@ -205,9 +277,8 @@ wss.on('connection', (ws) => {
                         console.error('[Chat notification error]', notifErr);
                     }
 
-                    // Always send Expo Push Notification so mobile notification drawer displays it
+                    // Send Push Notification for mobile notification drawer
                     try {
-                        const recipient = await prisma.user.findUnique({ where: { id: otherUserId } });
                         if (recipient) {
                             await sendPushToUser(
                                 recipient,
@@ -219,7 +290,9 @@ wss.on('connection', (ws) => {
                                     conversationId,
                                     senderId: authenticatedUserId,
                                     senderName: visibleSenderName,
-                                }
+                                    messageId: message.id,
+                                },
+                                { dedupeKey: `chat:${message.id}` }
                             );
                         }
                     } catch (pushErr) {
@@ -228,6 +301,12 @@ wss.on('connection', (ws) => {
                 }
 
             } else if (type === 'MESSAGE_DELIVERED') {
+                if (msg.messageId) {
+                    await prisma.message.updateMany({
+                        where: { id: String(msg.messageId), conversationId, delivered: false },
+                        data: { delivered: true },
+                    }).catch(() => {});
+                }
                 wsBroadcastToUser(otherUserId, {
                     type: 'MESSAGE_DELIVERED',
                     conversationId,
@@ -236,8 +315,8 @@ wss.on('connection', (ws) => {
 
             } else if (type === 'MESSAGE_READ') {
                 await prisma.message.updateMany({
-                    where: { conversationId, senderId: otherUserId, read: false },
-                    data: { read: true }
+                    where: { conversationId, senderId: otherUserId, OR: [{ read: false }, { delivered: false }] },
+                    data: { delivered: true, read: true }
                 });
                 wsBroadcastToUser(otherUserId, {
                     type: 'MESSAGES_READ',
@@ -278,7 +357,8 @@ wss.on('connection', (ws) => {
                     }
                 });
 
-                const callerName = getVisibleUserName(senderUser);
+                const recipientUserForCall = await prisma.user.findUnique({ where: { id: otherUserId } });
+                const callerName = getVisibleUserName(senderUser, recipientUserForCall, 'User');
 
                 // Track 60-second unanswered call auto-timeout cleanly on server
                 const currentCallReqId = callReq.id;
@@ -440,7 +520,7 @@ wss.on('connection', (ws) => {
                 pendingCallIceMap.delete(conversationId);
                 const pendingCalls = await prisma.callRequest.findMany({
                     where: { conversationId, status: 'PENDING' },
-                    include: { initiator: { select: { id: true, name: true, publicId: true, showNameToOthers: true } } },
+                    include: { initiator: { select: VISIBLE_USER_SELECT } },
                 });
                 const peerUser = await prisma.user.findUnique({ where: { id: otherUserId } });
                 if (pendingCalls.length > 0) {
@@ -451,7 +531,10 @@ wss.on('connection', (ws) => {
                     for (const mc of pendingCalls) {
                         const mcMute = await getRecipientMutePrefs(mc.recipientId, mc.initiatorId);
                         if (mcMute.muteCalls) continue;
-                        const cName = getVisibleUserName(mc.initiator);
+                        const recUser = mc.recipientId === otherUserId
+                            ? peerUser
+                            : await prisma.user.findUnique({ where: { id: mc.recipientId }, select: { id: true, knownContactHashes: true } });
+                        const cName = getVisibleUserName(mc.initiator, recUser, 'User');
                         await prisma.notification.create({
                             data: {
                                 userId: mc.recipientId,
@@ -483,7 +566,7 @@ wss.on('connection', (ws) => {
                         if (pendingCalls.length > 0) {
                             const latestMissed = pendingCalls[0];
                             if (latestMissed.recipientId === otherUserId) {
-                                const cName = getVisibleUserName(latestMissed.initiator);
+                                const cName = getVisibleUserName(latestMissed.initiator, peerUser, 'User');
                                 await sendPushToUser(
                                     peerUser,
                                     `Missed call from ${cName}`,
@@ -516,6 +599,7 @@ wss.on('connection', (ws) => {
 
     ws.on('close', () => {
         wsActiveChatMap.delete(ws);
+        wsLastSeenAt.delete(ws);
         if (authenticatedUserId && wsClients.has(authenticatedUserId)) {
             const set = wsClients.get(authenticatedUserId)!;
             set.delete(ws);
@@ -645,14 +729,75 @@ async function ensureUserPublicId(user: any): Promise<string> {
     return `FMT-${String(user?.id || '').replace(/-/g, '').slice(0, 6).toUpperCase()}`;
 }
 
-function getVisibleUserName(user: { id?: string; name?: string | null; publicId?: string | null; showNameToOthers?: boolean | null } | null | undefined, fallback = 'User'): string {
-    if (!user) return fallback;
-    if (user.showNameToOthers === false) {
-        if (user.publicId) return user.publicId;
-        if (user.id) return `FMT-${String(user.id).replace(/-/g, '').slice(0, 6).toUpperCase()}`;
-        return fallback;
+const VISIBLE_USER_SELECT = {
+    id: true,
+    name: true,
+    phone: true,
+    publicId: true,
+    showNameToOthers: true,
+} as const;
+
+interface NameViewerContext {
+    id?: string | null;
+    knownContactHashes?: string[] | Set<string> | null;
+}
+
+function hashPhoneVariant(digits: string): string {
+    return crypto.createHash('sha256').update(`findmything_contact:${digits}`).digest('hex');
+}
+
+function getPhoneHashCandidates(phone?: string | null): string[] {
+    if (!phone || typeof phone !== 'string') return [];
+    const digits = phone.replace(/\D/g, '');
+    if (digits.length < 7) return [];
+    const candidates = [hashPhoneVariant(digits)];
+    if (digits.length >= 10) {
+        const last10 = digits.slice(-10);
+        if (last10 !== digits) {
+            candidates.push(hashPhoneVariant(last10));
+        }
     }
-    return user.name || user.publicId || fallback;
+    return candidates;
+}
+
+function hasMatchingContactHash(
+    targetPhone?: string | null,
+    viewerKnownHashes?: string[] | Set<string> | null
+): boolean {
+    if (!targetPhone || !viewerKnownHashes) return false;
+    const hashSet = viewerKnownHashes instanceof Set
+        ? viewerKnownHashes
+        : new Set(viewerKnownHashes);
+    if (hashSet.size === 0) return false;
+    return getPhoneHashCandidates(targetPhone).some((h) => hashSet.has(h));
+}
+
+async function getViewerContext(userId?: string | null): Promise<NameViewerContext | null> {
+    if (!userId) return null;
+    const viewer = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { id: true, knownContactHashes: true },
+    });
+    return viewer || { id: userId, knownContactHashes: [] };
+}
+
+function getVisibleUserName(
+    user: { id?: string; name?: string | null; phone?: string | null; publicId?: string | null; showNameToOthers?: boolean | null } | null | undefined,
+    viewerOrFallback: NameViewerContext | string | null | undefined = 'User',
+    maybeFallback = 'User'
+): string {
+    const viewer = typeof viewerOrFallback === 'object' && viewerOrFallback !== null ? viewerOrFallback : null;
+    const fallback = typeof viewerOrFallback === 'string' ? viewerOrFallback : maybeFallback;
+    if (!user) return fallback;
+    if (viewer?.id && user.id && viewer.id === user.id) {
+        return user.name || user.publicId || fallback;
+    }
+    if (user.showNameToOthers === true || hasMatchingContactHash(user.phone, viewer?.knownContactHashes)) {
+        return user.name || user.publicId || fallback;
+    }
+    if (user.publicId) return user.publicId;
+    if (user.id) return `FMT-${String(user.id).replace(/-/g, '').slice(0, 6).toUpperCase()}`;
+    return fallback;
 }
 
 async function getUserSafetyStatus(meId: string, otherId: string) {
@@ -719,9 +864,60 @@ interface PushOptions {
     sound?: string;
     categoryId?: string;
     silentDataOnly?: boolean;
+    dedupeKey?: string;
 }
 
-async function sendDirectFcmNotification(fcmToken: string, title: string, body: string, data?: any, options?: PushOptions): Promise<boolean> {
+async function detachPushTokensFromOtherUsers(currentUserId: string, expoToken?: string, fcmToken?: string) {
+    try {
+        const filters: any[] = [];
+        if (expoToken && isValidExpoPushToken(expoToken)) {
+            filters.push({ pushToken: expoToken });
+            filters.push({ pushTokens: { has: expoToken } });
+            if (fcmToken) {
+                filters.push({ pushTokens: { has: `${expoToken}::fcm:${fcmToken}` } });
+            }
+        }
+        if (fcmToken) {
+            filters.push({ pushTokens: { has: `fcm:${fcmToken}` } });
+        }
+        if (filters.length === 0) return;
+
+        const others = await prisma.user.findMany({
+            where: {
+                id: { not: currentUserId },
+                OR: filters,
+            },
+            select: { id: true, pushToken: true, pushTokens: true },
+        });
+        for (const other of others) {
+            const nextTokens = (other.pushTokens || []).filter((entry: string) => {
+                const parsed = splitStoredToken(entry);
+                if (expoToken && parsed.expoToken === expoToken) return false;
+                if (fcmToken && parsed.fcmToken === fcmToken) return false;
+                return true;
+            });
+            const nextPrimary = expoToken && other.pushToken === expoToken ? null : other.pushToken;
+            await prisma.user.update({
+                where: { id: other.id },
+                data: { pushToken: nextPrimary, pushTokens: nextTokens },
+            }).catch(() => {});
+        }
+    } catch {}
+}
+
+async function pruneDeadFcmTokenFromUser(userId: string | undefined, deadFcmToken: string) {
+    if (!userId || !deadFcmToken) return;
+    try {
+        const u = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, pushTokens: true } });
+        if (!u) return;
+        const filtered = (u.pushTokens || []).filter((entry: string) => splitStoredToken(entry).fcmToken !== deadFcmToken);
+        if (filtered.length !== (u.pushTokens || []).length) {
+            await prisma.user.update({ where: { id: userId }, data: { pushTokens: filtered } }).catch(() => {});
+        }
+    } catch {}
+}
+
+async function sendDirectFcmNotification(fcmToken: string, title: string, body: string, data?: any, options?: PushOptions, ownerUserId?: string): Promise<boolean> {
     if (!fcmToken) return false;
     try {
         const safeData: Record<string, string> = {
@@ -734,6 +930,9 @@ async function sendDirectFcmNotification(fcmToken: string, title: string, body: 
             findmythingDirect: options?.silentDataOnly ? '0' : '1',
             url: String(data?.url || '/notifications'),
         };
+        if (options?.dedupeKey || data?.dedupeKey) {
+            safeData.dedupeKey = String(options?.dedupeKey || data?.dedupeKey);
+        }
         if (data?.conversationId) safeData.conversationId = String(data.conversationId);
         if (data?.callRequestId) safeData.callRequestId = String(data.callRequestId);
         if (data?.senderName) safeData.senderName = String(data.senderName);
@@ -755,7 +954,11 @@ async function sendDirectFcmNotification(fcmToken: string, title: string, body: 
         console.log(`[FCM] Direct push sent "${safeData.findmythingType || title}" to ${fcmToken.substring(0, 18)}...`);
         return true;
     } catch (err: any) {
-        console.warn(`[FCM] Direct push failed (${err?.code || err?.message}), will fallback to Expo if available`);
+        const code = String(err?.code || '');
+        if (code === 'messaging/registration-token-not-registered' || code === 'messaging/invalid-registration-token') {
+            await pruneDeadFcmTokenFromUser(ownerUserId, fcmToken);
+        }
+        console.warn(`[FCM] Direct push failed (${code || err?.message}), will fallback to Expo if available`);
         return false;
     }
 }
@@ -823,22 +1026,25 @@ async function sendPushToUser(user: any, title: string, body: string, data?: any
 
     if (rawEntries.length === 0) return;
 
-    const dedupedByDevice = new Map<string, { expoToken?: string; fcmToken?: string }>();
+    const dedupedTargets: Array<{ expoToken?: string; fcmToken?: string }> = [];
+    const seenFcm = new Set<string>();
+    const seenExpo = new Set<string>();
     for (const entry of rawEntries) {
         const parsed = splitStoredToken(entry);
-        const key = parsed.fcmToken || parsed.expoToken;
-        if (!key) continue;
-        const prev = dedupedByDevice.get(parsed.expoToken || key) || {};
-        dedupedByDevice.set(parsed.expoToken || key, {
-            expoToken: parsed.expoToken || prev.expoToken,
-            fcmToken: parsed.fcmToken || prev.fcmToken,
-        });
+        if (!parsed.fcmToken && !parsed.expoToken) continue;
+        if (parsed.fcmToken && seenFcm.has(parsed.fcmToken)) continue;
+        if (parsed.expoToken && seenExpo.has(parsed.expoToken)) {
+            if (!parsed.fcmToken) continue;
+        }
+        if (parsed.fcmToken) seenFcm.add(parsed.fcmToken);
+        if (parsed.expoToken) seenExpo.add(parsed.expoToken);
+        dedupedTargets.push(parsed);
     }
 
     await Promise.allSettled(
-        Array.from(dedupedByDevice.values()).map(async ({ expoToken, fcmToken }) => {
+        dedupedTargets.map(async ({ expoToken, fcmToken }) => {
             if (fcmToken) {
-                const ok = await sendDirectFcmNotification(fcmToken, title, body, data, options);
+                const ok = await sendDirectFcmNotification(fcmToken, title, body, data, options, user.id);
                 if (ok) return true;
             }
             if (expoToken && !options?.silentDataOnly) {
@@ -860,8 +1066,9 @@ async function notifyUserAction(params: {
     userObj?: any;
 }): Promise<void> {
     const { userId, title, message, type, url, payload, userObj } = params;
+    let createdNotifId: string | undefined;
     try {
-        await prisma.notification.create({
+        const created = await prisma.notification.create({
             data: {
                 userId,
                 title,
@@ -870,6 +1077,7 @@ async function notifyUserAction(params: {
                 payload: JSON.stringify({ url, ...(payload || {}) }),
             },
         });
+        createdNotifId = created.id;
     } catch (e) {
         console.error('[Notify DB error]', e);
     }
@@ -880,12 +1088,22 @@ async function notifyUserAction(params: {
         message,
         url,
         notificationType: type,
+        ...(createdNotifId ? { notificationId: createdNotifId } : {}),
     });
 
     try {
         const target = userObj || (await prisma.user.findUnique({ where: { id: userId } }));
         if (target) {
-            await sendPushToUser(target, title, message, { url, type, ...(payload || {}) });
+            const dedupeKey = createdNotifId
+                ? `notif:${createdNotifId}`
+                : `${type}:${userId}:${url}`;
+            await sendPushToUser(
+                target,
+                title,
+                message,
+                { url, type, ...(payload || {}), ...(createdNotifId ? { notificationId: createdNotifId } : {}) },
+                { dedupeKey }
+            );
         }
     } catch (e) {
         console.error('[Notify Push error]', e);
@@ -1487,14 +1705,18 @@ app.post('/api/auth/phone-login', async (req, res) => {
                     phone,
                     name,
                     publicId: generatePublicId(),
-                    showNameToOthers: true,
+                    showNameToOthers: false,
                     location,
                     latitude,
                     longitude,
                     pushToken,
+                    ...(isValidExpoPushToken(pushToken) ? { pushTokens: [pushToken] } : {}),
                     password: ''
                 },
             });
+            if (isValidExpoPushToken(pushToken)) {
+                await detachPushTokensFromOtherUsers(user.id, pushToken, undefined);
+            }
         } else {
             if (!user.publicId) {
                 user.publicId = await ensureUserPublicId(user);
@@ -1508,6 +1730,7 @@ app.post('/api/auth/phone-login', async (req, res) => {
                     updateData.longitude = longitude;
                 }
                 if (isValidExpoPushToken(pushToken)) {
+                    await detachPushTokensFromOtherUsers(user.id, pushToken, undefined);
                     updateData.pushToken = pushToken;
                     const merged = Array.from(new Set([pushToken, ...(user.pushTokens || [])])).slice(0, 5);
                     updateData.pushTokens = merged;
@@ -1532,7 +1755,7 @@ app.post('/api/auth/phone-login', async (req, res) => {
                 phone: user.phone,
                 email: user.email,
                 publicId: user.publicId,
-                showNameToOthers: user.showNameToOthers !== false,
+                showNameToOthers: user.showNameToOthers === true,
             }
         });
     } catch (error) {
@@ -1582,13 +1805,49 @@ app.patch('/api/auth/profile', authenticateToken, async (req: any, res: any) => 
                 phone: updated.phone,
                 email: updated.email,
                 publicId: updated.publicId,
-                showNameToOthers: updated.showNameToOthers !== false,
-                visibleName: getVisibleUserName(updated),
+                showNameToOthers: updated.showNameToOthers === true,
+                visibleName: getVisibleUserName(updated, updated),
             },
         });
     } catch (error: any) {
         console.error('Update profile error:', error);
         res.status(500).json({ error: error?.message || 'Failed to update profile' });
+    }
+});
+
+// Sync hashed phonebook contact numbers for contact-only name visibility
+app.post('/api/users/me/contacts-sync', authenticateToken, async (req: any, res: any) => {
+    try {
+        const userId = req.user.id;
+        const { phoneHashes, phones } = req.body || {};
+        const collected = new Set<string>();
+
+        if (Array.isArray(phoneHashes)) {
+            for (const h of phoneHashes) {
+                if (typeof h === 'string' && /^[a-f0-9]{64}$/i.test(h.trim())) {
+                    collected.add(h.trim().toLowerCase());
+                }
+                if (collected.size >= 5000) break;
+            }
+        }
+        if (Array.isArray(phones) && collected.size < 5000) {
+            for (const p of phones) {
+                for (const h of getPhoneHashCandidates(String(p || ''))) {
+                    collected.add(h);
+                }
+                if (collected.size >= 5000) break;
+            }
+        }
+
+        const hashes = Array.from(collected).slice(0, 5000);
+        await prisma.user.update({
+            where: { id: userId },
+            data: { knownContactHashes: hashes },
+        });
+        res.json({ success: true, count: hashes.length });
+    } catch (error: any) {
+        console.error('Sync contacts error:', error);
+        res.status(500).json({ error: error?.message || 'Failed to sync contacts' });
     }
 });
 
@@ -1608,6 +1867,7 @@ app.post('/api/auth/update-push-token', authenticateToken, async (req: any, res:
         const existingUser = await prisma.user.findUnique({ where: { id: userId } });
         const updateData: any = {};
         if (hasValidExpo || cleanDeviceToken) {
+            await detachPushTokensFromOtherUsers(userId, hasValidExpo ? pushToken : undefined, cleanDeviceToken || undefined);
             if (hasValidExpo) {
                 updateData.pushToken = pushToken;
             }
@@ -2024,15 +2284,18 @@ app.get('/api/calls/pending', authenticateToken, async (req: any, res: any) => {
     try {
         const userId = req.user.id;
         const cutoff = new Date(Date.now() - 75 * 1000); // Active ringing calls within 75s
-        const call = await prisma.callRequest.findFirst({
-            where: {
-                recipientId: userId,
-                status: 'PENDING',
-                createdAt: { gte: cutoff },
-            },
-            orderBy: { createdAt: 'desc' },
-            include: { initiator: { select: { id: true, name: true, publicId: true, showNameToOthers: true } } },
-        });
+        const [call, viewer] = await Promise.all([
+            prisma.callRequest.findFirst({
+                where: {
+                    recipientId: userId,
+                    status: 'PENDING',
+                    createdAt: { gte: cutoff },
+                },
+                orderBy: { createdAt: 'desc' },
+                include: { initiator: { select: VISIBLE_USER_SELECT } },
+            }),
+            getViewerContext(userId),
+        ]);
         if (!call) return res.json({ call: null });
 
         const safety = await getUserSafetyStatus(userId, call.initiatorId);
@@ -2049,7 +2312,7 @@ app.get('/api/calls/pending', authenticateToken, async (req: any, res: any) => {
                 callRequestId: call.id,
                 conversationId: call.conversationId,
                 senderId: call.initiatorId,
-                senderName: getVisibleUserName(call.initiator, 'Unknown'),
+                senderName: getVisibleUserName(call.initiator, viewer, 'Unknown'),
                 sdp: parsedSdp,
                 iceCandidates,
                 createdAt: call.createdAt,
@@ -2066,6 +2329,7 @@ app.get('/api/calls/conversation/:conversationId/pending', authenticateToken, as
         const { conversationId } = req.params;
         const requestedCallId = req.query?.callRequestId ? String(req.query.callRequestId) : null;
         const cutoff = new Date(Date.now() - 120 * 1000);
+        const viewer = await getViewerContext(userId);
 
         let call = await prisma.callRequest.findFirst({
             where: {
@@ -2075,7 +2339,7 @@ app.get('/api/calls/conversation/:conversationId/pending', authenticateToken, as
                 createdAt: { gte: cutoff },
             },
             orderBy: { createdAt: 'desc' },
-            include: { initiator: { select: { id: true, name: true, publicId: true, showNameToOthers: true } } },
+            include: { initiator: { select: VISIBLE_USER_SELECT } },
         });
 
         let alreadyAccepted = false;
@@ -2088,7 +2352,7 @@ app.get('/api/calls/conversation/:conversationId/pending', authenticateToken, as
                     status: { in: ['PENDING', 'ACCEPTED'] },
                     createdAt: { gte: cutoff },
                 },
-                include: { initiator: { select: { id: true, name: true, publicId: true, showNameToOthers: true } } },
+                include: { initiator: { select: VISIBLE_USER_SELECT } },
             });
             alreadyAccepted = Boolean(call && call.status === 'ACCEPTED');
         }
@@ -2105,7 +2369,7 @@ app.get('/api/calls/conversation/:conversationId/pending', authenticateToken, as
                 callRequestId: call.id,
                 conversationId: call.conversationId,
                 senderId: call.initiatorId,
-                senderName: getVisibleUserName(call.initiator, 'Unknown'),
+                senderName: getVisibleUserName(call.initiator, viewer, 'Unknown'),
                 status: call.status,
                 sdp: parsedSdp,
                 iceCandidates,
@@ -2168,7 +2432,7 @@ app.post('/api/calls/:id/end', authenticateToken, async (req: any, res: any) => 
         const { id } = req.params;
         const call = await prisma.callRequest.findUnique({
             where: { id },
-            include: { initiator: { select: { id: true, name: true, publicId: true, showNameToOthers: true } } },
+            include: { initiator: { select: VISIBLE_USER_SELECT } },
         });
         if (!call) return res.status(404).json({ error: 'Call not found' });
         const wasPending = call.status === 'PENDING';
@@ -2179,7 +2443,8 @@ app.post('/api/calls/:id/end', authenticateToken, async (req: any, res: any) => 
         pendingCallIceMap.delete(call.conversationId);
         const peerId = call.initiatorId === req.user.id ? call.recipientId : call.initiatorId;
         wsBroadcastToUser(peerId, { type: 'CALL_ENDED', conversationId: call.conversationId });
-        const cName = getVisibleUserName(call.initiator);
+        const peerUser = await prisma.user.findUnique({ where: { id: peerId } });
+        const cName = getVisibleUserName(call.initiator, peerUser, 'User');
         const isCallerEndingMissed = wasPending && call.recipientId !== req.user.id;
         if (isCallerEndingMissed) {
             await prisma.notification.create({
@@ -2263,20 +2528,20 @@ app.post('/api/calls/:id/mark-missed-alerted', authenticateToken, async (req: an
 app.get('/api/calls/history', authenticateToken, async (req: any, res: any) => {
     try {
         const userId = req.user.id;
-        const calls = await prisma.callRequest.findMany({
-            where: {
-                OR: [{ initiatorId: userId }, { recipientId: userId }],
-                NOT: { hiddenByUserIds: { has: userId } },
-            },
-            orderBy: { createdAt: 'desc' },
-            take: 80,
-            include: {
-                initiator: { select: { id: true, name: true, publicId: true, showNameToOthers: true } },
-                recipient: { select: { id: true, name: true, publicId: true, showNameToOthers: true } },
-            },
-        });
-
-        const [mutes, blocks] = await Promise.all([
+        const [calls, viewer, mutes, blocks] = await Promise.all([
+            prisma.callRequest.findMany({
+                where: {
+                    OR: [{ initiatorId: userId }, { recipientId: userId }],
+                    NOT: { hiddenByUserIds: { has: userId } },
+                },
+                orderBy: { createdAt: 'desc' },
+                take: 80,
+                include: {
+                    initiator: { select: VISIBLE_USER_SELECT },
+                    recipient: { select: VISIBLE_USER_SELECT },
+                },
+            }),
+            getViewerContext(userId),
             prisma.userMute.findMany({ where: { muterId: userId } }),
             prisma.blockedUser.findMany({ where: { OR: [{ blockerId: userId }, { blockedId: userId }] } }),
         ]);
@@ -2298,7 +2563,7 @@ app.get('/api/calls/history', authenticateToken, async (req: any, res: any) => {
                 status: c.status,
                 direction: isOutgoing ? 'outgoing' : 'incoming',
                 otherUserId,
-                otherName: getVisibleUserName(other, 'User'),
+                otherName: getVisibleUserName(other, viewer, 'User'),
                 muteChat: Boolean(mute?.muteChat),
                 muteCalls: Boolean(mute?.muteCalls),
                 isBlockedByMe: blockedByMeSet.has(otherUserId),
@@ -2422,7 +2687,7 @@ app.get('/api/calls/missed-unseen', authenticateToken, async (req: any, res: any
     }
 });
 
-function buildLeadFromNotification(notif: any, payload: any, foundItem: any) {
+function buildLeadFromNotification(notif: any, payload: any, foundItem: any, viewer?: NameViewerContext | null) {
     return {
         notificationId: notif.id,
         itemId: foundItem.id,
@@ -2440,7 +2705,7 @@ function buildLeadFromNotification(notif: any, payload: any, foundItem: any) {
             contactInfo: foundItem.contactInfo,
             status: foundItem.status,
             userId: foundItem.userId,
-            founderName: getVisibleUserName(foundItem.user, 'Founder'),
+            founderName: getVisibleUserName(foundItem.user, viewer, 'Founder'),
         },
     };
 }
@@ -2481,7 +2746,7 @@ app.get('/api/auth/me', authenticateToken, async (req: any, res) => {
         const leadItems = itemIds.size > 0
             ? await prisma.item.findMany({
                 where: { id: { in: Array.from(itemIds) } },
-                include: { user: { select: { id: true, name: true, publicId: true, showNameToOthers: true } } },
+                include: { user: { select: VISIBLE_USER_SELECT } },
             })
             : [];
         const itemMap = new Map<string, any>(leadItems.map((it: any) => [it.id, it]));
@@ -2496,12 +2761,14 @@ app.get('/api/auth/me', authenticateToken, async (req: any, res) => {
                 seenItems.add(itemIdStr);
                 const foundItem = itemMap.get(itemIdStr);
                 if (!foundItem) continue;
-                leads.push(buildLeadFromNotification(notif, payload, foundItem));
+                leads.push(buildLeadFromNotification(notif, payload, foundItem, user));
             }
             return { ...c, leads };
         });
 
-        res.json({ ...user, complaints: enrichedComplaints });
+        const safeUser: any = { ...user };
+        delete safeUser.knownContactHashes;
+        res.json({ ...safeUser, showNameToOthers: user.showNameToOthers === true, complaints: enrichedComplaints });
     } catch (error) {
         res.status(500).json({ error: 'Failed to fetch profile' });
     }
@@ -2530,11 +2797,11 @@ app.get('/api/notifications', authenticateToken, async (req: any, res) => {
             } catch {}
         }
 
-        const [leadItems, linkedComplaints] = await Promise.all([
+        const [leadItems, linkedComplaints, viewer] = await Promise.all([
             itemIds.size > 0
                 ? prisma.item.findMany({
                     where: { id: { in: Array.from(itemIds) } },
-                    include: { user: { select: { id: true, name: true, publicId: true, showNameToOthers: true } } },
+                    include: { user: { select: VISIBLE_USER_SELECT } },
                 })
                 : [],
             complaintIds.size > 0
@@ -2543,6 +2810,7 @@ app.get('/api/notifications', authenticateToken, async (req: any, res) => {
                     select: { id: true, status: true },
                 })
                 : [],
+            getViewerContext(req.user.id),
         ]);
 
         const itemMap = new Map<string, any>(leadItems.map((it: any) => [it.id, it]));
@@ -2559,7 +2827,7 @@ app.get('/api/notifications', authenticateToken, async (req: any, res) => {
             }
 
             const foundItem = payload.itemId ? itemMap.get(String(payload.itemId)) : null;
-            const lead = foundItem ? buildLeadFromNotification(notification, updatedPayload, foundItem) : null;
+            const lead = foundItem ? buildLeadFromNotification(notification, updatedPayload, foundItem, viewer) : null;
 
             return {
                 ...notification,
@@ -3358,10 +3626,13 @@ app.get('/api/complaints/:id', async (req, res) => {
         }
 
         const { id } = req.params;
-        const complaint: any = await prisma.complaint.findUnique({
-            where: { id },
-            include: { user: { select: { id: true, name: true, publicId: true, showNameToOthers: true } } },
-        });
+        const [complaint, viewer]: [any, NameViewerContext | null] = await Promise.all([
+            prisma.complaint.findUnique({
+                where: { id },
+                include: { user: { select: VISIBLE_USER_SELECT } },
+            }),
+            getViewerContext(requesterId),
+        ]);
         if (!complaint) {
             return res.status(404).json({ error: 'Complaint not found' });
         }
@@ -3373,7 +3644,7 @@ app.get('/api/complaints/:id', async (req, res) => {
         if (complaint.user) {
             complaint.user = {
                 id: complaint.user.id,
-                name: isOwner ? complaint.user.name : getVisibleUserName(complaint.user),
+                name: isOwner ? complaint.user.name : getVisibleUserName(complaint.user, viewer),
             };
         }
         res.json(complaint);
@@ -3811,11 +4082,16 @@ app.post('/api/items/:id/claim', async (req, res) => {
             },
         });
         if (item.userId && item.userId !== userId) {
-            const claimer = userId ? await prisma.user.findUnique({ where: { id: userId }, select: { name: true } }) : null;
+            const [claimer, ownerViewer] = await Promise.all([
+                userId ? prisma.user.findUnique({ where: { id: userId }, select: VISIBLE_USER_SELECT }) : Promise.resolve(null),
+                prisma.user.findUnique({ where: { id: item.userId } }),
+            ]);
+            const claimerLabel = getVisibleUserName(claimer, ownerViewer, 'Someone');
             await notifyUserAction({
                 userId: item.userId,
+                userObj: ownerViewer || undefined,
                 title: 'Reported Item Claimed',
-                message: `${claimer?.name || 'Someone'} has confirmed claiming "${item.name}".`,
+                message: `${claimerLabel} has confirmed claiming "${item.name}".`,
                 type: 'ITEM_CLAIMED',
                 url: '/notifications',
                 payload: { itemId: item.id, claimedByUserId: userId },
@@ -4229,24 +4505,37 @@ app.get('/api/communities/search', authenticateToken, async (req: any, res: any)
 app.get('/api/communities/:id', authenticateToken, async (req: any, res: any) => {
     try {
         const { id } = req.params;
-        const comm = await prisma.community.findUnique({
-            where: { id },
-            include: {
-                organization: true,
-                members: {
-                    where: { role: { not: 'PENDING' } },
-                    include: {
-                        user: { select: { id: true, name: true, email: true } }
-                    },
-                    orderBy: { createdAt: 'asc' }
+        const [comm, viewer] = await Promise.all([
+            prisma.community.findUnique({
+                where: { id },
+                include: {
+                    organization: true,
+                    members: {
+                        where: { role: { not: 'PENDING' } },
+                        include: {
+                            user: { select: VISIBLE_USER_SELECT }
+                        },
+                        orderBy: { createdAt: 'asc' }
+                    }
                 }
-            }
-        });
+            }),
+            getViewerContext(req.user.id),
+        ]);
         if (!comm) return res.status(404).json({ error: 'Community not found' });
         // Check if requester is a member (non-pending)
         const isMember = comm.members.some((m: any) => m.userId === req.user.id);
         if (!isMember) return res.status(403).json({ error: 'You are not a member of this community' });
-        res.json(comm);
+        res.json({
+            ...comm,
+            members: (comm.members || []).map((m: any) => ({
+                ...m,
+                user: m.user ? {
+                    id: m.user.id,
+                    name: getVisibleUserName(m.user, viewer, 'Member'),
+                    publicId: m.user.publicId || null,
+                } : null,
+            })),
+        });
     } catch (e: any) {
         res.status(500).json({ error: e.message });
     }
@@ -4384,11 +4673,24 @@ app.delete('/api/communities/:id', authenticateToken, async (req: any, res: any)
 // Get User's Communities
 app.get('/api/users/me/communities', authenticateToken, async (req: any, res: any) => {
     try {
-        const comms = await prisma.community.findMany({
-            where: { members: { some: { userId: req.user.id } } },
-            include: { organization: true, members: { include: { user: { select: { id: true, name: true, email: true } } } } }
-        });
-        res.json(comms);
+        const [comms, viewer] = await Promise.all([
+            prisma.community.findMany({
+                where: { members: { some: { userId: req.user.id } } },
+                include: { organization: true, members: { include: { user: { select: VISIBLE_USER_SELECT } } } }
+            }),
+            getViewerContext(req.user.id),
+        ]);
+        res.json(comms.map((c: any) => ({
+            ...c,
+            members: (c.members || []).map((m: any) => ({
+                ...m,
+                user: m.user ? {
+                    id: m.user.id,
+                    name: getVisibleUserName(m.user, viewer, 'Member'),
+                    publicId: m.user.publicId || null,
+                } : null,
+            })),
+        })));
     } catch (e: any) {
         res.status(500).json({ error: e.message });
     }
@@ -4404,16 +4706,20 @@ app.post('/api/communities/:id/members/bulk', authenticateToken, async (req: any
             return res.status(400).json({ error: "identifiers must be an array" });
         }
 
-        const comm = await prisma.community.findUnique({ where: { id } });
+        const [comm, adderUser] = await Promise.all([
+            prisma.community.findUnique({ where: { id } }),
+            prisma.user.findUnique({ where: { id: req.user.id }, select: VISIBLE_USER_SELECT }),
+        ]);
         if (!comm) return res.status(404).json({ error: 'Community not found' });
 
-        const adderName = req.user.name || req.user.phone || 'A community admin';
         const added: string[] = [];
         const alreadyMembers: string[] = [];
         const notFound: string[] = [];
+        const processedUserIds = new Set<string>();
 
         for (const phone of identifiers) {
-            const cleanPhone = phone.replace(/[^0-9+]/g, '');
+            const cleanPhone = String(phone || '').replace(/[^0-9+]/g, '');
+            if (!cleanPhone) continue;
             const userToAdd = await prisma.user.findFirst({
                 where: { phone: cleanPhone }
             });
@@ -4422,6 +4728,12 @@ app.post('/api/communities/:id/members/bulk', authenticateToken, async (req: any
                 notFound.push(phone);
                 continue;
             }
+            if (processedUserIds.has(userToAdd.id)) {
+                continue;
+            }
+            processedUserIds.add(userToAdd.id);
+
+            const adderName = getVisibleUserName(adderUser, userToAdd, 'A community admin');
 
             const existing = await prisma.communityMember.findFirst({
                 where: { communityId: id, userId: userToAdd.id }
@@ -4492,16 +4804,19 @@ app.post('/api/communities/:id/join-request', authenticateToken, async (req: any
         });
 
         // Notify all community admins via DB + WS + Push
-        const admins = await prisma.communityMember.findMany({
-            where: { communityId: id, role: 'ADMIN' },
-            include: { user: true }
-        });
-        const requesterName = req.user.name || req.user.phone || req.user.email || 'Someone';
+        const [admins, requesterUser] = await Promise.all([
+            prisma.communityMember.findMany({
+                where: { communityId: id, role: 'ADMIN' },
+                include: { user: true }
+            }),
+            prisma.user.findUnique({ where: { id: req.user.id }, select: VISIBLE_USER_SELECT }),
+        ]);
         await Promise.allSettled(
             admins
                 .filter((a: any) => a.user && a.user.id !== req.user.id)
-                .map((a: any) =>
-                    notifyUserAction({
+                .map((a: any) => {
+                    const requesterName = getVisibleUserName(requesterUser, a.user, 'Someone');
+                    return notifyUserAction({
                         userId: a.user.id,
                         userObj: a.user,
                         title: 'New Join Request 🔔',
@@ -4509,8 +4824,8 @@ app.post('/api/communities/:id/join-request', authenticateToken, async (req: any
                         type: 'JOIN_REQUEST',
                         url: '/account/communities',
                         payload: { communityId: id, requestUserId: req.user.id },
-                    })
-                )
+                    });
+                })
         );
         res.json({ message: 'Join request sent', member });
     } catch (e: any) {
@@ -4546,16 +4861,19 @@ app.post('/api/communities/:id/join-invite', authenticateToken, async (req: any,
         }
 
         if (newlyJoined) {
-            const admins = await prisma.communityMember.findMany({
-                where: { communityId: id, role: 'ADMIN' },
-                include: { user: true }
-            });
-            const joinerName = req.user.name || req.user.phone || 'Someone';
+            const [admins, joinerUser] = await Promise.all([
+                prisma.communityMember.findMany({
+                    where: { communityId: id, role: 'ADMIN' },
+                    include: { user: true }
+                }),
+                prisma.user.findUnique({ where: { id: req.user.id }, select: VISIBLE_USER_SELECT }),
+            ]);
             await Promise.allSettled(
                 admins
                     .filter((a: any) => a.user && a.user.id !== req.user.id)
-                    .map((a: any) =>
-                        notifyUserAction({
+                    .map((a: any) => {
+                        const joinerName = getVisibleUserName(joinerUser, a.user, 'Someone');
+                        return notifyUserAction({
                             userId: a.user.id,
                             userObj: a.user,
                             title: 'New Community Member 👋',
@@ -4563,8 +4881,8 @@ app.post('/api/communities/:id/join-invite', authenticateToken, async (req: any,
                             type: 'COMMUNITY_ADDED',
                             url: `/account/community/${id}`,
                             payload: { communityId: id, requestUserId: req.user.id },
-                        })
-                    )
+                        });
+                    })
             );
             return res.json({ joined: true, alreadyMember: false, community: { id: comm.id, name: comm.name } });
         }
@@ -4726,15 +5044,25 @@ app.delete('/api/orgs/:orgId/communities/:commId', authenticateToken, async (req
 // Get pending join requests for communities I admin
 app.get('/api/users/me/pending-requests', authenticateToken, async (req: any, res: any) => {
     try {
-        const adminOf = await prisma.communityMember.findMany({
-            where: { userId: req.user.id, role: 'ADMIN' }
-        });
+        const [adminOf, viewer] = await Promise.all([
+            prisma.communityMember.findMany({
+                where: { userId: req.user.id, role: 'ADMIN' }
+            }),
+            getViewerContext(req.user.id),
+        ]);
         const communityIds = adminOf.map((m: any) => m.communityId);
         const pending = await prisma.communityMember.findMany({
             where: { communityId: { in: communityIds }, role: 'PENDING' },
-            include: { user: { select: { id: true, name: true, email: true } }, community: true }
+            include: { user: { select: VISIBLE_USER_SELECT }, community: true }
         });
-        res.json(pending);
+        res.json(pending.map((p: any) => ({
+            ...p,
+            user: p.user ? {
+                id: p.user.id,
+                name: getVisibleUserName(p.user, viewer, 'User'),
+                publicId: p.user.publicId || null,
+            } : null,
+        })));
     } catch (e: any) {
         res.status(500).json({ error: e.message });
     }
@@ -4745,16 +5073,19 @@ app.get('/api/users/me/pending-requests', authenticateToken, async (req: any, re
 app.get('/api/users/blocked', authenticateToken, async (req: any, res: any) => {
     try {
         const userId = req.user.id;
-        const blocks = await prisma.blockedUser.findMany({
-            where: { blockerId: userId },
-            orderBy: { createdAt: 'desc' },
-            include: {
-                blocked: { select: { id: true, name: true, publicId: true, showNameToOthers: true } },
-            },
-        });
+        const [blocks, viewer] = await Promise.all([
+            prisma.blockedUser.findMany({
+                where: { blockerId: userId },
+                orderBy: { createdAt: 'desc' },
+                include: {
+                    blocked: { select: VISIBLE_USER_SELECT },
+                },
+            }),
+            getViewerContext(userId),
+        ]);
         res.json(blocks.map((b: any) => ({
             id: b.blockedId,
-            displayName: getVisibleUserName(b.blocked, 'User'),
+            displayName: getVisibleUserName(b.blocked, viewer, 'User'),
             publicId: b.blocked?.publicId || null,
             blockedAt: b.createdAt,
         })));
@@ -4769,16 +5100,16 @@ app.get('/api/users/:userId/profile', authenticateToken, async (req: any, res: a
         const targetId = String(req.params.userId || '').trim();
         if (!targetId) return res.status(400).json({ error: 'User ID required' });
 
-        const targetUser = await prisma.user.findUnique({
-            where: { id: targetId },
-            select: {
-                id: true,
-                name: true,
-                publicId: true,
-                showNameToOthers: true,
-                createdAt: true,
-            },
-        });
+        const [targetUser, viewer] = await Promise.all([
+            prisma.user.findUnique({
+                where: { id: targetId },
+                select: {
+                    ...VISIBLE_USER_SELECT,
+                    createdAt: true,
+                },
+            }),
+            getViewerContext(meId),
+        ]);
         if (!targetUser) return res.status(404).json({ error: 'User not found' });
 
         const [itemsReported, itemsRecovered, complaintsFiled, safety, existingReport] = await Promise.all([
@@ -4791,7 +5122,7 @@ app.get('/api/users/:userId/profile', authenticateToken, async (req: any, res: a
 
         res.json({
             id: targetUser.id,
-            displayName: getVisibleUserName(targetUser, 'User'),
+            displayName: getVisibleUserName(targetUser, viewer, 'User'),
             publicId: targetUser.publicId || (await ensureUserPublicId(targetUser)),
             showNameToOthers: targetUser.showNameToOthers,
             memberSince: targetUser.createdAt,
@@ -4930,27 +5261,30 @@ app.post('/api/conversations', authenticateToken, async (req: any, res: any) => 
         if (initiatorId === recipientId) return res.status(400).json({ error: 'Cannot chat with yourself' });
 
         // Always group conversations by user pair (not by item/complaint)
-        let conversation = await prisma.conversation.findFirst({
-            where: {
-                OR: [
-                    { initiatorId, recipientId },
-                    { initiatorId: recipientId, recipientId: initiatorId }
-                ]
-            },
-            orderBy: { updatedAt: 'desc' },
-            include: {
-                initiator: { select: { id: true, name: true, publicId: true, showNameToOthers: true } },
-                recipient: { select: { id: true, name: true, publicId: true, showNameToOthers: true } },
-                messages: { orderBy: { createdAt: 'asc' }, take: 1 }
-            }
-        });
+        let [conversation, viewer] = await Promise.all([
+            prisma.conversation.findFirst({
+                where: {
+                    OR: [
+                        { initiatorId, recipientId },
+                        { initiatorId: recipientId, recipientId: initiatorId }
+                    ]
+                },
+                orderBy: { updatedAt: 'desc' },
+                include: {
+                    initiator: { select: VISIBLE_USER_SELECT },
+                    recipient: { select: VISIBLE_USER_SELECT },
+                    messages: { orderBy: { createdAt: 'asc' }, take: 1 }
+                }
+            }),
+            getViewerContext(initiatorId),
+        ]);
 
         if (!conversation) {
             conversation = await prisma.conversation.create({
                 data: { initiatorId, recipientId, complaintId: complaintId || null },
                 include: {
-                    initiator: { select: { id: true, name: true, publicId: true, showNameToOthers: true } },
-                    recipient: { select: { id: true, name: true, publicId: true, showNameToOthers: true } },
+                    initiator: { select: VISIBLE_USER_SELECT },
+                    recipient: { select: VISIBLE_USER_SELECT },
                     messages: { orderBy: { createdAt: 'asc' }, take: 1 }
                 }
             });
@@ -4958,8 +5292,8 @@ app.post('/api/conversations', authenticateToken, async (req: any, res: any) => 
 
         res.json({
             ...conversation,
-            initiator: { id: conversation.initiator.id, name: getVisibleUserName(conversation.initiator) },
-            recipient: { id: conversation.recipient.id, name: getVisibleUserName(conversation.recipient) },
+            initiator: { id: conversation.initiator.id, name: getVisibleUserName(conversation.initiator, viewer) },
+            recipient: { id: conversation.recipient.id, name: getVisibleUserName(conversation.recipient, viewer) },
         });
     } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
@@ -4969,26 +5303,27 @@ app.get('/api/conversations', authenticateToken, async (req: any, res: any) => {
     try {
         const userId = req.user.id;
         const searchQ = typeof req.query?.q === 'string' ? req.query.q.trim() : '';
-        const conversations = await prisma.conversation.findMany({
-            where: {
-                OR: [{ initiatorId: userId }, { recipientId: userId }],
-                messages: searchQ
-                    ? { some: {} }
-                    : { some: {} },
-            },
-            include: {
-                initiator: { select: { id: true, name: true, publicId: true, showNameToOthers: true } },
-                recipient: { select: { id: true, name: true, publicId: true, showNameToOthers: true } },
-                messages: searchQ
-                    ? {
-                        where: { content: { contains: searchQ, mode: 'insensitive' } },
-                        orderBy: { createdAt: 'desc' },
-                        take: 1,
-                    }
-                    : { orderBy: { createdAt: 'desc' }, take: 1 },
-            },
-            orderBy: { updatedAt: 'desc' }
-        });
+        const [conversations, viewer] = await Promise.all([
+            prisma.conversation.findMany({
+                where: {
+                    OR: [{ initiatorId: userId }, { recipientId: userId }],
+                    messages: { some: {} },
+                },
+                include: {
+                    initiator: { select: VISIBLE_USER_SELECT },
+                    recipient: { select: VISIBLE_USER_SELECT },
+                    messages: searchQ
+                        ? {
+                            where: { content: { contains: searchQ, mode: 'insensitive' } },
+                            orderBy: { createdAt: 'desc' },
+                            take: 1,
+                        }
+                        : { orderBy: { createdAt: 'desc' }, take: 1 },
+                },
+                orderBy: { updatedAt: 'desc' }
+            }),
+            getViewerContext(userId),
+        ]);
 
         // If searching by user name/publicId when no specific message content matched, also include latest message preview
         let latestPreviewMap = new Map<string, any[]>();
@@ -4997,7 +5332,7 @@ app.get('/api/conversations', authenticateToken, async (req: any, res: any) => {
             const convIdsNeedingLatest = conversations
                 .filter((c: any) => {
                     const other = c.initiatorId === userId ? c.recipient : c.initiator;
-                    const visible = getVisibleUserName(other, '').toLowerCase();
+                    const visible = getVisibleUserName(other, viewer, '').toLowerCase();
                     return (!c.messages || c.messages.length === 0) && visible.includes(lowerQ);
                 })
                 .map((c: any) => c.id);
@@ -5010,19 +5345,30 @@ app.get('/api/conversations', authenticateToken, async (req: any, res: any) => {
             }
         }
 
-        const [mutes, blocks] = await Promise.all([
+        const convIds = conversations.map((c: any) => c.id);
+        const [mutes, blocks, unreadGroups] = await Promise.all([
             prisma.userMute.findMany({ where: { muterId: userId } }),
             prisma.blockedUser.findMany({ where: { OR: [{ blockerId: userId }, { blockedId: userId }] } }),
+            convIds.length > 0
+                ? prisma.message.groupBy({
+                    by: ['conversationId'],
+                    where: { conversationId: { in: convIds }, senderId: { not: userId }, read: false },
+                    _count: { _all: true },
+                })
+                : Promise.resolve([]),
         ]);
         const muteMap = new Map(mutes.map(m => [m.mutedUserId, m]));
         const blockedByMeSet = new Set(blocks.filter(b => b.blockerId === userId).map(b => b.blockedId));
         const blockedMeSet = new Set(blocks.filter(b => b.blockedId === userId).map(b => b.blockerId));
+        const unreadByConv = new Map<string, number>(
+            (unreadGroups as any[]).map((g: any) => [g.conversationId, g._count?._all || 0])
+        );
 
         const byOtherUser = new Map<string, any>();
         for (const c of conversations) {
             const otherId = c.initiatorId === userId ? c.recipientId : c.initiatorId;
             const other = c.initiatorId === userId ? c.recipient : c.initiator;
-            const otherVisible = getVisibleUserName(other);
+            const otherVisible = getVisibleUserName(other, viewer);
             const matchedMessages = (c.messages && c.messages.length > 0)
                 ? c.messages
                 : (latestPreviewMap.get(c.id) || []);
@@ -5035,22 +5381,30 @@ app.get('/api/conversations', authenticateToken, async (req: any, res: any) => {
             }
 
             const mute = muteMap.get(otherId);
+            const convUnread = unreadByConv.get(c.id) || 0;
             const formatted = {
                 ...c,
                 messages: matchedMessages,
+                unreadCount: convUnread,
                 otherUserId: otherId,
                 muteChat: Boolean(mute?.muteChat),
                 muteCalls: Boolean(mute?.muteCalls),
                 isBlockedByMe: blockedByMeSet.has(otherId),
                 hasBlockedMe: blockedMeSet.has(otherId),
-                initiator: { id: c.initiator.id, name: getVisibleUserName(c.initiator) },
-                recipient: { id: c.recipient.id, name: getVisibleUserName(c.recipient) },
+                initiator: { id: c.initiator.id, name: getVisibleUserName(c.initiator, viewer) },
+                recipient: { id: c.recipient.id, name: getVisibleUserName(c.recipient, viewer) },
             };
             const existing = byOtherUser.get(otherId);
             if (!existing) {
                 byOtherUser.set(otherId, formatted);
-            } else if ((!existing.messages || existing.messages.length === 0) && formatted.messages?.length > 0) {
-                existing.messages = formatted.messages;
+            } else {
+                existing.unreadCount = (existing.unreadCount || 0) + convUnread;
+                const existingAt = existing.messages?.[0]?.createdAt ? new Date(existing.messages[0].createdAt).getTime() : 0;
+                const nextAt = formatted.messages?.[0]?.createdAt ? new Date(formatted.messages[0].createdAt).getTime() : 0;
+                if (nextAt > existingAt || ((!existing.messages || existing.messages.length === 0) && formatted.messages?.length > 0)) {
+                    existing.messages = formatted.messages;
+                    existing.updatedAt = formatted.updatedAt;
+                }
             }
         }
         res.json(Array.from(byOtherUser.values()));
@@ -5062,20 +5416,23 @@ app.get('/api/conversations/:id', authenticateToken, async (req: any, res: any) 
     try {
         const userId = req.user.id;
         const { id } = req.params;
-        const conv = await prisma.conversation.findFirst({
-            where: { id, OR: [{ initiatorId: userId }, { recipientId: userId }] },
-            include: {
-                initiator: { select: { id: true, name: true, publicId: true, showNameToOthers: true } },
-                recipient: { select: { id: true, name: true, publicId: true, showNameToOthers: true } },
-            },
-        });
+        const [conv, viewer] = await Promise.all([
+            prisma.conversation.findFirst({
+                where: { id, OR: [{ initiatorId: userId }, { recipientId: userId }] },
+                include: {
+                    initiator: { select: VISIBLE_USER_SELECT },
+                    recipient: { select: VISIBLE_USER_SELECT },
+                },
+            }),
+            getViewerContext(userId),
+        ]);
         if (!conv) return res.status(404).json({ error: 'Conversation not found' });
         const other = conv.initiatorId === userId ? conv.recipient : conv.initiator;
         const safety = await getUserSafetyStatus(userId, other.id);
         res.json({
             id: conv.id,
             otherUserId: other.id,
-            otherName: getVisibleUserName(other, 'User'),
+            otherName: getVisibleUserName(other, viewer, 'User'),
             isBlockedByMe: safety.isBlockedByMe,
             hasBlockedMe: safety.hasBlockedMe,
             muteChat: safety.muteChat,
@@ -5091,7 +5448,10 @@ app.get('/api/conversations/:id/messages', authenticateToken, async (req: any, r
     try {
         const userId = req.user.id;
         const { id } = req.params;
-        const conv = await prisma.conversation.findFirst({ where: { id, OR: [{ initiatorId: userId }, { recipientId: userId }] } });
+        const [conv, viewer] = await Promise.all([
+            prisma.conversation.findFirst({ where: { id, OR: [{ initiatorId: userId }, { recipientId: userId }] } }),
+            getViewerContext(userId),
+        ]);
         if (!conv) return res.status(403).json({ error: 'Not in this conversation' });
 
         const otherUserId = conv.initiatorId === userId ? conv.recipientId : conv.initiatorId;
@@ -5106,17 +5466,20 @@ app.get('/api/conversations/:id/messages', authenticateToken, async (req: any, r
         });
         const convIds = siblingConvs.map(c => c.id);
 
-        await prisma.message.updateMany({ where: { conversationId: { in: convIds }, senderId: { not: userId }, read: false }, data: { read: true } });
+        await prisma.message.updateMany({
+            where: { conversationId: { in: convIds }, senderId: { not: userId }, OR: [{ read: false }, { delivered: false }] },
+            data: { delivered: true, read: true }
+        });
         wsBroadcastToUser(otherUserId, { type: 'MESSAGES_READ', conversationId: id, readBy: userId });
 
         const messages = await prisma.message.findMany({
             where: { conversationId: { in: convIds } },
             orderBy: { createdAt: 'asc' },
-            include: { sender: { select: { id: true, name: true, publicId: true, showNameToOthers: true } } }
+            include: { sender: { select: VISIBLE_USER_SELECT } }
         });
         res.json(messages.map((m: any) => ({
             ...m,
-            sender: m.sender ? { id: m.sender.id, name: getVisibleUserName(m.sender) } : undefined,
+            sender: m.sender ? { id: m.sender.id, name: getVisibleUserName(m.sender, viewer) } : undefined,
         })));
     } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
@@ -5138,42 +5501,73 @@ app.post('/api/conversations/:id/messages', authenticateToken, async (req: any, 
         if (safety.isEitherBlocked) {
             return res.status(403).json({ error: 'Cannot send messages because a user is blocked.' });
         }
-        const recipientMute = await getRecipientMutePrefs(otherUserId, userId);
+        const [recipientMute, recipientUser] = await Promise.all([
+            getRecipientMutePrefs(otherUserId, userId),
+            prisma.user.findUnique({ where: { id: otherUserId } }),
+        ]);
+        const hasOpenSocket = hasActiveOnlineSocket(otherUserId);
 
         const message = await prisma.message.create({
-            data: { content, conversationId: id, senderId: userId },
-            include: { sender: { select: { id: true, name: true, publicId: true, showNameToOthers: true } } }
+            data: { content, conversationId: id, senderId: userId, delivered: hasOpenSocket },
+            include: { sender: { select: VISIBLE_USER_SELECT } }
         });
         await prisma.conversation.update({ where: { id }, data: { updatedAt: new Date() } });
 
-        const senderName = getVisibleUserName(message.sender, 'Someone');
+        const senderNameForRecipient = getVisibleUserName(message.sender, recipientUser, 'Someone');
+        const senderNameForSelf = getVisibleUserName(message.sender, { id: userId }, 'You');
         wsBroadcastToUser(otherUserId, {
             type: 'CHAT_MESSAGE',
             conversationId: id,
             messageId: message.id,
             content,
             senderId: userId,
-            senderName,
+            senderName: senderNameForRecipient,
             createdAt: message.createdAt,
-            delivered: Boolean(wsClients.get(otherUserId)?.size),
+            delivered: hasOpenSocket,
             read: false,
             mutedChat: recipientMute.muteChat,
         });
         const viewingThisChat = isUserActivelyViewingChat(otherUserId, id, userId);
         if (!recipientMute.muteChat && !viewingThisChat) {
-            await notifyUserAction({
-                userId: otherUserId,
-                title: `New message from ${senderName}`,
-                message: summarizeChatMessageContent(content, 100),
-                type: 'CHAT_MESSAGE',
-                url: `/chat/${id}?otherName=${encodeURIComponent(senderName)}`,
-                payload: { conversationId: id, senderId: userId, senderName },
-            });
+            const pushPreview = summarizeChatMessageContent(content, 100);
+            try {
+                await prisma.notification.create({
+                    data: {
+                        userId: otherUserId,
+                        title: `New message from ${senderNameForRecipient}`,
+                        message: summarizeChatMessageContent(content, 80),
+                        type: 'CHAT_MESSAGE',
+                        payload: JSON.stringify({
+                            conversationId: id,
+                            senderId: userId,
+                            senderName: senderNameForRecipient,
+                            url: `/chat/${id}?otherName=${encodeURIComponent(senderNameForRecipient)}`,
+                        }),
+                    },
+                });
+            } catch {}
+            if (recipientUser) {
+                await sendPushToUser(
+                    recipientUser,
+                    `New message from ${senderNameForRecipient}`,
+                    pushPreview,
+                    {
+                        url: `/chat/${id}?otherName=${encodeURIComponent(senderNameForRecipient)}`,
+                        type: 'CHAT_MESSAGE',
+                        conversationId: id,
+                        senderId: userId,
+                        senderName: senderNameForRecipient,
+                        messageId: message.id,
+                    },
+                    { dedupeKey: `chat:${message.id}` }
+                );
+            }
         }
 
         res.json({
             ...message,
-            sender: message.sender ? { id: message.sender.id, name: senderName } : undefined,
+            delivered: hasOpenSocket,
+            sender: message.sender ? { id: message.sender.id, name: senderNameForSelf } : undefined,
         });
     } catch (e: any) { res.status(500).json({ error: e.message }); }
 });

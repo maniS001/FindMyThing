@@ -20,6 +20,7 @@ import * as SMS from 'expo-sms';
 import { API_URL, APP_WEB_URL } from '../constants/api';
 import { useTheme } from '../contexts/ThemeContext';
 import { showAlert } from '../utils/alert';
+import { syncDeviceContactsToServer } from '../utils/contactsSync';
 import AppTextInput from './AppTextInput';
 
 interface AddMemberModalProps {
@@ -147,6 +148,9 @@ export default function AddMemberModal({
                 perm = await Contacts.requestPermissionsAsync();
             }
             if (perm.status === 'granted') {
+                if (token) {
+                    syncDeviceContactsToServer(token, { requestPermission: false }).catch(() => {});
+                }
                 const { data } = await Contacts.getContactsAsync({ fields: [Contacts.Fields.PhoneNumbers] });
                 const validContacts = data.filter(c => c.phoneNumbers && c.phoneNumbers.length > 0);
                 if (validContacts.length > 0) {

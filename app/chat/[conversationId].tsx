@@ -59,7 +59,7 @@ function formatMessageTime(dateStr: string): string {
 
 export default function ChatScreen() {
     const { conversationId, otherName } = useLocalSearchParams<{ conversationId: string; otherName: string }>();
-    const { colors } = useTheme();
+    const { theme, colors } = useTheme();
     const { user, token } = useAuth();
     const router = useRouter();
 
@@ -118,7 +118,8 @@ export default function ChatScreen() {
 
         const showSub = Keyboard.addListener(showEvent, (e) => {
             setKeyboardHeight(e.endCoordinates.height);
-            setTimeout(() => scrollToBottom(true), 100);
+            requestAnimationFrame(() => scrollToBottom(false));
+            setTimeout(() => scrollToBottom(true), 120);
         });
         const hideSub = Keyboard.addListener(hideEvent, () => {
             setKeyboardHeight(0);
@@ -202,8 +203,8 @@ export default function ChatScreen() {
                         senderId: m.senderId,
                         senderName: m.sender?.name || 'Unknown',
                         createdAt: m.createdAt,
-                        read: m.read,
-                        delivered: m.read || true
+                        read: Boolean(m.read),
+                        delivered: Boolean(m.delivered || m.read),
                     }));
                     setMessages(mapped);
                     const peerMsg = mapped.find((m) => m.senderId !== user?.id && m.senderName && m.senderName !== 'Unknown');
@@ -226,8 +227,23 @@ export default function ChatScreen() {
 
         setMessages(prev => {
             const isMine = payload.senderId === user?.id;
-            const filtered = prev.filter(m => !m.pending || m.content !== payload.content);
-            return [...filtered, {
+            if (payload.messageId && prev.some(m => m.id === payload.messageId)) {
+                return prev;
+            }
+            let replaced = false;
+            const next = prev.filter(m => {
+                if (!m.pending || replaced) return true;
+                if (payload.clientTempId && m.id === payload.clientTempId) {
+                    replaced = true;
+                    return false;
+                }
+                if (!payload.clientTempId && m.content === payload.content) {
+                    replaced = true;
+                    return false;
+                }
+                return true;
+            });
+            return [...next, {
                 id: payload.messageId || Date.now().toString(),
                 content: payload.content || '',
                 senderId: payload.senderId || '',
@@ -377,8 +393,12 @@ export default function ChatScreen() {
         if (!captionOrText) return;
         setText('');
         setShowAttachMenu(false);
-        appendOptimisticMessage(captionOrText);
-        chatService.sendMessage(conversationId, captionOrText);
+        const tempId = appendOptimisticMessage(captionOrText);
+        chatService.sendMessage(conversationId, captionOrText, tempId);
+        // Keep keypad open after sending a message
+        requestAnimationFrame(() => {
+            inputRef.current?.focus();
+        });
     };
 
     const handlePickCamera = async () => {
@@ -495,7 +515,7 @@ export default function ChatScreen() {
                         style={[
                             styles.bubble,
                             isMine
-                                ? { backgroundColor: colors.primary }
+                                ? { backgroundColor: theme === 'dark' ? '#2563EB' : colors.primary }
                                 : { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1 }
                         ]}
                     >
@@ -507,7 +527,7 @@ export default function ChatScreen() {
                                     onLongPress={() => confirmDeleteMessage(item)}
                                     delayLongPress={350}
                                 >
-                                    <Image source={{ uri: parsed.uri }} style={styles.msgImage} resizeMode="cover" />
+                                    <Image source={{ uri: parsed.uri }} style={styles.msgImage} resizeMode="contain" />
                                 </TouchableOpacity>
                                 {!!parsed.caption && (
                                     <Text style={[styles.msgText, { color: isMine ? '#FFF' : colors.text, marginTop: 6 }]}>
@@ -559,15 +579,15 @@ export default function ChatScreen() {
 
                             {/* Status ticks for sender */}
                             {isMine && (
-                                <View style={styles.tickContainer}>
+                                <View style={[styles.tickContainer, item.read && styles.readTickPill]}>
                                     {item.pending ? (
-                                        <Clock size={11} color="rgba(255,255,255,0.7)" />
+                                        <Clock size={11} color="rgba(255,255,255,0.8)" />
                                     ) : item.read ? (
-                                        <CheckCheck size={14} color="#60A5FA" />
+                                        <CheckCheck size={14} color="#4ADE80" strokeWidth={2.5} />
                                     ) : item.delivered ? (
-                                        <CheckCheck size={14} color="rgba(255,255,255,0.75)" />
+                                        <CheckCheck size={14} color="rgba(255,255,255,0.85)" />
                                     ) : (
-                                        <Check size={13} color="rgba(255,255,255,0.75)" />
+                                        <Check size={13} color="rgba(255,255,255,0.85)" />
                                     )}
                                 </View>
                             )}
@@ -732,12 +752,15 @@ export default function ChatScreen() {
                     onChangeText={setText}
                     placeholder={pendingImageUri ? 'Add a caption...' : 'Type a message...'}
                     multiline
+                    blurOnSubmit={false}
+                    submitBehavior="submit"
                     maxLength={1000}
                     returnKeyType="send"
                     onFocus={() => {
                         setShowAttachMenu(false);
+                        requestAnimationFrame(() => scrollToBottom(false));
                         setTimeout(() => {
-                            flatListRef.current?.scrollToEnd({ animated: true });
+                            scrollToBottom(true);
                             if (Platform.OS === 'web' && inputRef.current) {
                                 (inputRef.current as any)?.scrollIntoView?.({ behavior: 'smooth', block: 'end' });
                             }
@@ -882,6 +905,12 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         marginLeft: 2,
+    },
+    readTickPill: {
+        backgroundColor: 'rgba(15, 23, 42, 0.32)',
+        borderRadius: 8,
+        paddingHorizontal: 4,
+        paddingVertical: 1,
     },
     emptyContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingTop: 80 },
     emptyText: { fontSize: 15 },

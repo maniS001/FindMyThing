@@ -33,6 +33,7 @@ export interface WSPayload {
     senderId?: string;
     senderName?: string;
     createdAt?: string;
+    clientTempId?: string;
     sdp?: any;
     candidate?: any;
     callRequestId?: string;
@@ -109,7 +110,7 @@ class ChatService {
                     if (this.ws?.readyState === WebSocket.OPEN) {
                         this.rawSend({ type: 'PING' });
                     }
-                }, 20000);
+                }, 15000);
             };
 
             this.ws.onmessage = (e) => {
@@ -169,8 +170,8 @@ class ChatService {
         }
     };
 
-    sendMessage = (conversationId: string, content: string) => {
-        this.send({ type: 'CHAT_MESSAGE', conversationId, content });
+    sendMessage = (conversationId: string, content: string, clientTempId?: string) => {
+        this.send({ type: 'CHAT_MESSAGE', conversationId, content, ...(clientTempId ? { clientTempId } : {}) });
     };
 
     sendDeliveryReceipt = (conversationId: string, messageId: string) => {

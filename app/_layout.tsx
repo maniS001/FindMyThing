@@ -21,6 +21,7 @@ import { initializeMobileAds } from '../utils/adMobService';
 import callNotificationBridge from '../utils/callNotificationBridge';
 import { formatChatMessagePreview } from '../utils/chatMessagePayload';
 import { registerForPushNotificationsAsync, registerPushTokensAsync } from '../utils/pushNotifications';
+import { syncDeviceContactsToServer } from '../utils/contactsSync';
 import soundEffects from '../utils/soundEffects';
 
 // Configure foreground notification handler (suppresses banners/sounds when viewing that same active chat)
@@ -59,6 +60,7 @@ function RootLayoutContent() {
   const notificationListener = useRef<Notifications.Subscription | null>(null);
   const responseListener = useRef<Notifications.Subscription | null>(null);
   const handledResponseIdRef = useRef<string | null>(null);
+  const seenWsNotifKeysRef = useRef<Map<string, number>>(new Map());
 
   const { user, token: authToken, isLoading: authLoading } = useAuth();
   const pathnameRef = useRef(pathname);
@@ -211,6 +213,7 @@ function RootLayoutContent() {
     }
     chatService.connect();
     syncPushTokenAndLocation(authToken);
+    syncDeviceContactsToServer(authToken, { requestPermission: true });
 
     let sub: any = null;
     if (Platform.OS !== 'web') {
@@ -222,6 +225,7 @@ function RootLayoutContent() {
         if (isActive) {
           chatService.connect();
           syncPushTokenAndLocation(authToken);
+          syncDeviceContactsToServer(authToken, { requestPermission: false });
         } else {
           chatService.setActiveChat(null);
         }
@@ -236,13 +240,42 @@ function RootLayoutContent() {
     };
   }, [authToken, authLoading, syncPushTokenAndLocation]);
 
-  // Global message & alert notification listener via WebSocket
+  // Global message & alert notification listener via WebSocket (Web uses browser Notification; Native uses FCM/Expo push without scheduling duplicate local banners)
   useEffect(() => {
-    const showLocalOrBrowserNotification = async (title: string, body: string, data: any) => {
+    const hasNativePushChannel = async (): Promise<boolean> => {
+      if (Platform.OS === 'web') return false;
+      try {
+        const [fcmTok, expTok] = await Promise.all([
+          AsyncStorage.getItem('fcmDeviceToken'),
+          AsyncStorage.getItem('expoPushToken'),
+        ]);
+        return Boolean(fcmTok || expTok || expoPushToken);
+      } catch {
+        return Boolean(expoPushToken);
+      }
+    };
+
+    const isDuplicateWsNotification = (key: string): boolean => {
+      const now = Date.now();
+      const map = seenWsNotifKeysRef.current;
+      const prev = map.get(key);
+      if (prev && now - prev < 60000) return true;
+      map.set(key, now);
+      if (map.size > 100) {
+        for (const [k, ts] of map.entries()) {
+          if (now - ts > 60000) map.delete(k);
+        }
+      }
+      return false;
+    };
+
+    const showLocalOrBrowserNotification = async (title: string, body: string, data: any, dedupeKey?: string) => {
+      if (dedupeKey && isDuplicateWsNotification(dedupeKey)) return;
+
       if (Platform.OS === 'web') {
         try {
           if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-            const notif = new Notification(title, { body, icon: '/icon.png' });
+            const notif = new Notification(title, { body, icon: '/icon.png', ...(dedupeKey ? { tag: dedupeKey } : {}) });
             notif.onclick = () => {
               window.focus();
               if (data?.url) router.push(data.url);
@@ -252,8 +285,14 @@ function RootLayoutContent() {
         return;
       }
 
+      if (await hasNativePushChannel()) {
+        // Native FCM / Expo Push already displays foreground and background system notifications
+        return;
+      }
+
       try {
         await Notifications.scheduleNotificationAsync({
+          ...(dedupeKey ? { identifier: dedupeKey } : {}),
           content: {
             title,
             body,
@@ -277,6 +316,7 @@ function RootLayoutContent() {
 
       const senderLabel = payload.senderName || 'User';
       const msgPreview = payload.content ? formatChatMessagePreview(payload.content) : 'Sent you a message';
+      const key = payload.messageId ? `chat:${payload.messageId}` : undefined;
       await showLocalOrBrowserNotification(
         `New message from ${senderLabel}`,
         msgPreview,
@@ -286,16 +326,21 @@ function RootLayoutContent() {
           senderId: payload.senderId,
           senderName: senderLabel,
           type: 'CHAT_MESSAGE',
-        }
+        },
+        key
       );
     };
 
     const handleNewNotification = async (payload: any) => {
       if (!payload) return;
+      const key = payload.notificationId
+        ? `notif:${payload.notificationId}`
+        : `${payload.notificationType || ''}:${payload.title || ''}:${payload.message || ''}`;
       await showLocalOrBrowserNotification(
         payload.title || 'New Alert',
         payload.message || 'Tap to view details',
-        { url: payload.url || '/notifications' }
+        { url: payload.url || '/notifications' },
+        key
       );
     };
 
@@ -309,10 +354,12 @@ function RootLayoutContent() {
         const data = await res.json();
         const list = Array.isArray(data?.missedCalls) ? data.missedCalls : [];
         for (const mc of list) {
+          const key = mc.callRequestId ? `missed:${mc.callRequestId}` : undefined;
           await showLocalOrBrowserNotification(
             mc.title || `Missed call from ${mc.senderName || 'Someone'}`,
             mc.message || 'Tap to view call history and call or message back.',
-            { url: '/calls', type: 'MISSED_CALL', conversationId: mc.conversationId, callRequestId: mc.callRequestId }
+            { url: '/calls', type: 'MISSED_CALL', conversationId: mc.conversationId, callRequestId: mc.callRequestId },
+            key
           );
         }
       } catch {}
@@ -333,7 +380,7 @@ function RootLayoutContent() {
       chatService.off('NEW_NOTIFICATION', handleNewNotification);
       chatService.off('AUTH_OK', handleWsAuthOk);
     };
-  }, [pathname, user?.id, authToken, router]);
+  }, [pathname, user?.id, authToken, expoPushToken, router]);
 
   // Register push notifications, initialize Mobile Ads SDK, & notification listeners once on mount
   useEffect(() => {

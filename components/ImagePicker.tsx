@@ -122,7 +122,7 @@ export default function CustomImagePicker({ label, onImagesSelected, initialImag
                             onPress={() => handleImageSelection('gallery', false)}
                         >
                             <ImageIcon size={24} color={colors.text} />
-                            <Text style={[styles.modalOptionText, { color: colors.text }]}>Select One (Crop)</Text>
+                            <Text style={[styles.modalOptionText, { color: colors.text }]}>Select One</Text>
                         </TouchableOpacity>
 
                         <TouchableOpacity
