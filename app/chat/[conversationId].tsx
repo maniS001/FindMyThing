@@ -1,31 +1,37 @@
 import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import {
-    View, Text, TouchableOpacity, FlatList, Image, Modal, Linking,
-    StyleSheet, KeyboardAvoidingView, Platform, ActivityIndicator, Keyboard, BackHandler, TextInput
+    View, Text, TouchableOpacity, FlatList, Image, Modal, Linking, Animated, PanResponder,
+    StyleSheet, Platform, ActivityIndicator, Keyboard, BackHandler, TextInput
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import * as Clipboard from 'expo-clipboard';
+import * as Notifications from 'expo-notifications';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import {
     Phone, Send, ArrowLeft, Check, CheckCheck, Clock,
     Plus, X, Camera, Image as ImageIcon, MapPin, ExternalLink,
-    BellOff, MoreVertical, ShieldBan
+    BellOff, MoreVertical, ShieldBan, CornerUpLeft, Copy, Trash2
 } from 'lucide-react-native';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL } from '../../constants/api';
 import chatService, { WSPayload } from '../../services/chatService';
+import callNotificationBridge from '../../utils/callNotificationBridge';
 import soundEffects from '../../utils/soundEffects';
 import { pickImageFromGallery, takePhotoWithCamera } from '../../services/ImagePickerService';
 import { convertImageToBase64 } from '../../utils/imageUtils';
 import {
+    ChatReplyReference,
     buildGoogleMapsUrl,
     encodeChatMessagePayload,
+    formatChatMessagePreview,
     parseChatMessageContent,
 } from '../../utils/chatMessagePayload';
 import AppTextInput from '../../components/AppTextInput';
 import ChatLocationModal from '../../components/ChatLocationModal';
 import ConfirmModal from '../../components/ConfirmModal';
 import UserProfileModal from '../../components/UserProfileModal';
+import ZoomableImageModal from '../../components/ZoomableImageModal';
 import activeChatTracker from '../../utils/activeChatTracker';
 import { showAlert } from '../../utils/alert';
 
@@ -57,6 +63,83 @@ function formatMessageTime(dateStr: string): string {
     return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+interface SwipeReplyRowProps {
+    onSwipeReply: () => void;
+    accentColor: string;
+    children: React.ReactNode;
+}
+
+function SwipeReplyRow({ onSwipeReply, accentColor, children }: SwipeReplyRowProps) {
+    const translateX = useRef(new Animated.Value(0)).current;
+    const triggeredRef = useRef(false);
+    const onReplyRef = useRef(onSwipeReply);
+    onReplyRef.current = onSwipeReply;
+
+    const panResponder = useMemo(
+        () =>
+            PanResponder.create({
+                onMoveShouldSetPanResponder: (_, gs) =>
+                    gs.dx > 16 && Math.abs(gs.dx) > Math.abs(gs.dy) * 2.2,
+                onPanResponderGrant: () => {
+                    triggeredRef.current = false;
+                },
+                onPanResponderMove: (_, gs) => {
+                    const offset = Math.max(0, Math.min(54, gs.dx * 0.65));
+                    translateX.setValue(offset);
+                    if (offset >= 42 && !triggeredRef.current) {
+                        triggeredRef.current = true;
+                    }
+                },
+                onPanResponderRelease: (_, gs) => {
+                    if (triggeredRef.current || gs.dx >= 52) {
+                        onReplyRef.current();
+                    }
+                    Animated.spring(translateX, {
+                        toValue: 0,
+                        useNativeDriver: true,
+                        friction: 7,
+                    }).start();
+                },
+                onPanResponderTerminate: () => {
+                    Animated.spring(translateX, {
+                        toValue: 0,
+                        useNativeDriver: true,
+                        friction: 7,
+                    }).start();
+                },
+            }),
+        [translateX]
+    );
+
+    const iconOpacity = translateX.interpolate({
+        inputRange: [0, 18, 42],
+        outputRange: [0, 0.5, 1],
+        extrapolate: 'clamp',
+    });
+
+    return (
+        <View style={{ position: 'relative' }} {...panResponder.panHandlers}>
+            <Animated.View
+                pointerEvents="none"
+                style={{
+                    position: 'absolute',
+                    left: 6,
+                    top: '50%',
+                    marginTop: -12,
+                    opacity: iconOpacity,
+                }}
+            >
+                <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: accentColor + '22', alignItems: 'center', justifyContent: 'center' }}>
+                    <CornerUpLeft size={14} color={accentColor} />
+                </View>
+            </Animated.View>
+            <Animated.View style={{ transform: [{ translateX }] }}>
+                {children}
+            </Animated.View>
+        </View>
+    );
+}
+
 export default function ChatScreen() {
     const { conversationId, otherName } = useLocalSearchParams<{ conversationId: string; otherName: string }>();
     const { theme, colors } = useTheme();
@@ -80,10 +163,14 @@ export default function ChatScreen() {
     const [locationModalVisible, setLocationModalVisible] = useState(false);
     const [previewImageUri, setPreviewImageUri] = useState<string | null>(null);
     const [deleteMessageTarget, setDeleteMessageTarget] = useState<Message | null>(null);
+    const [actionMessageTarget, setActionMessageTarget] = useState<Message | null>(null);
+    const [replyingTo, setReplyingTo] = useState<ChatReplyReference | null>(null);
+    const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
     const [deletingMessage, setDeletingMessage] = useState(false);
     const flatListRef = useRef<FlatList>(null);
     const inputRef = useRef<TextInput>(null);
     const callLockRef = useRef(false);
+    const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const invertedMessages = useMemo(() => [...messages].reverse(), [messages]);
 
@@ -157,17 +244,39 @@ export default function ChatScreen() {
         }
     }, [otherName]);
 
+    const clearVisibleChatNotifications = useCallback(() => {
+        if (!conversationId) return;
+        const convIdStr = String(conversationId);
+        callNotificationBridge.dismissChatNotifications(convIdStr);
+        if (Platform.OS !== 'web') {
+            Notifications.getPresentedNotificationsAsync()
+                .then((list) => {
+                    for (const notif of list || []) {
+                        const data: any = notif?.request?.content?.data || {};
+                        if (
+                            data?.type === 'CHAT_MESSAGE' &&
+                            (data?.conversationId === convIdStr || (otherUserId && data?.senderId === otherUserId))
+                        ) {
+                            Notifications.dismissNotificationAsync(notif.request.identifier).catch(() => {});
+                        }
+                    }
+                })
+                .catch(() => {});
+        }
+    }, [conversationId, otherUserId]);
+
     // Track active open chat so notifications are suppressed while viewing this exact chat (and resumed when leaving or backgrounded)
     useFocusEffect(
         useCallback(() => {
             if (!conversationId) return;
             activeChatTracker.setActiveChat(String(conversationId), otherUserId);
             chatService.setActiveChat(String(conversationId), otherUserId);
+            clearVisibleChatNotifications();
             return () => {
                 activeChatTracker.setActiveChat(null);
                 chatService.setActiveChat(null);
             };
-        }, [conversationId, otherUserId])
+        }, [conversationId, otherUserId, clearVisibleChatNotifications])
     );
 
     // Load conversation metadata (for friend's name when opened from notification without params) & message history
@@ -213,6 +322,7 @@ export default function ChatScreen() {
                         setOtherUserId((curr) => curr || peerMsg.senderId);
                     }
                     chatService.sendReadReceipt(conversationId);
+                    clearVisibleChatNotifications();
                     setTimeout(() => {
                         scrollToBottom(false);
                     }, 50);
@@ -259,6 +369,7 @@ export default function ChatScreen() {
                 chatService.sendDeliveryReceipt(conversationId, payload.messageId);
             }
             chatService.sendReadReceipt(conversationId);
+            clearVisibleChatNotifications();
         }
 
         setTimeout(() => scrollToBottom(true), 100);
@@ -362,10 +473,12 @@ export default function ChatScreen() {
     const sendMessage = async () => {
         if (sendingAttachment) return;
         const captionOrText = text.trim();
+        const activeReply = replyingTo;
 
         if (pendingImageUri) {
             const localUri = pendingImageUri;
             setPendingImageUri(null);
+            setReplyingTo(null);
             setText('');
             setShowAttachMenu(false);
             setSendingAttachment(true);
@@ -376,6 +489,7 @@ export default function ChatScreen() {
                     kind: 'image',
                     uri: compressedUri,
                     caption: captionOrText || undefined,
+                    ...(activeReply ? { replyTo: activeReply } : {}),
                 });
                 tempId = appendOptimisticMessage(encoded);
                 await sendViaRest(encoded, tempId);
@@ -391,14 +505,27 @@ export default function ChatScreen() {
         }
 
         if (!captionOrText) return;
+        const outgoingContent = activeReply
+            ? encodeChatMessagePayload({ kind: 'text', text: captionOrText, replyTo: activeReply })
+            : captionOrText;
+
         setText('');
+        setReplyingTo(null);
         setShowAttachMenu(false);
-        const tempId = appendOptimisticMessage(captionOrText);
-        chatService.sendMessage(conversationId, captionOrText, tempId);
-        // Keep keypad open after sending a message
-        requestAnimationFrame(() => {
-            inputRef.current?.focus();
-        });
+        const tempId = appendOptimisticMessage(outgoingContent);
+        chatService.sendMessage(conversationId, outgoingContent, tempId);
+
+        // Keep keypad open without close-reopen flicker
+        if (Platform.OS === 'web') {
+            const el = inputRef.current as any;
+            if (el && typeof document !== 'undefined' && document.activeElement !== el) {
+                el.focus?.({ preventScroll: true });
+            }
+        } else {
+            requestAnimationFrame(() => {
+                inputRef.current?.focus();
+            });
+        }
     };
 
     const handlePickCamera = async () => {
@@ -419,14 +546,17 @@ export default function ChatScreen() {
 
     const handleSendLocation = (loc: { latitude: number; longitude: number; label: string }) => {
         setShowAttachMenu(false);
+        const activeReply = replyingTo;
+        setReplyingTo(null);
         const encoded = encodeChatMessagePayload({
             kind: 'location',
             latitude: loc.latitude,
             longitude: loc.longitude,
             label: loc.label,
+            ...(activeReply ? { replyTo: activeReply } : {}),
         });
-        appendOptimisticMessage(encoded);
-        chatService.sendMessage(conversationId, encoded);
+        const tempId = appendOptimisticMessage(encoded);
+        chatService.sendMessage(conversationId, encoded, tempId);
     };
 
     const handleOpenLocation = async (latitude: number, longitude: number) => {
@@ -485,6 +615,51 @@ export default function ChatScreen() {
         setDeleteMessageTarget(item);
     };
 
+    const startReplyToMessage = useCallback((item: Message) => {
+        const preview = formatChatMessagePreview(item.content, 110);
+        const senderLabel = item.senderId === user?.id ? 'You' : (resolvedOtherName || item.senderName || 'User');
+        setReplyingTo({
+            messageId: item.id,
+            senderId: item.senderId,
+            senderName: senderLabel,
+            preview: preview || 'Message',
+        });
+        setActionMessageTarget(null);
+        requestAnimationFrame(() => inputRef.current?.focus());
+    }, [resolvedOtherName, user?.id]);
+
+    const openMessageActions = (item: Message) => {
+        setActionMessageTarget(item);
+    };
+
+    const jumpToMessage = useCallback((targetMsgId: string) => {
+        const idx = invertedMessages.findIndex((m) => m.id === targetMsgId);
+        if (idx === -1) return;
+        try {
+            flatListRef.current?.scrollToIndex({ index: idx, animated: true, viewPosition: 0.5 });
+        } catch {}
+        setHighlightedMessageId(targetMsgId);
+        if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = setTimeout(() => {
+            setHighlightedMessageId(null);
+        }, 1400);
+    }, [invertedMessages]);
+
+    const handleCopyActionMessage = async () => {
+        if (!actionMessageTarget) return;
+        const parsed = parseChatMessageContent(actionMessageTarget.content);
+        const copyable =
+            parsed.kind === 'text'
+                ? parsed.text
+                : parsed.kind === 'image'
+                    ? parsed.caption || ''
+                    : parsed.label;
+        if (copyable) {
+            await Clipboard.setStringAsync(copyable).catch(() => {});
+        }
+        setActionMessageTarget(null);
+    };
+
     const renderMessage = ({ item, index }: { item: Message; index: number }) => {
         const isMine = item.senderId === user?.id;
         // Data is inverted (newest first), so chronologically previous message is at index + 1
@@ -492,6 +667,7 @@ export default function ChatScreen() {
         const isNewDate = !prevItem ||
             new Date(item.createdAt).toDateString() !== new Date(prevItem.createdAt).toDateString();
         const parsed = parseChatMessageContent(item.content);
+        const isHighlighted = highlightedMessageId === item.id;
 
         return (
             <View>
@@ -506,94 +682,123 @@ export default function ChatScreen() {
                     </View>
                 )}
 
-                {/* Message Bubble */}
-                <View style={[styles.msgRow, isMine ? styles.msgRowRight : styles.msgRowLeft]}>
-                    <TouchableOpacity
-                        activeOpacity={0.9}
-                        onLongPress={() => confirmDeleteMessage(item)}
-                        delayLongPress={350}
-                        style={[
-                            styles.bubble,
-                            isMine
-                                ? { backgroundColor: theme === 'dark' ? '#2563EB' : colors.primary }
-                                : { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1 }
-                        ]}
-                    >
-                        {parsed.kind === 'image' ? (
-                            <View style={styles.attachmentContent}>
+                {/* Message Bubble (Swipe right or long-press to reply) */}
+                <SwipeReplyRow onSwipeReply={() => startReplyToMessage(item)} accentColor={colors.primary}>
+                    <View style={[styles.msgRow, isMine ? styles.msgRowRight : styles.msgRowLeft]}>
+                        <TouchableOpacity
+                            activeOpacity={0.9}
+                            onLongPress={() => openMessageActions(item)}
+                            delayLongPress={320}
+                            style={[
+                                styles.bubble,
+                                isMine
+                                    ? { backgroundColor: theme === 'dark' ? '#2563EB' : colors.primary }
+                                    : { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1 },
+                                isHighlighted && { borderColor: '#F59E0B', borderWidth: 2 },
+                            ]}
+                        >
+                            {parsed.replyTo && (
                                 <TouchableOpacity
-                                    activeOpacity={0.85}
-                                    onPress={() => setPreviewImageUri(parsed.uri)}
-                                    onLongPress={() => confirmDeleteMessage(item)}
-                                    delayLongPress={350}
+                                    activeOpacity={0.8}
+                                    onPress={() => jumpToMessage(parsed.replyTo!.messageId)}
+                                    style={[
+                                        styles.replyQuoteBox,
+                                        {
+                                            backgroundColor: isMine ? 'rgba(255,255,255,0.16)' : colors.background,
+                                            borderLeftColor: isMine ? '#93C5FD' : colors.primary,
+                                        },
+                                    ]}
                                 >
-                                    <Image source={{ uri: parsed.uri }} style={styles.msgImage} resizeMode="contain" />
+                                    <Text
+                                        style={[styles.replyQuoteSender, { color: isMine ? '#E0F2FE' : colors.primary }]}
+                                        numberOfLines={1}
+                                    >
+                                        {parsed.replyTo.senderName || 'Message'}
+                                    </Text>
+                                    <Text
+                                        style={[styles.replyQuoteText, { color: isMine ? 'rgba(255,255,255,0.88)' : colors.textSecondary }]}
+                                        numberOfLines={2}
+                                    >
+                                        {parsed.replyTo.preview}
+                                    </Text>
                                 </TouchableOpacity>
-                                {!!parsed.caption && (
-                                    <Text style={[styles.msgText, { color: isMine ? '#FFF' : colors.text, marginTop: 6 }]}>
-                                        {parsed.caption}
-                                    </Text>
-                                )}
-                            </View>
-                        ) : parsed.kind === 'location' ? (
-                            <TouchableOpacity
-                                activeOpacity={0.85}
-                                style={[
-                                    styles.locationCard,
-                                    {
-                                        backgroundColor: isMine ? 'rgba(255,255,255,0.16)' : colors.background,
-                                        borderColor: isMine ? 'rgba(255,255,255,0.28)' : colors.border,
-                                    }
-                                ]}
-                                onPress={() => handleOpenLocation(parsed.latitude, parsed.longitude)}
-                                onLongPress={() => confirmDeleteMessage(item)}
-                                delayLongPress={350}
-                            >
-                                <View style={styles.locationHeader}>
-                                    <View style={[styles.locationPinBadge, { backgroundColor: isMine ? 'rgba(255,255,255,0.25)' : colors.primary + '20' }]}>
-                                        <MapPin size={18} color={isMine ? '#FFF' : colors.primary} />
-                                    </View>
-                                    <View style={{ flex: 1 }}>
-                                        <Text style={[styles.locationTitle, { color: isMine ? '#FFF' : colors.text }]} numberOfLines={2}>
-                                            {parsed.label}
+                            )}
+                            {parsed.kind === 'image' ? (
+                                <View style={styles.attachmentContent}>
+                                    <TouchableOpacity
+                                        activeOpacity={0.85}
+                                        onPress={() => setPreviewImageUri(parsed.uri)}
+                                        onLongPress={() => openMessageActions(item)}
+                                        delayLongPress={320}
+                                    >
+                                        <Image source={{ uri: parsed.uri }} style={styles.msgImage} resizeMode="contain" />
+                                    </TouchableOpacity>
+                                    {!!parsed.caption && (
+                                        <Text style={[styles.msgText, { color: isMine ? '#FFF' : colors.text, marginTop: 6 }]}>
+                                            {parsed.caption}
                                         </Text>
-                                        <Text style={[styles.locationCoords, { color: isMine ? 'rgba(255,255,255,0.78)' : colors.textSecondary }]}>
-                                            {parsed.latitude.toFixed(4)}, {parsed.longitude.toFixed(4)}
-                                        </Text>
-                                    </View>
-                                </View>
-                                <View style={styles.locationFooter}>
-                                    <ExternalLink size={13} color={isMine ? '#FFF' : colors.primary} />
-                                    <Text style={[styles.locationAction, { color: isMine ? '#FFF' : colors.primary }]}>
-                                        Open in Maps
-                                    </Text>
-                                </View>
-                            </TouchableOpacity>
-                        ) : (
-                            <Text style={[styles.msgText, { color: isMine ? '#FFF' : colors.text }]}>{parsed.text}</Text>
-                        )}
-                        <View style={styles.metaRow}>
-                            <Text style={[styles.msgTime, { color: isMine ? 'rgba(255,255,255,0.7)' : colors.textSecondary }]}>
-                                {formatMessageTime(item.createdAt)}
-                            </Text>
-
-                            {/* Status ticks for sender */}
-                            {isMine && (
-                                <View style={[styles.tickContainer, item.read && styles.readTickPill]}>
-                                    {item.pending ? (
-                                        <Clock size={11} color="rgba(255,255,255,0.8)" />
-                                    ) : item.read ? (
-                                        <CheckCheck size={14} color="#4ADE80" strokeWidth={2.5} />
-                                    ) : item.delivered ? (
-                                        <CheckCheck size={14} color="rgba(255,255,255,0.85)" />
-                                    ) : (
-                                        <Check size={13} color="rgba(255,255,255,0.85)" />
                                     )}
                                 </View>
+                            ) : parsed.kind === 'location' ? (
+                                <TouchableOpacity
+                                    activeOpacity={0.85}
+                                    style={[
+                                        styles.locationCard,
+                                        {
+                                            backgroundColor: isMine ? 'rgba(255,255,255,0.16)' : colors.background,
+                                            borderColor: isMine ? 'rgba(255,255,255,0.28)' : colors.border,
+                                        }
+                                    ]}
+                                    onPress={() => handleOpenLocation(parsed.latitude, parsed.longitude)}
+                                    onLongPress={() => openMessageActions(item)}
+                                    delayLongPress={320}
+                                >
+                                    <View style={styles.locationHeader}>
+                                        <View style={[styles.locationPinBadge, { backgroundColor: isMine ? 'rgba(255,255,255,0.25)' : colors.primary + '20' }]}>
+                                            <MapPin size={18} color={isMine ? '#FFF' : colors.primary} />
+                                        </View>
+                                        <View style={{ flex: 1 }}>
+                                            <Text style={[styles.locationTitle, { color: isMine ? '#FFF' : colors.text }]} numberOfLines={2}>
+                                                {parsed.label}
+                                            </Text>
+                                            <Text style={[styles.locationCoords, { color: isMine ? 'rgba(255,255,255,0.78)' : colors.textSecondary }]}>
+                                                {parsed.latitude.toFixed(4)}, {parsed.longitude.toFixed(4)}
+                                            </Text>
+                                        </View>
+                                    </View>
+                                    <View style={styles.locationFooter}>
+                                        <ExternalLink size={13} color={isMine ? '#FFF' : colors.primary} />
+                                        <Text style={[styles.locationAction, { color: isMine ? '#FFF' : colors.primary }]}>
+                                            Open in Maps
+                                        </Text>
+                                    </View>
+                                </TouchableOpacity>
+                            ) : (
+                                <Text style={[styles.msgText, { color: isMine ? '#FFF' : colors.text }]}>{parsed.text}</Text>
                             )}
-                        </View>
-                    </TouchableOpacity>
-                </View>
+                            <View style={styles.metaRow}>
+                                <Text style={[styles.msgTime, { color: isMine ? 'rgba(255,255,255,0.7)' : colors.textSecondary }]}>
+                                    {formatMessageTime(item.createdAt)}
+                                </Text>
+
+                                {/* Status ticks for sender */}
+                                {isMine && (
+                                    <View style={[styles.tickContainer, item.read && styles.readTickPill]}>
+                                        {item.pending ? (
+                                            <Clock size={11} color="rgba(255,255,255,0.8)" />
+                                        ) : item.read ? (
+                                            <CheckCheck size={14} color="#4ADE80" strokeWidth={2.5} />
+                                        ) : item.delivered ? (
+                                            <CheckCheck size={14} color="rgba(255,255,255,0.85)" />
+                                        ) : (
+                                            <Check size={13} color="rgba(255,255,255,0.85)" />
+                                        )}
+                                    </View>
+                                )}
+                            </View>
+                        </TouchableOpacity>
+                    </View>
+                </SwipeReplyRow>
             </View>
         );
     };
@@ -662,21 +867,49 @@ export default function ChatScreen() {
                     keyExtractor={m => m.id}
                     renderItem={renderMessage}
                     contentContainerStyle={styles.list}
-                    keyboardShouldPersistTaps="handled"
+                    keyboardShouldPersistTaps="always"
                     initialNumToRender={20}
                     maxToRenderPerBatch={20}
+                    onScrollToIndexFailed={(info) => {
+                        setTimeout(() => {
+                            flatListRef.current?.scrollToOffset({
+                                offset: Math.max(0, info.averageItemLength * info.index),
+                                animated: true,
+                            });
+                        }, 80);
+                    }}
                 />
             )}
 
             {/* Pending Photo Preview */}
             {pendingImageUri && (
                 <View style={[styles.pendingBar, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
-                    <Image source={{ uri: pendingImageUri }} style={styles.pendingThumb} />
+                    <TouchableOpacity activeOpacity={0.85} onPress={() => setPreviewImageUri(pendingImageUri)}>
+                        <Image source={{ uri: pendingImageUri }} style={styles.pendingThumb} />
+                    </TouchableOpacity>
                     <View style={{ flex: 1 }}>
                         <Text style={[styles.pendingTitle, { color: colors.text }]}>Photo ready to send</Text>
-                        <Text style={[styles.pendingSub, { color: colors.textSecondary }]}>Add an optional caption or tap Send</Text>
+                        <Text style={[styles.pendingSub, { color: colors.textSecondary }]}>Tap photo to zoom or add a caption</Text>
                     </View>
                     <TouchableOpacity onPress={() => setPendingImageUri(null)} style={styles.pendingClose}>
+                        <X size={18} color={colors.textSecondary} />
+                    </TouchableOpacity>
+                </View>
+            )}
+
+            {/* Quoted Reply Preview Bar */}
+            {replyingTo && (
+                <View style={[styles.replyBar, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
+                    <View style={[styles.replyBarAccent, { backgroundColor: colors.primary }]} />
+                    <View style={{ flex: 1 }}>
+                        <Text style={[styles.replyBarSender, { color: colors.primary }]} numberOfLines={1}>
+                            Replying to {replyingTo.senderName || 'Message'}
+                        </Text>
+                        <Text style={[styles.replyBarPreview, { color: colors.textSecondary }]} numberOfLines={1}>
+                            {replyingTo.preview}
+                        </Text>
+                    </View>
+                    <TouchableOpacity onPress={() => setReplyingTo(null)} style={styles.pendingClose}>
                         <X size={18} color={colors.textSecondary} />
                     </TouchableOpacity>
                 </View>
@@ -771,7 +1004,14 @@ export default function ChatScreen() {
                 <TouchableOpacity
                     style={[styles.sendBtn, { backgroundColor: (text.trim() || pendingImageUri) && !sendingAttachment ? colors.primary : colors.border }]}
                     onPress={sendMessage}
-                    disabled={(!text.trim() && !pendingImageUri) || sendingAttachment}
+                    disabled={Platform.OS !== 'web' ? ((!text.trim() && !pendingImageUri) || sendingAttachment) : false}
+                    {...(Platform.OS === 'web'
+                        ? {
+                            onMouseDown: (e: any) => e?.preventDefault?.(),
+                            onPointerDown: (e: any) => e?.preventDefault?.(),
+                            tabIndex: -1,
+                        } as any
+                        : {})}
                 >
                     {sendingAttachment ? (
                         <ActivityIndicator size="small" color="#FFF" />
@@ -788,15 +1028,56 @@ export default function ChatScreen() {
                 onSelectLocation={handleSendLocation}
             />
 
-            <Modal visible={!!previewImageUri} transparent animationType="fade" onRequestClose={() => setPreviewImageUri(null)}>
-                <View style={styles.lightboxOverlay}>
-                    <TouchableOpacity style={styles.lightboxClose} onPress={() => setPreviewImageUri(null)}>
-                        <X size={26} color="#FFF" />
-                    </TouchableOpacity>
-                    {!!previewImageUri && (
-                        <Image source={{ uri: previewImageUri }} style={styles.lightboxImage} resizeMode="contain" />
-                    )}
-                </View>
+            <ZoomableImageModal
+                visible={!!previewImageUri}
+                uri={previewImageUri}
+                onClose={() => setPreviewImageUri(null)}
+            />
+
+            <Modal
+                visible={!!actionMessageTarget}
+                transparent
+                animationType="fade"
+                onRequestClose={() => setActionMessageTarget(null)}
+            >
+                <TouchableOpacity
+                    style={styles.actionSheetOverlay}
+                    activeOpacity={1}
+                    onPress={() => setActionMessageTarget(null)}
+                >
+                    <View style={[styles.actionSheetCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                        {actionMessageTarget && (
+                            <Text style={[styles.actionSheetPreview, { color: colors.textSecondary }]} numberOfLines={2}>
+                                {formatChatMessagePreview(actionMessageTarget.content, 100)}
+                            </Text>
+                        )}
+                        <TouchableOpacity
+                            style={[styles.actionSheetRow, { borderBottomColor: colors.border }]}
+                            onPress={() => { if (actionMessageTarget) startReplyToMessage(actionMessageTarget); }}
+                        >
+                            <CornerUpLeft size={18} color={colors.primary} />
+                            <Text style={[styles.actionSheetLabel, { color: colors.text }]}>Reply to Message</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                            style={[styles.actionSheetRow, { borderBottomColor: colors.border }]}
+                            onPress={handleCopyActionMessage}
+                        >
+                            <Copy size={18} color={colors.text} />
+                            <Text style={[styles.actionSheetLabel, { color: colors.text }]}>Copy Text</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                            style={styles.actionSheetRow}
+                            onPress={() => {
+                                const target = actionMessageTarget;
+                                setActionMessageTarget(null);
+                                if (target) confirmDeleteMessage(target);
+                            }}
+                        >
+                            <Trash2 size={18} color="#EF4444" />
+                            <Text style={[styles.actionSheetLabel, { color: '#EF4444' }]}>Delete Message</Text>
+                        </TouchableOpacity>
+                    </View>
+                </TouchableOpacity>
             </Modal>
 
             <ConfirmModal
@@ -911,6 +1192,74 @@ const styles = StyleSheet.create({
         borderRadius: 8,
         paddingHorizontal: 4,
         paddingVertical: 1,
+    },
+    replyQuoteBox: {
+        borderLeftWidth: 3,
+        borderRadius: 8,
+        paddingHorizontal: 9,
+        paddingVertical: 6,
+        marginBottom: 6,
+    },
+    replyQuoteSender: {
+        fontSize: 11,
+        fontWeight: '700',
+        marginBottom: 1,
+    },
+    replyQuoteText: {
+        fontSize: 12,
+        lineHeight: 16,
+    },
+    replyBar: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 14,
+        paddingVertical: 8,
+        borderTopWidth: 1,
+        gap: 10,
+    },
+    replyBarAccent: {
+        width: 3,
+        height: 32,
+        borderRadius: 2,
+    },
+    replyBarSender: {
+        fontSize: 12,
+        fontWeight: '700',
+    },
+    replyBarPreview: {
+        fontSize: 12,
+    },
+    actionSheetOverlay: {
+        flex: 1,
+        backgroundColor: 'rgba(0,0,0,0.55)',
+        justifyContent: 'center',
+        alignItems: 'center',
+        padding: 24,
+    },
+    actionSheetCard: {
+        width: '100%',
+        maxWidth: 320,
+        borderRadius: 18,
+        borderWidth: 1,
+        overflow: 'hidden',
+    },
+    actionSheetPreview: {
+        fontSize: 12,
+        paddingHorizontal: 16,
+        paddingTop: 14,
+        paddingBottom: 8,
+    },
+    actionSheetRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+        borderBottomWidth: 1,
+    },
+    actionSheetLabel: {
+        fontSize: 15,
+        fontWeight: '600',
     },
     emptyContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingTop: 80 },
     emptyText: { fontSize: 15 },

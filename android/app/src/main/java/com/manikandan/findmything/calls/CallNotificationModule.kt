@@ -109,4 +109,9 @@ class CallNotificationModule(private val reactContext: ReactApplicationContext) 
     fun stopInAppRingtone() {
         CallNotificationHelper.stopInAppRingtone()
     }
+
+    @ReactMethod
+    fun dismissChatNotifications(conversationId: String) {
+        CallNotificationHelper.dismissChatNotifications(reactContext, conversationId)
+    }
 }

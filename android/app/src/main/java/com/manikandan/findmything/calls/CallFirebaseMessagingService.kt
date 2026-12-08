@@ -86,7 +86,24 @@ class CallFirebaseMessagingService : ExpoFirebaseMessagingService() {
             val channelId = data["channelId"]
             val dedupeKey = data["dedupeKey"]?.takeIf { it.isNotBlank() }
                 ?: remoteMessage.messageId
-            CallNotificationHelper.showStandardNotification(this, title, message, urlPath, channelId, eventType, dedupeKey)
+            val conversationId = data["conversationId"]?.takeIf { it.isNotBlank() }
+                ?: payloadObj?.optString("conversationId", "")
+            val senderName = data["senderName"]?.takeIf { it.isNotBlank() }
+                ?: payloadObj?.optString("senderName", "")
+            val senderId = data["senderId"]?.takeIf { it.isNotBlank() }
+                ?: payloadObj?.optString("senderId", "")
+            CallNotificationHelper.showStandardNotification(
+                this,
+                title,
+                message,
+                urlPath,
+                channelId,
+                eventType,
+                dedupeKey,
+                conversationId,
+                senderName,
+                senderId
+            )
             return
         }
 

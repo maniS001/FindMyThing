@@ -113,6 +113,13 @@ export const callNotificationBridge = {
             nativeModule?.stopInAppRingtone?.();
         } catch {}
     },
+    dismissChatNotifications(conversationId: string) {
+        try {
+            if (conversationId) {
+                nativeModule?.dismissChatNotifications?.(conversationId);
+            }
+        } catch {}
+    },
 };
 
 export default callNotificationBridge;

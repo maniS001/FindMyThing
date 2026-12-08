@@ -27,10 +27,13 @@ import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
+import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.IconCompat
 import com.manikandan.findmything.MainActivity
 import com.manikandan.findmything.R
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
@@ -46,13 +49,23 @@ object CallNotificationHelper {
 
     const val INCOMING_CALL_NOTIF_ID = 9901
     const val ONGOING_CALL_NOTIF_ID = 9902
+    const val SUMMARY_ID_MESSAGES = 10001
+    const val SUMMARY_ID_CALLS = 10002
+    const val SUMMARY_ID_ALERTS = 10003
+
+    const val GROUP_KEY_MESSAGES = "com.manikandan.findmything.GROUP_MESSAGES"
+    const val GROUP_KEY_CALLS = "com.manikandan.findmything.GROUP_CALLS"
+    const val GROUP_KEY_ALERTS = "com.manikandan.findmything.GROUP_ALERTS"
 
     const val PREFS_NAME = "findmything_call_prefs"
+    const val PREFS_CHAT_MESSAGES = "findmything_chat_notif_msgs"
     const val KEY_API_URL = "api_url"
     const val KEY_AUTH_TOKEN = "auth_token"
 
     const val ACTION_DECLINE_CALL = "com.manikandan.findmything.ACTION_DECLINE_CALL"
     const val ACTION_HANGUP_CALL = "com.manikandan.findmything.ACTION_HANGUP_CALL"
+    const val ACTION_INLINE_REPLY = "com.manikandan.findmything.ACTION_INLINE_REPLY"
+    const val KEY_TEXT_REPLY = "key_text_reply"
 
     const val EXTRA_CONVERSATION_ID = "conversationId"
     const val EXTRA_CALL_REQUEST_ID = "callRequestId"
@@ -274,6 +287,11 @@ object CallNotificationHelper {
 
     private fun pendingIntentFlags(): Int {
         return PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    }
+
+    private fun mutablePendingIntentFlags(): Int {
+        return PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
     }
 
     private fun createLaunchIntent(context: Context, urlPath: String): Intent {
@@ -600,6 +618,237 @@ object CallNotificationHelper {
         return false
     }
 
+    private fun chatNotificationId(conversationId: String): Int {
+        return 20000 + Math.abs(conversationId.hashCode() % 10000)
+    }
+
+    private fun extractConversationIdFromUrl(urlPath: String?): String {
+        val raw = urlPath.orEmpty().trim()
+        val idx = raw.indexOf("/chat/")
+        if (idx < 0) return ""
+        val after = raw.substring(idx + 6)
+        return after.substringBefore("?").substringBefore("/").trim()
+    }
+
+    private data class StoredChatNotifMessage(
+        val sender: String,
+        val senderKey: String,
+        val text: String,
+        val ts: Long,
+        val isSelf: Boolean
+    )
+
+    @Synchronized
+    private fun appendChatNotifMessage(
+        context: Context,
+        conversationId: String,
+        chatTitle: String,
+        msg: StoredChatNotifMessage
+    ): Pair<String, List<StoredChatNotifMessage>> {
+        val prefs = context.getSharedPreferences(PREFS_CHAT_MESSAGES, Context.MODE_PRIVATE)
+        val key = "conv_$conversationId"
+        val existingRaw = prefs.getString(key, null)
+        val obj = try {
+            if (!existingRaw.isNullOrBlank()) JSONObject(existingRaw) else JSONObject()
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        val resolvedTitle = chatTitle.ifBlank { obj.optString("title", "FindMyThing") }
+        val arr = obj.optJSONArray("messages") ?: JSONArray()
+        val list = ArrayList<StoredChatNotifMessage>()
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            list.add(
+                StoredChatNotifMessage(
+                    sender = item.optString("sender", resolvedTitle),
+                    senderKey = item.optString("senderKey", conversationId),
+                    text = item.optString("text", ""),
+                    ts = item.optLong("ts", System.currentTimeMillis()),
+                    isSelf = item.optBoolean("isSelf", false)
+                )
+            )
+        }
+        list.add(msg)
+        val trimmed = if (list.size > 12) list.subList(list.size - 12, list.size) else list
+        val nextArr = JSONArray()
+        for (item in trimmed) {
+            nextArr.put(
+                JSONObject().apply {
+                    put("sender", item.sender)
+                    put("senderKey", item.senderKey)
+                    put("text", item.text)
+                    put("ts", item.ts)
+                    put("isSelf", item.isSelf)
+                }
+            )
+        }
+        obj.put("title", resolvedTitle)
+        obj.put("messages", nextArr)
+        prefs.edit().putString(key, obj.toString()).apply()
+        return Pair(resolvedTitle, trimmed)
+    }
+
+    private fun postGroupSummary(
+        context: Context,
+        channel: String,
+        groupKey: String,
+        summaryId: Int,
+        summaryTitle: String,
+        latestLine: String,
+        category: String,
+        launchPath: String
+    ) {
+        val lines = ArrayList<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                for (sbn in nm.activeNotifications) {
+                    val notif = sbn.notification ?: continue
+                    if (notif.group == groupKey && (notif.flags and android.app.Notification.FLAG_GROUP_SUMMARY) == 0) {
+                        val t = notif.extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+                        val b = notif.extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+                        val line = if (t.isNotBlank() && b.isNotBlank()) "$t: $b" else b.ifBlank { t }
+                        if (line.isNotBlank()) lines.add(line)
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        if (lines.isEmpty() && latestLine.isNotBlank()) {
+            lines.add(latestLine)
+        }
+
+        val inboxStyle = NotificationCompat.InboxStyle()
+            .setBigContentTitle(summaryTitle)
+        for (line in lines.takeLast(6)) {
+            inboxStyle.addLine(line)
+        }
+        val summarySub = if (lines.size > 1) "${lines.size} notifications" else summaryTitle
+        inboxStyle.setSummaryText(summarySub)
+
+        val tapPI = PendingIntent.getActivity(
+            context,
+            summaryId,
+            createLaunchIntent(context, launchPath),
+            pendingIntentFlags()
+        )
+
+        val summaryNotification = NotificationCompat.Builder(context, channel)
+            .setSmallIcon(R.drawable.ic_stat_findmything)
+            .setContentTitle(summaryTitle)
+            .setContentText(lines.lastOrNull() ?: summaryTitle)
+            .setStyle(inboxStyle)
+            .setGroup(groupKey)
+            .setGroupSummary(true)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+            .setCategory(category)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(tapPI)
+            .build()
+
+        NotificationManagerCompat.from(context).notify(summaryId, summaryNotification)
+    }
+
+    private fun buildAndPostChatNotification(
+        context: Context,
+        conversationId: String,
+        chatTitle: String,
+        messages: List<StoredChatNotifMessage>,
+        onlyAlertOnce: Boolean
+    ) {
+        val convNotifId = chatNotificationId(conversationId)
+        val targetPath = "/chat/$conversationId"
+        val tapPI = PendingIntent.getActivity(
+            context,
+            convNotifId,
+            createLaunchIntent(context, targetPath),
+            pendingIntentFlags()
+        )
+
+        val mePerson = Person.Builder()
+            .setName("You")
+            .setKey("me")
+            .build()
+        val style = NotificationCompat.MessagingStyle(mePerson)
+            .setConversationTitle(chatTitle.ifBlank { "Chat" })
+
+        for (item in messages) {
+            val person = if (item.isSelf) {
+                mePerson
+            } else {
+                Person.Builder()
+                    .setName(item.sender.ifBlank { chatTitle.ifBlank { "Contact" } })
+                    .setKey(item.senderKey.ifBlank { conversationId })
+                    .setIcon(IconCompat.createWithBitmap(createMonogramBitmap(item.sender.ifBlank { chatTitle })))
+                    .build()
+            }
+            style.addMessage(item.text, item.ts, person)
+        }
+
+        val remoteInput = RemoteInput.Builder(KEY_TEXT_REPLY)
+            .setLabel("Reply")
+            .build()
+        val replyIntent = Intent(context, CallActionReceiver::class.java).apply {
+            action = ACTION_INLINE_REPLY
+            putExtra(EXTRA_CONVERSATION_ID, conversationId)
+            putExtra(EXTRA_CALLER_NAME, chatTitle)
+        }
+        val replyPI = PendingIntent.getBroadcast(
+            context,
+            convNotifId + 50000,
+            replyIntent,
+            mutablePendingIntentFlags()
+        )
+        val replyAction = NotificationCompat.Action.Builder(
+            R.drawable.ic_stat_findmything,
+            "Reply",
+            replyPI
+        )
+            .addRemoteInput(remoteInput)
+            .setAllowGeneratedReplies(true)
+            .build()
+
+        val lastMsg = messages.lastOrNull()
+        val extras = android.os.Bundle().apply {
+            putString("conversationId", conversationId)
+        }
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_ALERTS_V3)
+            .setSmallIcon(R.drawable.ic_stat_findmything)
+            .setContentTitle(chatTitle.ifBlank { "FindMyThing" })
+            .setContentText(lastMsg?.text ?: "")
+            .setStyle(style)
+            .addAction(replyAction)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setGroup(GROUP_KEY_MESSAGES)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(onlyAlertOnce)
+            .addExtras(extras)
+            .setContentIntent(tapPI)
+
+        if (!onlyAlertOnce) {
+            builder.setDefaults(NotificationCompat.DEFAULT_ALL)
+        }
+
+        NotificationManagerCompat.from(context).notify(convNotifId, builder.build())
+
+        val summaryLine = "${chatTitle.ifBlank { "Chat" }}: ${lastMsg?.text.orEmpty()}"
+        postGroupSummary(
+            context = context,
+            channel = CHANNEL_ALERTS_V3,
+            groupKey = GROUP_KEY_MESSAGES,
+            summaryId = SUMMARY_ID_MESSAGES,
+            summaryTitle = "Messages",
+            latestLine = summaryLine,
+            category = NotificationCompat.CATEGORY_MESSAGE,
+            launchPath = "/messages"
+        )
+    }
+
     fun showStandardNotification(
         context: Context,
         title: String,
@@ -607,7 +856,10 @@ object CallNotificationHelper {
         urlPath: String,
         requestedChannelId: String?,
         notifType: String? = null,
-        dedupeKey: String? = null
+        dedupeKey: String? = null,
+        conversationId: String? = null,
+        senderName: String? = null,
+        senderId: String? = null
     ) {
         ensureChannels(context)
         if (!canPostNotifications(context)) return
@@ -624,8 +876,43 @@ object CallNotificationHelper {
 
         wakeScreenBriefly(context, 6_000L)
 
+        val resolvedConvId = conversationId?.takeIf { it.isNotBlank() } ?: extractConversationIdFromUrl(urlPath)
+        if (notifType == "CHAT_MESSAGE" && resolvedConvId.isNotBlank()) {
+            val chatTitle = senderName?.takeIf { it.isNotBlank() } ?: title.ifBlank { "FindMyThing" }
+            val (resolvedTitle, history) = appendChatNotifMessage(
+                context = context,
+                conversationId = resolvedConvId,
+                chatTitle = chatTitle,
+                msg = StoredChatNotifMessage(
+                    sender = chatTitle,
+                    senderKey = senderId?.takeIf { it.isNotBlank() } ?: resolvedConvId,
+                    text = message,
+                    ts = System.currentTimeMillis(),
+                    isSelf = false
+                )
+            )
+            buildAndPostChatNotification(
+                context = context,
+                conversationId = resolvedConvId,
+                chatTitle = resolvedTitle,
+                messages = history,
+                onlyAlertOnce = false
+            )
+            return
+        }
+
+        val isCallCategory = notifType == "MISSED_CALL" ||
+            urlPath.startsWith("/calls") ||
+            urlPath.startsWith("/call/")
+
+        val groupKey = if (isCallCategory) GROUP_KEY_CALLS else GROUP_KEY_ALERTS
+        val summaryId = if (isCallCategory) SUMMARY_ID_CALLS else SUMMARY_ID_ALERTS
+        val summaryTitle = if (isCallCategory) "Calls" else "Alerts"
+        val summaryLaunch = if (isCallCategory) "/calls" else "/notifications"
+        val category = if (isCallCategory) NotificationCompat.CATEGORY_CALL else NotificationCompat.CATEGORY_SOCIAL
+
         val channel = CHANNEL_ALERTS_V3
-        val targetPath = if (urlPath.isNotBlank()) urlPath else "/notifications"
+        val targetPath = if (urlPath.isNotBlank()) urlPath else summaryLaunch
         val notifId = (effectiveKey.hashCode() and 0x7FFFFFFF).coerceAtLeast(1000)
 
         val tapPI = PendingIntent.getActivity(
@@ -635,26 +922,158 @@ object CallNotificationHelper {
             pendingIntentFlags()
         )
 
-        val category = if (notifType == "CHAT_MESSAGE") {
-            NotificationCompat.CATEGORY_MESSAGE
-        } else {
-            NotificationCompat.CATEGORY_SOCIAL
-        }
-
         val notification = NotificationCompat.Builder(context, channel)
-            .setSmallIcon(context.applicationInfo.icon)
+            .setSmallIcon(R.drawable.ic_stat_findmything)
             .setContentTitle(title.ifBlank { "FindMyThing" })
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(category)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setGroup(groupKey)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
             .setAutoCancel(true)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setContentIntent(tapPI)
             .build()
 
         NotificationManagerCompat.from(context).notify(effectiveKey, notifId, notification)
+
+        val line = if (title.isNotBlank()) "$title: $message" else message
+        postGroupSummary(
+            context = context,
+            channel = channel,
+            groupKey = groupKey,
+            summaryId = summaryId,
+            summaryTitle = summaryTitle,
+            latestLine = line,
+            category = category,
+            launchPath = summaryLaunch
+        )
+    }
+
+    fun handleInlineReply(context: Context, intent: Intent, onComplete: () -> Unit) {
+        val results = RemoteInput.getResultsFromIntent(intent)
+        val replyText = results?.getCharSequence(KEY_TEXT_REPLY)?.toString()?.trim().orEmpty()
+        val conversationId = intent.getStringExtra(EXTRA_CONVERSATION_ID).orEmpty().trim()
+        val chatTitle = intent.getStringExtra(EXTRA_CALLER_NAME).orEmpty().trim().ifBlank { "Chat" }
+
+        if (replyText.isBlank() || conversationId.isBlank()) {
+            onComplete()
+            return
+        }
+
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val apiUrl = prefs.getString(KEY_API_URL, null)
+        val token = prefs.getString(KEY_AUTH_TOKEN, null)
+
+        if (apiUrl.isNullOrBlank() || token.isNullOrBlank()) {
+            val (resolvedTitle, history) = appendChatNotifMessage(
+                context = context,
+                conversationId = conversationId,
+                chatTitle = chatTitle,
+                msg = StoredChatNotifMessage(
+                    sender = "You",
+                    senderKey = "me",
+                    text = "Reply failed (open app to sign in)",
+                    ts = System.currentTimeMillis(),
+                    isSelf = true
+                )
+            )
+            buildAndPostChatNotification(context, conversationId, resolvedTitle, history, onlyAlertOnce = true)
+            onComplete()
+            return
+        }
+
+        networkExecutor.execute {
+            var success = false
+            try {
+                val url = URL("${apiUrl.trimEnd('/')}/conversations/${Uri.encode(conversationId)}/messages")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 10000
+                    readTimeout = 10000
+                    setRequestProperty("Authorization", "Bearer $token")
+                    setRequestProperty("Content-Type", "application/json")
+                    doOutput = true
+                }
+                val body = JSONObject().put("content", replyText).toString()
+                OutputStreamWriter(conn.outputStream).use { it.write(body) }
+                val code = conn.responseCode
+                conn.disconnect()
+                success = code in 200..299
+            } catch (_: Exception) {
+                success = false
+            }
+
+            try {
+                ensureChannels(context)
+                if (canPostNotifications(context)) {
+                    val displayMsg = if (success) replyText else "Failed to send: $replyText"
+                    val (resolvedTitle, history) = appendChatNotifMessage(
+                        context = context,
+                        conversationId = conversationId,
+                        chatTitle = chatTitle,
+                        msg = StoredChatNotifMessage(
+                            sender = "You",
+                            senderKey = "me",
+                            text = displayMsg,
+                            ts = System.currentTimeMillis(),
+                            isSelf = true
+                        )
+                    )
+                    buildAndPostChatNotification(context, conversationId, resolvedTitle, history, onlyAlertOnce = true)
+                }
+            } catch (_: Exception) {
+            } finally {
+                onComplete()
+            }
+        }
+    }
+
+    @Synchronized
+    fun dismissChatNotifications(context: Context, conversationId: String) {
+        if (conversationId.isBlank()) return
+        try {
+            context.getSharedPreferences(PREFS_CHAT_MESSAGES, Context.MODE_PRIVATE)
+                .edit()
+                .remove("conv_$conversationId")
+                .apply()
+        } catch (_: Exception) {
+        }
+
+        val nmCompat = NotificationManagerCompat.from(context)
+        nmCompat.cancel(chatNotificationId(conversationId))
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                var remainingMessageNotifs = 0
+                for (sbn in nm.activeNotifications) {
+                    val notif = sbn.notification ?: continue
+                    val isSummary = (notif.flags and android.app.Notification.FLAG_GROUP_SUMMARY) != 0
+                    if (isSummary) continue
+
+                    val extraConv = notif.extras.getString("conversationId").orEmpty()
+                    val tagMatches = sbn.tag?.contains(conversationId) == true
+                    val matchesConv = extraConv == conversationId || sbn.id == chatNotificationId(conversationId) || tagMatches
+
+                    if (matchesConv) {
+                        if (sbn.tag != null) {
+                            nm.cancel(sbn.tag, sbn.id)
+                        } else {
+                            nm.cancel(sbn.id)
+                        }
+                    } else if (notif.group == GROUP_KEY_MESSAGES) {
+                        remainingMessageNotifs += 1
+                    }
+                }
+                if (remainingMessageNotifs == 0) {
+                    nmCompat.cancel(SUMMARY_ID_MESSAGES)
+                }
+            } catch (_: Exception) {
+            }
+        }
     }
 
     @Synchronized

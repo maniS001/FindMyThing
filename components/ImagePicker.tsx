@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Alert, Image, Modal, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
 import { pickImageFromGallery, takePhotoWithCamera } from '../services/ImagePickerService';
+import ZoomableImageModal from './ZoomableImageModal';
 
 interface ImagePickerProps {
     label: string;
@@ -14,6 +15,7 @@ export default function CustomImagePicker({ label, onImagesSelected, initialImag
     const { colors } = useTheme();
     const [images, setImages] = useState<string[]>(initialImages);
     const [modalVisible, setModalVisible] = useState(false);
+    const [zoomImageUri, setZoomImageUri] = useState<string | null>(null);
 
     const handleImageSelection = async (method: 'camera' | 'gallery', multiple: boolean = false) => {
         if (images.length >= 3) {
@@ -69,7 +71,9 @@ export default function CustomImagePicker({ label, onImagesSelected, initialImag
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
                 {images.map((uri, index) => (
                     <View key={index} style={styles.imageContainer}>
-                        <Image source={{ uri }} style={styles.image} />
+                        <TouchableOpacity activeOpacity={0.85} onPress={() => setZoomImageUri(uri)}>
+                            <Image source={{ uri }} style={styles.image} />
+                        </TouchableOpacity>
                         <TouchableOpacity
                             style={styles.removeButton}
                             onPress={() => removeImage(index)}
@@ -142,6 +146,12 @@ export default function CustomImagePicker({ label, onImagesSelected, initialImag
                     </View>
                 </TouchableOpacity>
             </Modal>
+
+            <ZoomableImageModal
+                visible={!!zoomImageUri}
+                uri={zoomImageUri}
+                onClose={() => setZoomImageUri(null)}
+            />
         </View>
     );
 }

@@ -1,16 +1,37 @@
 export const CHAT_PAYLOAD_PREFIX = '__FINDMYTHING_MSG__:';
 
+export interface ChatReplyReference {
+    messageId: string;
+    senderId?: string;
+    senderName?: string;
+    preview: string;
+}
+
 export type ChatMessageAttachment =
-    | { kind: 'text'; text: string }
-    | { kind: 'image'; uri: string; caption?: string }
-    | { kind: 'location'; latitude: number; longitude: number; label: string; caption?: string };
+    | { kind: 'text'; text: string; replyTo?: ChatReplyReference }
+    | { kind: 'image'; uri: string; caption?: string; replyTo?: ChatReplyReference }
+    | { kind: 'location'; latitude: number; longitude: number; label: string; caption?: string; replyTo?: ChatReplyReference };
+
+function sanitizeReplyTo(raw: any): ChatReplyReference | undefined {
+    if (!raw || typeof raw !== 'object') return undefined;
+    const messageId = typeof raw.messageId === 'string' ? raw.messageId.trim() : '';
+    const preview = typeof raw.preview === 'string' ? raw.preview.trim() : '';
+    if (!messageId || !preview) return undefined;
+    return {
+        messageId,
+        ...(typeof raw.senderId === 'string' && raw.senderId.trim() ? { senderId: raw.senderId.trim() } : {}),
+        ...(typeof raw.senderName === 'string' && raw.senderName.trim() ? { senderName: raw.senderName.trim() } : {}),
+        preview: preview.slice(0, 140),
+    };
+}
 
 /**
- * Encode a media or location attachment into a backwards-compatible string stored in Message.content.
+ * Encode a media, location, or quoted-reply message into a backwards-compatible string stored in Message.content.
  */
-export function encodeChatMessagePayload(
-    attachment: Exclude<ChatMessageAttachment, { kind: 'text' }>
-): string {
+export function encodeChatMessagePayload(attachment: ChatMessageAttachment): string {
+    if (attachment.kind === 'text' && !attachment.replyTo) {
+        return attachment.text;
+    }
     return `${CHAT_PAYLOAD_PREFIX}${JSON.stringify(attachment)}`;
 }
 
@@ -27,6 +48,15 @@ export function parseChatMessageContent(raw: string): ChatMessageAttachment {
 
     try {
         const parsed = JSON.parse(raw.slice(CHAT_PAYLOAD_PREFIX.length));
+        const replyTo = sanitizeReplyTo(parsed?.replyTo);
+
+        if (parsed?.kind === 'text' && typeof parsed.text === 'string') {
+            return {
+                kind: 'text',
+                text: parsed.text,
+                ...(replyTo ? { replyTo } : {}),
+            };
+        }
         if (parsed?.kind === 'image' && typeof parsed.uri === 'string' && parsed.uri.length > 0) {
             return {
                 kind: 'image',
@@ -34,6 +64,7 @@ export function parseChatMessageContent(raw: string): ChatMessageAttachment {
                 caption: typeof parsed.caption === 'string' && parsed.caption.trim()
                     ? parsed.caption.trim()
                     : undefined,
+                ...(replyTo ? { replyTo } : {}),
             };
         }
         if (
@@ -53,6 +84,7 @@ export function parseChatMessageContent(raw: string): ChatMessageAttachment {
                 caption: typeof parsed.caption === 'string' && parsed.caption.trim()
                     ? parsed.caption.trim()
                     : undefined,
+                ...(replyTo ? { replyTo } : {}),
             };
         }
     } catch {

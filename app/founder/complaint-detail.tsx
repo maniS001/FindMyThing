@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Button from '../../components/Button';
 import Card from '../../components/Card';
 import NotifyOwnerModal from '../../components/NotifyOwnerModal';
+import ZoomableImageModal from '../../components/ZoomableImageModal';
 import { API_URL } from '../../constants/api';
 import { CONFIG } from '../../constants/config';
 import { useAuth } from '../../contexts/AuthContext';
@@ -28,6 +29,7 @@ export default function ComplaintDetail() {
     const [notifyModalVisible, setNotifyModalVisible] = useState(false);
     const [notifyLoading, setNotifyLoading] = useState(false);
     const [userItems, setUserItems] = useState<Item[]>([]);
+    const [zoomImageUri, setZoomImageUri] = useState<string | null>(null);
 
     useEffect(() => {
         const fetchData = async () => {
@@ -183,12 +185,17 @@ export default function ComplaintDetail() {
                                 pagingEnabled={false}
                             >
                                 {images.map((uri: string, index: number) => (
-                                    <Image
+                                    <TouchableOpacity
                                         key={index}
-                                        source={{ uri }}
-                                        style={[styles.scrollImage, { width: IMAGE_WIDTH }]}
-                                        resizeMode="contain"
-                                    />
+                                        activeOpacity={0.9}
+                                        onPress={() => setZoomImageUri(uri)}
+                                    >
+                                        <Image
+                                            source={{ uri }}
+                                            style={[styles.scrollImage, { width: IMAGE_WIDTH }]}
+                                            resizeMode="contain"
+                                        />
+                                    </TouchableOpacity>
                                 ))}
                             </ScrollView>
                             {images.length > 1 && (
@@ -354,6 +361,12 @@ export default function ComplaintDetail() {
                 loading={notifyLoading}
                 userItems={userItems}
                 preselectedItemId={prefillFromItemId}
+            />
+
+            <ZoomableImageModal
+                visible={!!zoomImageUri}
+                uri={zoomImageUri}
+                onClose={() => setZoomImageUri(null)}
             />
         </SafeAreaView>
     );

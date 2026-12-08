@@ -68,4 +68,30 @@ describe('chatMessagePayload helpers', () => {
         const bad = `${CHAT_PAYLOAD_PREFIX}{not-valid-json`;
         expect(parseChatMessageContent(bad)).toEqual({ kind: 'text', text: bad });
     });
+
+    it('encodes and parses text messages with quoted reply reference', () => {
+        const encoded = encodeChatMessagePayload({
+            kind: 'text',
+            text: 'Yes, I can meet at 5 PM',
+            replyTo: {
+                messageId: 'msg-123',
+                senderId: 'user-1',
+                senderName: 'John',
+                preview: 'Are you available today?',
+            },
+        });
+        expect(encoded.startsWith(CHAT_PAYLOAD_PREFIX)).toBe(true);
+        expect(parseChatMessageContent(encoded)).toEqual({
+            kind: 'text',
+            text: 'Yes, I can meet at 5 PM',
+            replyTo: {
+                messageId: 'msg-123',
+                senderId: 'user-1',
+                senderName: 'John',
+                preview: 'Are you available today?',
+            },
+        });
+        expect(formatChatMessagePreview(encoded)).toBe('Yes, I can meet at 5 PM');
+        expect(summarizeChatMessageContent(encoded)).toBe('Yes, I can meet at 5 PM');
+    });
 });

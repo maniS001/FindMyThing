@@ -26,6 +26,15 @@ class CallActionReceiver : BroadcastReceiver() {
                 CallNotificationHelper.notifyBackendCallAction(context, callRequestId, "end")
                 emitJsEvent(context, "HANGUP", conversationId, callRequestId)
             }
+            CallNotificationHelper.ACTION_INLINE_REPLY -> {
+                val pendingResult = goAsync()
+                CallNotificationHelper.handleInlineReply(context, intent) {
+                    try {
+                        pendingResult.finish()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
         }
     }
 

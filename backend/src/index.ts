@@ -936,6 +936,7 @@ async function sendDirectFcmNotification(fcmToken: string, title: string, body: 
         if (data?.conversationId) safeData.conversationId = String(data.conversationId);
         if (data?.callRequestId) safeData.callRequestId = String(data.callRequestId);
         if (data?.senderName) safeData.senderName = String(data.senderName);
+        if (data?.senderId) safeData.senderId = String(data.senderId);
 
         const androidConfig: any = {
             priority: 'high',

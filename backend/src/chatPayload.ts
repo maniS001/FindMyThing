@@ -12,7 +12,9 @@ export function summarizeChatMessageContent(raw: unknown, maxLength = 100): stri
     let summary = text;
     try {
         const parsed = JSON.parse(text.slice(CHAT_PAYLOAD_PREFIX.length));
-        if (parsed?.kind === 'image') {
+        if (parsed?.kind === 'text' && typeof parsed.text === 'string') {
+            summary = parsed.text;
+        } else if (parsed?.kind === 'image') {
             const caption = typeof parsed.caption === 'string' ? parsed.caption.trim() : '';
             summary = caption ? `📷 Photo: ${caption}` : '📷 Sent a photo';
         } else if (parsed?.kind === 'location') {
