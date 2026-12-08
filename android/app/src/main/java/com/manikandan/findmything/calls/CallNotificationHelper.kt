@@ -658,6 +658,17 @@ object CallNotificationHelper {
     }
 
     @Synchronized
+    fun startInAppRingtone(context: Context) {
+        if (ringtonePlayer?.isPlaying == true) return
+        startLoopingRingtone(context)
+    }
+
+    @Synchronized
+    fun stopInAppRingtone() {
+        stopLoopingRingtone()
+    }
+
+    @Synchronized
     fun startLoopingRingtone(context: Context) {
         stopLoopingRingtone()
 

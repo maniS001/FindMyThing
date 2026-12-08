@@ -14,6 +14,7 @@ export default function IncomingCallModal() {
     const pathname = usePathname();
     const { activeCall, setActiveCall } = useCall();
     const [incoming, setIncoming] = useState<(WSPayload & { iceCandidates?: any[] }) | null>(null);
+    const [appState, setAppState] = useState<string>(Platform.OS === 'web' ? 'active' : AppState.currentState);
     const activeCallRef = useRef(activeCall);
     const pathnameRef = useRef(pathname);
     activeCallRef.current = activeCall;
@@ -37,6 +38,16 @@ export default function IncomingCallModal() {
             setIncoming(null);
         }
     }, [activeCall]);
+
+    // Ensure JS ringtone plays whenever the incoming popup is visible in foreground (including when returning from background)
+    useEffect(() => {
+        const isForeground = Platform.OS === 'web' || appState === 'active';
+        if (incoming && isForeground && !activeCall && !pathname.startsWith('/call/')) {
+            soundEffects.startRingtone();
+        } else if (!incoming || !isForeground || activeCall || pathname.startsWith('/call/')) {
+            soundEffects.stopRingtone();
+        }
+    }, [incoming, appState, activeCall, pathname]);
 
     const clearStaleIncoming = useCallback(() => {
         soundEffects.stopRingtone();
@@ -68,11 +79,11 @@ export default function IncomingCallModal() {
                     callUrl
                 );
                 const isForeground = Platform.OS === 'web' || AppState.currentState === 'active';
+                if (isForeground && !activeCallRef.current && !pathnameRef.current.startsWith('/call/')) {
+                    soundEffects.startRingtone();
+                }
                 setIncoming((curr) => {
                     if (curr && curr.callRequestId === data.call.callRequestId) return curr;
-                    if (isForeground) {
-                        soundEffects.startRingtone();
-                    }
                     return {
                         type: 'CALL_INCOMING',
                         conversationId: data.call.conversationId,
@@ -105,11 +116,11 @@ export default function IncomingCallModal() {
                 callUrl
             );
             const isForeground = Platform.OS === 'web' || AppState.currentState === 'active';
+            if (isForeground) {
+                soundEffects.startRingtone();
+            }
             setIncoming((curr) => {
                 if (curr && curr.callRequestId && curr.callRequestId === payload.callRequestId) return curr;
-                if (isForeground) {
-                    soundEffects.startRingtone();
-                }
                 return payload;
             });
         };
@@ -136,6 +147,7 @@ export default function IncomingCallModal() {
         let nativeActionSub: any = null;
         if (Platform.OS !== 'web') {
             sub = AppState.addEventListener('change', (state) => {
+                setAppState(state);
                 if (state === 'active') {
                     checkPendingCalls();
                 } else {

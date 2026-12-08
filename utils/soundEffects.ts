@@ -269,8 +269,11 @@ class SoundEffectsService {
         const gen = ++this.playGen;
         this.isRingtonePlaying = true;
 
-        // Native Mobile App via expo-audio (plays loud over speakerphone)
+        // Native Mobile App: prefer Android's native ringtone/vibrator stream so it rings even if media volume is muted
         if (Platform.OS !== 'web') {
+            if (Platform.OS === 'android' && callNotificationBridge.startInAppRingtone()) {
+                return;
+            }
             if (expoAudioModule?.createAudioPlayer && nativeRingtoneAsset) {
                 try {
                     try { await expoAudioModule.setIsAudioActiveAsync?.(true); } catch {}
@@ -289,7 +292,9 @@ class SoundEffectsService {
                     }
                     this.nativeRingtonePlayer.loop = true;
                     this.nativeRingtonePlayer.volume = 1.0;
-                    await this.nativeRingtonePlayer.seekTo(0).catch(() => {});
+                    try {
+                        await Promise.resolve(this.nativeRingtonePlayer.seekTo(0));
+                    } catch {}
                     if (gen !== this.playGen || !this.isRingtonePlaying) return;
                     this.nativeRingtonePlayer.play();
                     console.log('[SoundEffects] Native ringtone started');
@@ -376,6 +381,9 @@ class SoundEffectsService {
     stopRingtone() {
         this.playGen++;
         this.isRingtonePlaying = false;
+        if (Platform.OS === 'android') {
+            callNotificationBridge.stopInAppRingtone();
+        }
         if (this.nativeRingtonePlayer) {
             try {
                 this.nativeRingtonePlayer.pause();

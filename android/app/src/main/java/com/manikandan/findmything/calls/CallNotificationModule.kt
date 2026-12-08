@@ -99,4 +99,14 @@ class CallNotificationModule(private val reactContext: ReactApplicationContext) 
     fun clearPendingIncomingCall() {
         CallNotificationHelper.clearPendingIncomingCall(reactContext)
     }
+
+    @ReactMethod
+    fun startInAppRingtone() {
+        CallNotificationHelper.startInAppRingtone(reactContext)
+    }
+
+    @ReactMethod
+    fun stopInAppRingtone() {
+        CallNotificationHelper.stopInAppRingtone()
+    }
 }
