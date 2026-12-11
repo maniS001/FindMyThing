@@ -26,6 +26,7 @@ export interface Item {
     recoveredAt?: string;
     feedbackRating?: number;
     feedbackComment?: string;
+    distanceKm?: number | null;
 }
 
 export interface Complaint {
@@ -118,6 +119,36 @@ export const searchItems = async (query: string): Promise<Item[]> => {
         return await response.json();
     } catch (error) {
         console.error('Error searching items:', error);
+        return [];
+    }
+};
+
+export const searchReportedItems = async (
+    query: string,
+    communityId?: string,
+    orgId?: string,
+    lat?: number,
+    lng?: number,
+    radius?: number,
+    category?: string
+): Promise<Item[]> => {
+    try {
+        const params = new URLSearchParams();
+        params.append('excludeClaimed', 'true');
+        if (query && query.trim()) params.append('query', query.trim());
+        if (category && category.trim() && category !== 'All') params.append('category', category.trim());
+        if (communityId) params.append('communityId', communityId);
+        if (orgId) params.append('orgId', orgId);
+        if (lat !== undefined && !Number.isNaN(lat)) params.append('lat', lat.toString());
+        if (lng !== undefined && !Number.isNaN(lng)) params.append('lng', lng.toString());
+        if (radius !== undefined && !Number.isNaN(radius)) params.append('radius', radius.toString());
+        const token = await AsyncStorage.getItem('token');
+        const headers: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
+        const response = await fetch(`${API_URL}/items?${params.toString()}`, { headers });
+        if (!response.ok) throw new Error('Failed to fetch reported items');
+        return await response.json();
+    } catch (error) {
+        console.error('Error searching reported items:', error);
         return [];
     }
 };
@@ -309,10 +340,11 @@ export const getComplaints = async (lat?: number, lng?: number, radius?: number)
     }
 };
 
-export const searchComplaints = async (query: string, communityId?: string, orgId?: string, lat?: number, lng?: number, radius?: number): Promise<Complaint[]> => {
+export const searchComplaints = async (query: string, communityId?: string, orgId?: string, lat?: number, lng?: number, radius?: number, category?: string): Promise<Complaint[]> => {
     try {
         const params = new URLSearchParams();
         if (query && query.trim()) params.append('query', query.trim());
+        if (category && category.trim() && category !== 'All') params.append('category', category.trim());
         if (communityId) params.append('communityId', communityId);
         if (orgId) params.append('orgId', orgId);
         if (lat !== undefined && !Number.isNaN(lat)) params.append('lat', lat.toString());

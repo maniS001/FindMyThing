@@ -414,7 +414,7 @@ function RootLayoutContent() {
   }, [handleNotificationResponse]);
 
   const baseTheme = theme === 'dark' ? DarkTheme : DefaultTheme;
-  const rootBackground = theme === 'light' && pathname === '/' ? '#FFFFFF' : colors.background;
+  const rootBackground = colors.background;
   const navigationTheme = {
     ...baseTheme,
     colors: {

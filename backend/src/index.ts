@@ -3929,7 +3929,7 @@ app.get('/api/items', async (req, res) => {
             }
         }
 
-        const { query, claimedBy, excludeClaimed, communityId, orgId, lat, lng, radius } = req.query;
+        const { query, category, claimedBy, excludeClaimed, communityId, orgId, lat, lng, radius } = req.query;
         let where: any = {};
 
         if (currentUser) {
@@ -3943,6 +3943,10 @@ app.get('/api/items', async (req, res) => {
                 { category: { contains: q, mode: 'insensitive' as const } },
                 { location: { contains: q, mode: 'insensitive' as const } },
             ];
+        }
+
+        if (category && String(category).trim() && String(category).trim().toLowerCase() !== 'all') {
+            where.category = { contains: String(category).trim(), mode: 'insensitive' as const };
         }
 
         if (communityId) {
@@ -3967,22 +3971,52 @@ app.get('/api/items', async (req, res) => {
 
         items = filterVisibleItems(items, currentUser);
 
+        const rawLat = lat !== undefined ? parseFloat(String(lat)) : currentUser?.latitude;
+        const rawLng = lng !== undefined ? parseFloat(String(lng)) : currentUser?.longitude;
+        const hasValidCoords =
+            typeof rawLat === 'number' &&
+            Number.isFinite(rawLat) &&
+            typeof rawLng === 'number' &&
+            Number.isFinite(rawLng);
+
+        let enrichedItems = items.map((item: any) => {
+            const hasItemCoords =
+                typeof item.latitude === 'number' &&
+                Number.isFinite(item.latitude) &&
+                typeof item.longitude === 'number' &&
+                Number.isFinite(item.longitude);
+            const distanceKm = hasValidCoords && hasItemCoords
+                ? Number(calculateDistance(rawLat, rawLng, item.latitude, item.longitude).toFixed(2))
+                : null;
+            return {
+                ...item,
+                distanceKm,
+                contactInfo: currentUser ? item.contactInfo : null,
+            };
+        });
+
         // Apply radius filter if provided and not filtering by community/org
-        if (lat && lng && radius && !communityId && !orgId) {
-            const userLat = parseFloat(String(lat));
-            const userLng = parseFloat(String(lng));
+        if (radius !== undefined && !communityId && !orgId && hasValidCoords) {
             const searchRadius = parseFloat(String(radius));
-            
-            items = items.filter(item => {
-                if (item.latitude && item.longitude) {
-                    const distance = calculateDistance(userLat, userLng, item.latitude, item.longitude);
-                    return distance <= searchRadius;
+            if (Number.isFinite(searchRadius) && searchRadius > 0) {
+                enrichedItems = enrichedItems.filter(
+                    (it: any) => it.distanceKm !== null && it.distanceKm <= searchRadius
+                );
+            }
+        }
+
+        if (hasValidCoords) {
+            enrichedItems.sort((a: any, b: any) => {
+                if (a.distanceKm !== null && b.distanceKm !== null) {
+                    return a.distanceKm - b.distanceKm;
                 }
-                return true; // If item has no coordinates, we keep it as a fallback
+                if (a.distanceKm !== null) return -1;
+                if (b.distanceKm !== null) return 1;
+                return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
             });
         }
 
-        res.json(items);
+        res.json(enrichedItems);
     } catch (error) {
         console.error(error);
         res.status(500).json({ error: 'Failed to fetch items' });
@@ -4024,8 +4058,8 @@ app.get('/api/complaints', async (req, res) => {
             }
         }
 
-        const { query, communityId, orgId, lat, lng, radius } = req.query;
-        let where: any = { status: 'OPEN' };
+        const { query, category, communityId, orgId, lat, lng, radius } = req.query;
+        let where: any = { status: { in: ['OPEN', 'NOTIFIED'] } };
 
         if (currentUser) {
             where.userId = { not: currentUser.id };
@@ -4038,6 +4072,10 @@ app.get('/api/complaints', async (req, res) => {
                 { category: { contains: q, mode: 'insensitive' as const } },
                 { location: { contains: q, mode: 'insensitive' as const } },
             ];
+        }
+
+        if (category && String(category).trim() && String(category).trim().toLowerCase() !== 'all') {
+            where.category = { contains: String(category).trim(), mode: 'insensitive' as const };
         }
 
         if (communityId) {
