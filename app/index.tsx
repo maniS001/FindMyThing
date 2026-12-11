@@ -1,13 +1,23 @@
 import { useFocusEffect, useRouter } from 'expo-router';
 import * as Location from 'expo-location';
 import {
+    Bell,
+    BookOpen,
+    Building2,
     Calendar,
     ChevronRight,
+    HelpCircle,
     MapPin,
+    Menu,
+    MessageCircle,
     Navigation,
+    Phone,
     Plus,
     Search,
+    Settings,
     SlidersHorizontal,
+    User,
+    Users,
     X,
 } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -17,6 +27,7 @@ import {
     Image,
     KeyboardAvoidingView,
     Linking,
+    Modal,
     Platform,
     RefreshControl,
     ScrollView,
@@ -58,9 +69,10 @@ const RADIUS_OPTIONS = ['All', '1', '2', '5', '10', '100', '250', '500'];
 export default function LandingScreen() {
     const router = useRouter();
     const { colors } = useTheme();
-    const { token } = useAuth();
+    const { token, user } = useAuth();
     const { width } = useWindowDimensions();
     const numColumns = width >= 640 ? 2 : 1;
+    const isLoggedIn = Boolean(token && user);
 
     const [activeSection, setActiveSection] = useState<HomeSection>('LOST');
     const [reportedItems, setReportedItems] = useState<Item[]>([]);
@@ -82,11 +94,17 @@ export default function LandingScreen() {
     const [comms, setComms] = useState<any[]>([]);
     const [orgs, setOrgs] = useState<any[]>([]);
 
+    // Bottom navigation state (unread counts + "More" menu)
+    const [unreadNotifications, setUnreadNotifications] = useState(0);
+    const [unreadMessages, setUnreadMessages] = useState(0);
+    const [moreMenuVisible, setMoreMenuVisible] = useState(false);
+
     const [locationHint, setLocationHint] = useState<string | null>(null);
     const [locationIssue, setLocationIssue] = useState<'services_disabled' | 'permission_denied' | 'unavailable' | null>(null);
 
     const navLockRef = useRef(false);
     const cachedCoordsRef = useRef<{ lat?: number; lng?: number; fetchedAt: number }>({ fetchedAt: 0 });
+    const searchDidMountRef = useRef(false);
 
     useEffect(() => {
         wakeUpServer();
@@ -265,18 +283,74 @@ export default function LandingScreen() {
         await fetchFeed({ promptLocation: true });
     };
 
+    const fetchUnreadCounts = useCallback(async () => {
+        if (!token) {
+            setUnreadNotifications(0);
+            setUnreadMessages(0);
+            return;
+        }
+        try {
+            const [notifRes, convRes] = await Promise.all([
+                fetch(`${API_URL}/notifications/unread-count`, { headers: { Authorization: `Bearer ${token}` } }).catch(() => null),
+                fetch(`${API_URL}/conversations`, { headers: { Authorization: `Bearer ${token}` } }).catch(() => null),
+            ]);
+            if (notifRes && notifRes.ok) {
+                const nd = await notifRes.json().catch(() => null);
+                if (nd && typeof nd.count === 'number') setUnreadNotifications(nd.count);
+            }
+            if (convRes && convRes.ok) {
+                const cd = await convRes.json().catch(() => null);
+                if (Array.isArray(cd)) {
+                    const totalMsgUnread = cd.reduce((sum: number, c: any) => sum + (Number(c?.unreadCount) || 0), 0);
+                    setUnreadMessages(totalMsgUnread);
+                }
+            }
+        } catch {}
+    }, [token]);
+
+    useEffect(() => {
+        fetchUnreadCounts();
+        if (!token) return;
+        const interval = setInterval(fetchUnreadCounts, 30000);
+        return () => clearInterval(interval);
+    }, [token, fetchUnreadCounts]);
+
     useFocusEffect(
         useCallback(() => {
             navLockRef.current = false;
+            fetchUnreadCounts();
             fetchFeed({ silent: reportedItems.length > 0 || complaints.length > 0 });
-        }, [token])
+        }, [token, fetchUnreadCounts])
     );
+
+    // Trigger live search smoothly when typing since there is no separate search icon button
+    useEffect(() => {
+        if (!searchDidMountRef.current) {
+            searchDidMountRef.current = true;
+            return;
+        }
+        const timer = setTimeout(() => {
+            fetchFeed({ silent: true, lostQ: lostQuery, foundQ: foundQuery });
+        }, 350);
+        return () => clearTimeout(timer);
+    }, [lostQuery, foundQuery]);
 
     const navigateOnce = (target: any) => {
         if (navLockRef.current) return;
         navLockRef.current = true;
         router.push(target);
         setTimeout(() => { navLockRef.current = false; }, 800);
+    };
+
+    const handleProtectedNav = (route: string, hint?: string) => {
+        if (!isLoggedIn) {
+            navigateOnce({
+                pathname: '/auth/login',
+                params: hint ? { redirect: route, hint } : { redirect: route === '/account' ? '/' : route },
+            });
+            return;
+        }
+        navigateOnce(route);
     };
 
     const currentQuery = activeSection === 'LOST' ? lostQuery : foundQuery;
@@ -474,83 +548,28 @@ export default function LandingScreen() {
 
     const activeAccent = activeSection === 'LOST' ? '#3B82F6' : '#10B981';
 
+    const moreMenuItems = [
+        { icon: <Phone size={20} color={colors.text} />, label: 'Call History', route: '/calls', authRequired: true },
+        { icon: <Building2 size={20} color={colors.text} />, label: 'Organizations', route: '/account/organizations', authRequired: true },
+        { icon: <Settings size={20} color={colors.text} />, label: 'Settings', route: '/settings', authRequired: false },
+        { icon: <BookOpen size={20} color={colors.text} />, label: 'App Manual', route: '/manual', authRequired: false },
+        { icon: <HelpCircle size={20} color={colors.text} />, label: 'Help & Support', route: '/help', authRequired: false },
+    ];
+
     return (
-        <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['bottom']}>
+        <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'bottom']}>
             <KeyboardAvoidingView
                 behavior={Platform.OS === 'ios' ? 'padding' : undefined}
                 style={{ flex: 1, minHeight: 0 }}
             >
-                {/* Top Flush Partition Selector (Full mobile width, capped at maxWidth 800 on PC/Web) */}
-                <View style={[styles.partitionWrapper, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
-                    <View style={styles.partitionBar}>
-                        <TouchableOpacity
-                            activeOpacity={0.85}
-                            onPress={() => setActiveSection('LOST')}
-                            style={[
-                                styles.partitionTab,
-                                {
-                                    borderRightWidth: 1,
-                                    borderRightColor: colors.border,
-                                    backgroundColor: activeSection === 'LOST' ? '#3B82F614' : colors.surface,
-                                    borderBottomWidth: activeSection === 'LOST' ? 3 : 0,
-                                    borderBottomColor: '#3B82F6',
-                                },
-                            ]}
-                        >
-                            <View style={styles.partitionTitleRow}>
-                                <Search size={17} color={activeSection === 'LOST' ? '#3B82F6' : colors.textSecondary} />
-                                <Text style={[styles.partitionLabel, { color: activeSection === 'LOST' ? '#3B82F6' : colors.text }]}>
-                                    I Lost
-                                </Text>
-                                <View style={[styles.countPill, { backgroundColor: activeSection === 'LOST' ? '#3B82F622' : colors.background }]}>
-                                    <Text style={{ fontSize: 11, fontWeight: '700', color: activeSection === 'LOST' ? '#3B82F6' : colors.textSecondary }}>
-                                        {reportedItems.length}
-                                    </Text>
-                                </View>
-                            </View>
-                            <Text style={[styles.partitionSub, { color: colors.textSecondary }]} numberOfLines={1}>
-                                Claim found items
-                            </Text>
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                            activeOpacity={0.85}
-                            onPress={() => setActiveSection('FOUND')}
-                            style={[
-                                styles.partitionTab,
-                                {
-                                    backgroundColor: activeSection === 'FOUND' ? '#10B98114' : colors.surface,
-                                    borderBottomWidth: activeSection === 'FOUND' ? 3 : 0,
-                                    borderBottomColor: '#10B981',
-                                },
-                            ]}
-                        >
-                            <View style={styles.partitionTitleRow}>
-                                <MapPin size={17} color={activeSection === 'FOUND' ? '#10B981' : colors.textSecondary} />
-                                <Text style={[styles.partitionLabel, { color: activeSection === 'FOUND' ? '#10B981' : colors.text }]}>
-                                    I Found
-                                </Text>
-                                <View style={[styles.countPill, { backgroundColor: activeSection === 'FOUND' ? '#10B98122' : colors.background }]}>
-                                    <Text style={{ fontSize: 11, fontWeight: '700', color: activeSection === 'FOUND' ? '#10B981' : colors.textSecondary }}>
-                                        {complaints.length}
-                                    </Text>
-                                </View>
-                            </View>
-                            <Text style={[styles.partitionSub, { color: colors.textSecondary }]} numberOfLines={1}>
-                                Match lost complaints
-                            </Text>
-                        </TouchableOpacity>
-                    </View>
-                </View>
-
-                {/* Search + Filter + Direct "+ New" Action Toolbar */}
+                {/* Top Search + Filter + New Bar (replaces the old Top Header) */}
                 <View style={[styles.toolbarOuter, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
                     <View style={styles.toolbarInner}>
                         <View style={styles.searchRow}>
-                            <View style={[styles.searchBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                            <View style={[styles.searchBox, { backgroundColor: colors.background, borderColor: colors.inputBorder }]}>
                                 <AppTextInput
                                     style={[styles.searchInput, { color: colors.text }]}
-                                    placeholder={activeSection === 'LOST' ? 'Search reported found items...' : 'Search lost complaints...'}
+                                    placeholder={activeSection === 'LOST' ? 'Search found items...' : 'Search lost complaints...'}
                                     value={currentQuery}
                                     onChangeText={setCurrentQuery}
                                     returnKeyType="search"
@@ -575,14 +594,6 @@ export default function LandingScreen() {
                             </View>
 
                             <TouchableOpacity
-                                onPress={() => fetchFeed()}
-                                style={[styles.squareIconBtn, { backgroundColor: activeAccent }]}
-                                activeOpacity={0.85}
-                            >
-                                <Search size={18} color="#FFF" />
-                            </TouchableOpacity>
-
-                            <TouchableOpacity
                                 onPress={() => setShowFilters((v) => !v)}
                                 style={[
                                     styles.squareIconBtn,
@@ -595,6 +606,9 @@ export default function LandingScreen() {
                                 activeOpacity={0.85}
                             >
                                 <SlidersHorizontal size={18} color={showFilters || hasCustomFilter ? activeAccent : colors.text} />
+                                {hasCustomFilter && (
+                                    <View style={[styles.filterActiveDot, { backgroundColor: activeAccent }]} />
+                                )}
                             </TouchableOpacity>
 
                             <TouchableOpacity
@@ -607,14 +621,14 @@ export default function LandingScreen() {
                             </TouchableOpacity>
                         </View>
 
-                        {/* Active Filter Summary + Quick Context */}
-                        <View style={styles.statusStrip}>
-                            <View style={[styles.filterPill, { backgroundColor: activeAccent + '14', borderColor: activeAccent + '45' }]}>
-                                <Text style={{ color: activeAccent, fontSize: 11, fontWeight: '700' }}>
-                                    {activeFilterSummary()}
-                                </Text>
-                            </View>
-                            {hasCustomFilter && (
+                        {/* Compact Active Filter Strip (only shown when custom filters are applied) */}
+                        {hasCustomFilter && (
+                            <View style={styles.statusStrip}>
+                                <View style={[styles.filterPill, { backgroundColor: activeAccent + '14', borderColor: activeAccent + '45' }]}>
+                                    <Text style={{ color: activeAccent, fontSize: 11, fontWeight: '700' }}>
+                                        {activeFilterSummary()}
+                                    </Text>
+                                </View>
                                 <TouchableOpacity
                                     onPress={() => {
                                         setFilterType('RADIUS');
@@ -627,11 +641,8 @@ export default function LandingScreen() {
                                 >
                                     <Text style={{ color: colors.textSecondary, fontSize: 11, fontWeight: '600' }}>Reset filters</Text>
                                 </TouchableOpacity>
-                            )}
-                            <Text style={{ marginLeft: 'auto', fontSize: 11, color: colors.textSecondary }}>
-                                {activeSection === 'LOST' ? 'Tap New to file lost complaint' : 'Tap New to report found item'}
-                            </Text>
-                        </View>
+                            </View>
+                        )}
 
                         {locationHint && filterType === 'RADIUS' && (
                             <View style={[styles.locationBanner, { backgroundColor: '#F59E0B18', borderColor: '#F59E0B60' }]}>
@@ -782,6 +793,73 @@ export default function LandingScreen() {
                     </View>
                 </View>
 
+                {/* Two Solid Flush Partition Options just below Search (Full mobile width, maxWidth 800 on PC/Web) */}
+                <View style={[styles.partitionWrapper, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
+                    <View style={styles.partitionBar}>
+                        <TouchableOpacity
+                            activeOpacity={0.9}
+                            onPress={() => setActiveSection('LOST')}
+                            style={[
+                                styles.partitionTab,
+                                {
+                                    borderRightWidth: 1,
+                                    borderRightColor: 'rgba(255,255,255,0.28)',
+                                    backgroundColor: '#3B82F6',
+                                    borderBottomWidth: 4,
+                                    borderBottomColor: activeSection === 'LOST' ? '#FFFFFF' : 'transparent',
+                                },
+                            ]}
+                        >
+                            <View style={{ alignItems: 'center', opacity: activeSection === 'LOST' ? 1 : 0.78 }}>
+                                <View style={styles.partitionTitleRow}>
+                                    <Search size={17} color="#FFFFFF" />
+                                    <Text style={[styles.partitionLabel, { color: '#FFFFFF' }]}>
+                                        I Lost
+                                    </Text>
+                                    <View style={[styles.countPill, { backgroundColor: activeSection === 'LOST' ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.16)' }]}>
+                                        <Text style={{ fontSize: 11, fontWeight: '700', color: '#FFFFFF' }}>
+                                            {reportedItems.length}
+                                        </Text>
+                                    </View>
+                                </View>
+                                <Text style={[styles.partitionSub, { color: 'rgba(255,255,255,0.9)' }]} numberOfLines={1}>
+                                    Claim found items
+                                </Text>
+                            </View>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                            activeOpacity={0.9}
+                            onPress={() => setActiveSection('FOUND')}
+                            style={[
+                                styles.partitionTab,
+                                {
+                                    backgroundColor: '#10B981',
+                                    borderBottomWidth: 4,
+                                    borderBottomColor: activeSection === 'FOUND' ? '#FFFFFF' : 'transparent',
+                                },
+                            ]}
+                        >
+                            <View style={{ alignItems: 'center', opacity: activeSection === 'FOUND' ? 1 : 0.78 }}>
+                                <View style={styles.partitionTitleRow}>
+                                    <MapPin size={17} color="#FFFFFF" />
+                                    <Text style={[styles.partitionLabel, { color: '#FFFFFF' }]}>
+                                        I Found
+                                    </Text>
+                                    <View style={[styles.countPill, { backgroundColor: activeSection === 'FOUND' ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.16)' }]}>
+                                        <Text style={{ fontSize: 11, fontWeight: '700', color: '#FFFFFF' }}>
+                                            {complaints.length}
+                                        </Text>
+                                    </View>
+                                </View>
+                                <Text style={[styles.partitionSub, { color: 'rgba(255,255,255,0.9)' }]} numberOfLines={1}>
+                                    Match lost complaints
+                                </Text>
+                            </View>
+                        </TouchableOpacity>
+                    </View>
+                </View>
+
                 {/* Active Section Feed */}
                 {loading ? (
                     <View style={styles.loadingWrap}>
@@ -868,7 +946,135 @@ export default function LandingScreen() {
                         />
                     </View>
                 )}
+
             </KeyboardAvoidingView>
+
+                {/* Bottom Navigation Bar (Account, Notifications, Messages, Community, More) */}
+                <View style={[styles.bottomNavOuter, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
+                    <View style={styles.bottomNavInner}>
+                        <TouchableOpacity
+                            style={styles.bottomNavItem}
+                            activeOpacity={0.7}
+                            onPress={() => handleProtectedNav('/account')}
+                        >
+                            <User size={21} color={colors.text} />
+                            <Text style={[styles.bottomNavLabel, { color: colors.text }]} numberOfLines={1} adjustsFontSizeToFit>
+                                Account
+                            </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                            style={styles.bottomNavItem}
+                            activeOpacity={0.7}
+                            onPress={() => {
+                                if (!isLoggedIn) {
+                                    handleProtectedNav('/notifications', 'Sign in to view your notifications');
+                                    return;
+                                }
+                                setUnreadNotifications(0);
+                                navigateOnce('/notifications');
+                            }}
+                        >
+                            <View style={styles.bottomIconWrap}>
+                                <Bell size={21} color={colors.text} />
+                                {unreadNotifications > 0 && (
+                                    <View style={styles.navBadge}>
+                                        <Text style={styles.navBadgeText}>
+                                            {unreadNotifications > 99 ? '99+' : unreadNotifications}
+                                        </Text>
+                                    </View>
+                                )}
+                            </View>
+                            <Text style={[styles.bottomNavLabel, { color: colors.text }]} numberOfLines={1} adjustsFontSizeToFit>
+                                Notifications
+                            </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                            style={styles.bottomNavItem}
+                            activeOpacity={0.7}
+                            onPress={() => handleProtectedNav('/chat')}
+                        >
+                            <View style={styles.bottomIconWrap}>
+                                <MessageCircle size={21} color={colors.text} />
+                                {unreadMessages > 0 && (
+                                    <View style={styles.navBadge}>
+                                        <Text style={styles.navBadgeText}>
+                                            {unreadMessages > 99 ? '99+' : unreadMessages}
+                                        </Text>
+                                    </View>
+                                )}
+                            </View>
+                            <Text style={[styles.bottomNavLabel, { color: colors.text }]} numberOfLines={1} adjustsFontSizeToFit>
+                                Messages
+                            </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                            style={styles.bottomNavItem}
+                            activeOpacity={0.7}
+                            onPress={() => handleProtectedNav('/account/communities')}
+                        >
+                            <Users size={21} color={colors.text} />
+                            <Text style={[styles.bottomNavLabel, { color: colors.text }]} numberOfLines={1} adjustsFontSizeToFit>
+                                Community
+                            </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                            style={styles.bottomNavItem}
+                            activeOpacity={0.7}
+                            onPress={() => setMoreMenuVisible(true)}
+                        >
+                            <Menu size={21} color={moreMenuVisible ? activeAccent : colors.text} />
+                            <Text style={[styles.bottomNavLabel, { color: moreMenuVisible ? activeAccent : colors.text }]} numberOfLines={1} adjustsFontSizeToFit>
+                                More
+                            </Text>
+                        </TouchableOpacity>
+                    </View>
+                </View>
+
+                {/* Bottom "More" Menu Modal */}
+                <Modal
+                    visible={moreMenuVisible}
+                    transparent
+                    animationType="fade"
+                    onRequestClose={() => setMoreMenuVisible(false)}
+                >
+                    <TouchableOpacity
+                        style={[
+                            styles.moreModalOverlay,
+                            width > 800 ? { paddingRight: (width - 800) / 2 + 16 } : undefined,
+                        ]}
+                        activeOpacity={1}
+                        onPress={() => setMoreMenuVisible(false)}
+                    >
+                        <View style={[styles.moreMenuContainer, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                            {moreMenuItems.map((item, idx) => (
+                                <TouchableOpacity
+                                    key={item.route}
+                                    style={[
+                                        styles.moreMenuItem,
+                                        { borderBottomColor: colors.border },
+                                        idx === moreMenuItems.length - 1 && { borderBottomWidth: 0 },
+                                    ]}
+                                    activeOpacity={0.7}
+                                    onPress={() => {
+                                        setMoreMenuVisible(false);
+                                        if (item.authRequired) {
+                                            handleProtectedNav(item.route);
+                                        } else {
+                                            navigateOnce(item.route);
+                                        }
+                                    }}
+                                >
+                                    <View style={styles.moreMenuIcon}>{item.icon}</View>
+                                    <Text style={[styles.moreMenuText, { color: colors.text }]}>{item.label}</Text>
+                                </TouchableOpacity>
+                            ))}
+                        </View>
+                    </TouchableOpacity>
+                </Modal>
         </SafeAreaView>
     );
 }
@@ -887,7 +1093,7 @@ const styles = StyleSheet.create({
     },
     partitionTab: {
         flex: 1,
-        paddingVertical: 12,
+        paddingVertical: 10,
         paddingHorizontal: 10,
         alignItems: 'center',
         justifyContent: 'center',
@@ -1163,5 +1369,101 @@ const styles = StyleSheet.create({
         paddingVertical: 11,
         borderRadius: 10,
         marginTop: 6,
+    },
+    filterActiveDot: {
+        position: 'absolute',
+        top: 6,
+        right: 6,
+        width: 7,
+        height: 7,
+        borderRadius: 4,
+    },
+    bottomNavOuter: {
+        width: '100%',
+        borderTopWidth: 1,
+        alignItems: 'center',
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: -2 },
+        shadowOpacity: 0.06,
+        shadowRadius: 4,
+        elevation: 6,
+    },
+    bottomNavInner: {
+        width: '100%',
+        maxWidth: 800,
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingVertical: 8,
+        paddingHorizontal: 4,
+    },
+    bottomNavItem: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 3,
+        paddingVertical: 2,
+    },
+    bottomIconWrap: {
+        position: 'relative',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    bottomNavLabel: {
+        fontSize: 10.5,
+        fontWeight: '600',
+        textAlign: 'center',
+    },
+    navBadge: {
+        position: 'absolute',
+        top: -5,
+        right: -10,
+        backgroundColor: '#EF4444',
+        borderRadius: 9,
+        minWidth: 17,
+        height: 17,
+        paddingHorizontal: 4,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 1.5,
+        borderColor: '#FFFFFF',
+    },
+    navBadgeText: {
+        color: '#FFFFFF',
+        fontSize: 9.5,
+        fontWeight: '700',
+    },
+    moreModalOverlay: {
+        flex: 1,
+        backgroundColor: 'rgba(0, 0, 0, 0.45)',
+        justifyContent: 'flex-end',
+        alignItems: 'flex-end',
+        paddingBottom: 68,
+        paddingRight: 16,
+        paddingLeft: 16,
+    },
+    moreMenuContainer: {
+        borderRadius: 12,
+        borderWidth: 1,
+        minWidth: 210,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: -4 },
+        shadowOpacity: 0.15,
+        shadowRadius: 8,
+        elevation: 8,
+        overflow: 'hidden',
+    },
+    moreMenuItem: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingVertical: 15,
+        paddingHorizontal: 16,
+        borderBottomWidth: 1,
+    },
+    moreMenuIcon: {
+        marginRight: 12,
+    },
+    moreMenuText: {
+        fontSize: 15,
+        fontWeight: '600',
     },
 });
