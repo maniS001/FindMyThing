@@ -125,11 +125,12 @@ export default function EditFoundItem() {
     };
 
     const handleDescriptionBlur = async () => {
+        if (!token) return;
         if (!form.description.trim() || form.description.trim().length < 10) return;
         try {
             const res = await fetch(`${API_URL}/ai/validate-founder-report`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
                 body: JSON.stringify({ ...form, date: date.toISOString().split('T')[0] }),
             });
             const data = await res.json();
@@ -144,6 +145,7 @@ export default function EditFoundItem() {
     };
 
     const handleAutoGenerate = async () => {
+        if (!token) return;
         if (!form.name || !form.category || !form.location) {
             showAlert('Missing Information', 'Please fill Item Name, Category, and Location first.');
             return;
@@ -153,7 +155,7 @@ export default function EditFoundItem() {
         try {
             const res = await fetch(`${API_URL}/ai/generate-description`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
                 body: JSON.stringify({ 
                     name: form.name, category: form.category, 
                     location: form.location, date: date.toISOString().split('T')[0],
@@ -172,6 +174,7 @@ export default function EditFoundItem() {
     };
 
     const handleSubmit = async () => {
+        if (!token) return;
         const areQuestionsValid = form.questions.every(q => q.question.trim() && q.answer.trim());
 
         if (!form.name || !form.location || !areQuestionsValid ) {
@@ -184,7 +187,7 @@ export default function EditFoundItem() {
         try {
             const res = await fetch(`${API_URL}/ai/validate-founder-report`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
                 body: JSON.stringify({ ...form, date: date.toISOString().split('T')[0] }),
             });
             const data = await res.json();

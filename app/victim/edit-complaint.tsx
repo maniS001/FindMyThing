@@ -29,6 +29,7 @@ export default function EditComplaint() {
     const [isGeneratingDesc, setIsGeneratingDesc] = useState(false);
 
     const handleAutoGenerate = async () => {
+        if (!token) return;
         if (!form.name || !form.category || !form.location) {
             Alert.alert('Missing Info', 'Please fill Item Name, Category, and Location first.');
             return;
@@ -37,7 +38,7 @@ export default function EditComplaint() {
         try {
             const res = await fetch(`${API_URL}/ai/generate-description`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
                 body: JSON.stringify({
                     name: form.name,
                     category: form.category,
@@ -164,7 +165,10 @@ export default function EditComplaint() {
         try {
             const aiRes = await fetch(`${API_URL}/ai/validate-complaint`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                },
                 body: JSON.stringify({
                     name: form.name,
                     category: form.category,

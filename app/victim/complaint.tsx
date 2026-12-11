@@ -1,4 +1,5 @@
 import { useRouter } from 'expo-router';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useState, useEffect } from 'react';
 import * as Location from 'expo-location';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View, TouchableOpacity, ActivityIndicator } from 'react-native';
@@ -66,10 +67,53 @@ export default function FileComplaint() {
                 .then(async r => { if (!r.ok) throw new Error(); const t = await r.text(); return JSON.parse(t); })
                 .then(d => setOrgs(Array.isArray(d) ? d : []))
                 .catch(() => {});
+
+            AsyncStorage.getItem('pendingVictimComplaintDraft').then((raw) => {
+                if (!raw) return;
+                try {
+                    const draft = JSON.parse(raw);
+                    if (draft?.form) setForm(draft.form);
+                    if (draft?.date) setDate(new Date(draft.date));
+                    if (typeof draft?.lostTime === 'string') setLostTime(draft.lostTime);
+                    if (draft?.locationCoords) setLocationCoords(draft.locationCoords);
+                    if (draft?.notificationType) setNotificationType(draft.notificationType);
+                    if (draft?.notifyRadius) setNotifyRadius(draft.notifyRadius);
+                    if (typeof draft?.contactInfo === 'string') setContactInfo(draft.contactInfo);
+                    if (typeof draft?.exposePhoneNumber === 'boolean') setExposePhoneNumber(draft.exposePhoneNumber);
+                    if (draft?.selectedCommunity) setSelectedCommunity(draft.selectedCommunity);
+                    if (draft?.selectedOrg) setSelectedOrg(draft.selectedOrg);
+                    if (typeof draft?.cashPrize === 'string') setCashPrize(draft.cashPrize);
+                    AsyncStorage.removeItem('pendingVictimComplaintDraft').catch(() => {});
+                } catch {}
+            }).catch(() => {});
         }
     }, [token]);
 
+    const saveComplaintDraftForLogin = async (hintMsg: string) => {
+        await AsyncStorage.setItem('pendingVictimComplaintDraft', JSON.stringify({
+            form,
+            date: date.toISOString(),
+            lostTime,
+            locationCoords,
+            notificationType,
+            notifyRadius,
+            contactInfo,
+            exposePhoneNumber,
+            selectedCommunity,
+            selectedOrg,
+            cashPrize,
+        })).catch(() => {});
+        router.push({
+            pathname: '/auth/login',
+            params: { redirect: '/victim/complaint', hint: hintMsg },
+        } as never);
+    };
+
     const handleAutoGenerate = async () => {
+        if (!token || !user) {
+            await saveComplaintDraftForLogin('Sign in to use AI auto-generated descriptions.');
+            return;
+        }
         if (!form.name || !form.category || !form.location) {
             showAlert('Missing Information', 'Please fill Item Name, Category, and Location first.');
             return;
@@ -78,7 +122,10 @@ export default function FileComplaint() {
         try {
             const res = await fetch(`${API_URL}/ai/generate-description`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${token}`,
+                },
                 body: JSON.stringify({
                     name: form.name, category: form.category,
                     location: form.location, date: date.toISOString().split('T')[0],
@@ -109,13 +156,22 @@ export default function FileComplaint() {
             return;
         }
 
+        // Skip AI verification when logged out: require login first, then return to this exact page so user clicks submit again for AI check
+        if (!token || !user) {
+            await saveComplaintDraftForLogin('Sign in to verify with AI and file your lost-item complaint.');
+            return;
+        }
+
         // --- AI Validation ---
         setAiLoading(true);
         setAiFeedback(null);
         try {
             const aiRes = await fetch(`${API_URL}/ai/validate-complaint`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${token}`,
+                },
                 body: JSON.stringify({
                     name: form.name,
                     category: form.category,

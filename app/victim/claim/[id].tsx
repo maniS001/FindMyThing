@@ -112,7 +112,10 @@ export default function ClaimItem() {
                 }));
                 const res = await fetch(`${API_URL}/ai/validate-answers`, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: {
+                        'Content-Type': 'application/json',
+                        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                    },
                     body: JSON.stringify({ 
                         questions: payload,
                         founderReportData: { name: item.name, description: item.description }
@@ -156,7 +159,10 @@ export default function ClaimItem() {
 
             const res = await fetch(`${API_URL}/ai/validate-answers`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                },
                 body: JSON.stringify({ 
                     questions: payload,
                     founderReportData: { name: item.name, description: item.description }

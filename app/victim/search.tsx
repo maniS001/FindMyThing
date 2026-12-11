@@ -68,7 +68,7 @@ export default function SearchLostItem() {
                 .then(d => setOrgs(Array.isArray(d) ? d : []))
                 .catch(() => {});
 
-            // Resume pending auto-complaint draft after returning from Login
+            // Restore filled search/complaint draft after returning from Login so user can review and tap Find Item cleanly
             AsyncStorage.getItem('pendingSearchFormDraft').then((raw) => {
                 if (!raw) return;
                 try {
@@ -83,15 +83,37 @@ export default function SearchLostItem() {
                     if (draft?.selectedCommunity) setSelectedCommunity(draft.selectedCommunity);
                     if (draft?.selectedOrg) setSelectedOrg(draft.selectedOrg);
                     AsyncStorage.removeItem('pendingSearchFormDraft').catch(() => {});
-                    if (draft?.autoOpenAd) {
-                        setTimeout(() => setAdModalVisible(true), 250);
-                    }
                 } catch {}
             }).catch(() => {});
         }
     }, [token]);
 
+    const saveSearchDraftForLogin = async (hintMsg: string) => {
+        await AsyncStorage.setItem('pendingSearchFormDraft', JSON.stringify({
+            form,
+            locationCoords,
+            date: date.toISOString(),
+            lostTime,
+            cashPrize,
+            notificationType,
+            notifyRadius,
+            selectedCommunity,
+            selectedOrg,
+        })).catch(() => {});
+        router.push({
+            pathname: '/auth/login',
+            params: {
+                redirect: '/victim/search',
+                hint: hintMsg,
+            },
+        } as never);
+    };
+
     const handleAutoGenerate = async () => {
+        if (!token || !user) {
+            await saveSearchDraftForLogin('Sign in to use AI auto-generated descriptions.');
+            return;
+        }
         if (!form.name || !form.category || !form.location) {
             Alert.alert('Missing Info', 'Please fill Item Name, Category, and Location first.');
             return;
@@ -100,7 +122,10 @@ export default function SearchLostItem() {
         try {
             const res = await fetch(`${API_URL}/ai/generate-description`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${token}`,
+                },
                 body: JSON.stringify({
                     name: form.name,
                     category: form.category,
@@ -137,40 +162,49 @@ export default function SearchLostItem() {
             return;
         }
 
-        // --- AI Validation ---
-        setAiLoading(true);
-        setAiFeedback(null);
-        try {
-            const aiRes = await fetch(`${API_URL}/ai/validate-complaint`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    name: form.name.trim(),
-                    category: form.category,
-                    description: form.description.trim(),
-                    location: form.location.trim(),
-                    date: date.toISOString().split('T')[0]
-                }),
-            });
-            const aiData = await aiRes.json();
-            if (!aiData.valid) {
-                // Filter out any date-related issues the AI might sneak in
-                const filteredIssues = (aiData.issues || []).filter(
-                    (i: string) => !/(date|future|past|time|when)/i.test(i)
-                );
-                if (filteredIssues.length > 0) {
-                    setAiFeedback({
-                        issues: filteredIssues,
-                        suggestions: aiData.suggestions || []
-                    });
-                    setAiLoading(false);
-                    return;
+        // Non-signed-in users: skip AI features completely; ask to log in before AI verification & complaint filing
+        if (token && user) {
+            setAiLoading(true);
+            setAiFeedback(null);
+            try {
+                const aiRes = await fetch(`${API_URL}/ai/validate-complaint`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Authorization: `Bearer ${token}`,
+                    },
+                    body: JSON.stringify({
+                        name: form.name.trim(),
+                        category: form.category,
+                        description: form.description.trim(),
+                        location: form.location.trim(),
+                        date: date.toISOString().split('T')[0]
+                    }),
+                });
+                const aiData = await aiRes.json();
+                if (!aiData.valid) {
+                    // Filter out any date-related issues the AI might sneak in
+                    const filteredIssues = (aiData.issues || []).filter(
+                        (i: string) => !/(date|future|past|time|when)/i.test(i)
+                    );
+                    if (filteredIssues.length > 0) {
+                        setAiFeedback({
+                            issues: filteredIssues,
+                            suggestions: aiData.suggestions || []
+                        });
+                        setAiLoading(false);
+                        return;
+                    }
                 }
+            } catch {
+                // AI unavailable — allow search
             }
-        } catch {
-            // AI unavailable — allow search
+        } else {
+            setAiLoading(true);
+            setAiFeedback(null);
         }
-        // Search found items directly before navigating so we skip the results page cleanly when 0 items match
+
+        // Search found items (uses local matching for guests, Gemini + local for authenticated users)
         try {
             const items = await aiSearchItems({
                 name: form.name.trim(),
@@ -182,25 +216,7 @@ export default function SearchLostItem() {
             if (items.length === 0) {
                 setAiLoading(false);
                 if (!token || !user) {
-                    await AsyncStorage.setItem('pendingSearchFormDraft', JSON.stringify({
-                        form,
-                        locationCoords,
-                        date: date.toISOString(),
-                        lostTime,
-                        cashPrize,
-                        notificationType,
-                        notifyRadius,
-                        selectedCommunity,
-                        selectedOrg,
-                        autoOpenAd: true,
-                    })).catch(() => {});
-                    router.push({
-                        pathname: '/auth/login',
-                        params: {
-                            redirect: '/victim/search',
-                            hint: 'No matching items found. Login to file your lost-item complaint.',
-                        },
-                    } as never);
+                    await saveSearchDraftForLogin('Sign in to verify with AI and file your lost-item complaint.');
                     return;
                 }
                 setAdModalVisible(true);

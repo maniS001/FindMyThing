@@ -7,6 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Button from '../../components/Button';
 import Card from '../../components/Card';
 import ComplaintAdModal from '../../components/ComplaintAdModal';
+import { API_URL } from '../../constants/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { addComplaint, Item, aiSearchItems } from '../../store';
@@ -51,10 +52,6 @@ export default function SearchResults() {
                 const parsed = JSON.parse(raw);
                 setRestoredDraft(parsed);
                 AsyncStorage.removeItem('pendingResultsDraft').catch(() => {});
-                if (parsed?.autoFile) {
-                    pendingAutoRef.current = Boolean(parsed.isAuto);
-                    setTimeout(() => setAdModalVisible(true), 250);
-                }
             } catch {}
         }).catch(() => {});
     }, [token, user]);
@@ -138,17 +135,51 @@ export default function SearchResults() {
             await AsyncStorage.setItem('pendingResultsDraft', JSON.stringify({
                 ...effectiveParams,
                 isAuto,
-                autoFile: true,
             })).catch(() => {});
             router.push({
                 pathname: '/auth/login',
                 params: {
                     redirect: '/victim/results',
-                    hint: 'Sign in to file your lost-item complaint.',
+                    hint: 'Sign in to verify with AI and file your lost-item complaint.',
                 },
             } as never);
             return;
         }
+
+        // Run AI complaint validation only when authenticated
+        setFiling(true);
+        try {
+            const aiRes = await fetch(`${API_URL}/ai/validate-complaint`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify({
+                    name: effectiveParams.name.trim(),
+                    category: effectiveParams.category || '',
+                    description: effectiveParams.description?.trim() || '',
+                    location: effectiveParams.location.trim(),
+                    date: (effectiveParams.date || new Date().toISOString()).split('T')[0],
+                }),
+            });
+            const aiData = await aiRes.json();
+            if (!aiData.valid) {
+                const filteredIssues = (aiData.issues || []).filter(
+                    (i: string) => !/(date|future|past|time|when)/i.test(i)
+                );
+                if (filteredIssues.length > 0) {
+                    setFiling(false);
+                    Alert.alert('Please Review Complaint Details', filteredIssues.join('\n'));
+                    return;
+                }
+            }
+        } catch {
+            // AI unavailable — allow submission
+        } finally {
+            setFiling(false);
+        }
+
         pendingAutoRef.current = isAuto;
         setAdModalVisible(true);
     }, [effectiveParams, router, token, user]);
@@ -164,17 +195,17 @@ export default function SearchResults() {
             }
         }
         const fetchResults = async () => {
-            if (params.name) {
+            if (effectiveParams.name) {
                 setLoading(true);
                 try {
                     const items = await aiSearchItems({
-                        name: params.name.trim(),
-                        category: params.category,
-                        location: params.location?.trim(),
-                        description: params.description?.trim(),
+                        name: effectiveParams.name.trim(),
+                        category: effectiveParams.category,
+                        location: effectiveParams.location?.trim(),
+                        description: effectiveParams.description?.trim(),
                     });
                     setResults(items);
-                    if (items.length === 0 && params.location) {
+                    if (items.length === 0 && effectiveParams.location && token && user) {
                         pendingAutoRef.current = true;
                         setAdModalVisible(true);
                     }
@@ -184,7 +215,7 @@ export default function SearchResults() {
             }
         };
         fetchResults();
-    }, [params.name, params.category, params.location, params.description, params.searchCacheKey]);
+    }, [effectiveParams.name, effectiveParams.category, effectiveParams.location, effectiveParams.description, params.searchCacheKey, token, user]);
 
     const renderItem = ({ item }: { item: Item }) => {
         let imageUris: string[] = [];

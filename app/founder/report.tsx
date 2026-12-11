@@ -106,13 +106,30 @@ export default function ReportFoundItem() {
         setForm({ ...form, questions: newQuestions });
     };
 
-    // AI validate description when user finishes typing
+    const saveFounderDraftForLogin = async (hintMsg: string) => {
+        await AsyncStorage.setItem('pendingFounderReportDraft', JSON.stringify({
+            form,
+            date: date.toISOString(),
+            locationCoords,
+            notificationType,
+            notifyRadius,
+            targetCommunityId,
+            targetOrganizationId,
+        })).catch(() => {});
+        router.push({
+            pathname: '/auth/login',
+            params: { redirect: '/founder/report', hint: hintMsg },
+        } as never);
+    };
+
+    // AI validate description when user finishes typing (authenticated only)
     const handleDescriptionBlur = async () => {
+        if (!token || !user) return;
         if (!form.description.trim() || form.description.trim().length < 10) return;
         try {
             const res = await fetch(`${API_URL}/ai/validate-founder-report`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
                 body: JSON.stringify({ ...form, date: date.toISOString().split('T')[0] }),
             });
             const data = await res.json();
@@ -127,6 +144,10 @@ export default function ReportFoundItem() {
     };
 
     const handleAutoGenerate = async () => {
+        if (!token || !user) {
+            await saveFounderDraftForLogin('Sign in to use AI description generator.');
+            return;
+        }
         if (!form.name || !form.category || !form.location) {
             showAlert('Missing Information', 'Please fill Item Name, Category, and Location first.');
             return;
@@ -136,7 +157,7 @@ export default function ReportFoundItem() {
         try {
             const res = await fetch(`${API_URL}/ai/generate-description`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
                 body: JSON.stringify({ 
                     name: form.name, category: form.category, 
                     location: form.location, date: date.toISOString().split('T')[0],
@@ -155,6 +176,10 @@ export default function ReportFoundItem() {
     };
 
     const handleSuggestQuestions = async () => {
+        if (!token || !user) {
+            await saveFounderDraftForLogin('Sign in to use AI question suggestions.');
+            return;
+        }
         if (!form.name.trim()) {
             showAlert('Missing Item Name', 'Please enter the Item Name first so AI can suggest strong verification questions.');
             return;
@@ -163,7 +188,7 @@ export default function ReportFoundItem() {
         try {
             const res = await fetch(`${API_URL}/ai/suggest-questions`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
                 body: JSON.stringify({
                     name: form.name,
                     category: form.category,
@@ -228,7 +253,7 @@ export default function ReportFoundItem() {
         try {
             const res = await fetch(`${API_URL}/ai/validate-founder-report`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
                 body: JSON.stringify({ ...form, date: date.toISOString().split('T')[0] }),
             });
             const data = await res.json();
@@ -247,7 +272,7 @@ export default function ReportFoundItem() {
         try {
             const matchRes = await fetch(`${API_URL}/items/preview-matches`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
                 body: JSON.stringify({
                     name: form.name,
                     category: form.category,

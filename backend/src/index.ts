@@ -1367,7 +1367,7 @@ async function callGemini(prompt: string, jsonMode = true): Promise<string> {
     throw lastErr;
 }
 
-app.post('/api/ai/validate-complaint', async (req, res) => {
+app.post('/api/ai/validate-complaint', authenticateToken, async (req, res) => {
     const { name, category, description, location, date } = req.body;
     const prompt = `You are a lost item complaint validator for a mobile app.
 Validate the following fields and return JSON only.
@@ -1407,7 +1407,7 @@ Respond ONLY with this JSON:
 });
 
 // 1b. Validate founder report form fields
-app.post('/api/ai/validate-founder-report', async (req, res) => {
+app.post('/api/ai/validate-founder-report', authenticateToken, async (req, res) => {
     const { name, category, location, date, description, questions } = req.body;
     const qList = (questions || []).map((q: any, i: number) => `Q${i+1}: ${q.question} (Answer: ${q.answer})`).join('\n');
     const prompt = `You are a lost & found claim validator.
@@ -1452,7 +1452,7 @@ Respond ONLY with JSON:
 });
 
 // 2. Validate founder description (detect hidden phone numbers/contacts)
-app.post('/api/ai/validate-description', async (req, res) => {
+app.post('/api/ai/validate-description', authenticateToken, async (req, res) => {
     const { description } = req.body;
     const prompt = `You are a content moderator for a lost & found app.
 Check if the following description contains any contact information that should not be there.
@@ -1484,7 +1484,7 @@ Respond ONLY with this JSON (no markdown, no explanation):
 });
 
 // 2b. Auto-generate description
-app.post('/api/ai/generate-description', async (req, res) => {
+app.post('/api/ai/generate-description', authenticateToken, async (req, res) => {
     const { name, category, location, date, role } = req.body;
     const isVictim = role !== 'founder';
     const action = isVictim ? 'lost' : 'found';
@@ -1531,7 +1531,7 @@ Respond ONLY with this JSON (no markdown, no extra text):
 });
 
 // 2c. Suggest strong anti-scam security questions for founder reports
-app.post('/api/ai/suggest-questions', async (req, res) => {
+app.post('/api/ai/suggest-questions', authenticateToken, async (req, res) => {
     const { name, category, description } = req.body || {};
     if (!name || typeof name !== 'string') {
         return res.status(400).json({ error: 'Item name is required' });
@@ -1576,7 +1576,7 @@ Respond ONLY with JSON:
         ],
     });
 });
-app.post('/api/ai/validate-answers', async (req, res) => {
+app.post('/api/ai/validate-answers', authenticateToken, async (req, res) => {
     const { questions, founderReportData } = req.body;
     if (!questions || !Array.isArray(questions) || questions.length === 0) {
         return res.status(400).json({ error: 'questions array required' });
@@ -1741,6 +1741,22 @@ app.post('/api/ai/support-assistant', async (req, res) => {
         const { message, history } = req.body;
         if (!message || typeof message !== 'string') {
             return res.status(400).json({ error: 'Message is required' });
+        }
+
+        // Skip Gemini AI calls for unauthenticated/logged-out users to prevent bot cost abuse
+        let isAuthenticated = false;
+        const authHeader = req.headers['authorization'];
+        if (authHeader) {
+            const token = authHeader.split(' ')[1];
+            if (token) {
+                try {
+                    const decoded = jwt.verify(token, JWT_SECRET) as any;
+                    if (decoded?.id) isAuthenticated = true;
+                } catch {}
+            }
+        }
+        if (!isAuthenticated) {
+            return res.json({ reply: getFallbackSupportResponse(message) });
         }
 
         const prompt = `You are "FindBot", the official AI Support & Safety Assistant for the "FindMyThing" app.
@@ -3442,7 +3458,7 @@ Include only matches with score >= 60. If none match, return { "matches": [] }.`
 }
 
 // Preview matches without creating an item
-app.post('/api/items/preview-matches', async (req, res) => {
+app.post('/api/items/preview-matches', authenticateToken, async (req, res) => {
     try {
         const { name, category, location, date, description } = req.body;
         const matches = await findMatchingComplaints(
@@ -3857,7 +3873,8 @@ app.post('/api/items/ai-search', async (req, res) => {
         // Send top candidates (mix of best local matches + recent items for semantic synonyms)
         const candidatePool = scoredLocal.slice(0, 30).map(s => s.item);
 
-        if (process.env.GEMINI_API_KEY) {
+        // Only run paid Gemini AI search for authenticated users; guests get free local fuzzy matching
+        if (currentUser && process.env.GEMINI_API_KEY) {
             try {
                 const compactCandidates = candidatePool.map(i => ({
                     id: i.id,
