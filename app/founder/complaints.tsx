@@ -282,7 +282,9 @@ export default function ViewComplaints() {
                     </Text>
 
                     <View style={[styles.footer, { borderTopColor: colors.border }]}>
-                        {item.exposePhoneNumber && item.contactInfo ? (
+                        {!token ? (
+                            <Text style={[styles.contact, { color: colors.primary }]}>🔐 Login to see message & call options</Text>
+                        ) : item.exposePhoneNumber && item.contactInfo ? (
                             <Text style={[styles.contact, { color: '#10B981' }]}>📞 Direct Call: {item.contactInfo}</Text>
                         ) : (
                             <Text style={[styles.contact, { color: colors.textSecondary }]}>🔒 In-App Call & Chat Only</Text>

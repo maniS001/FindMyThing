@@ -119,6 +119,7 @@ model Complaint {
   userId      String?
   user        User?      @relation(fields: [userId], references: [id])
   conversations Conversation[]
+  callRequests  CallRequest[]
 }
 
 model Notification {
@@ -168,13 +169,20 @@ model Message {
 }
 
 model CallRequest {
-  id              String       @id @default(uuid())
-  status          String       @default("PENDING") // PENDING, ACCEPTED, REJECTED, ENDED
-  sdp             String?      // Stored WebRTC offer SDP so answering from closed/backgrounded notification connects cleanly
-  iceCandidates   String?      // JSON array of buffered caller ICE candidates
-  hiddenByUserIds String[]     @default([]) // Per-user deleted call history entries
-  createdAt       DateTime     @default(now())
-  endedAt        DateTime?
+  id                String       @id @default(uuid())
+  status            String       @default("PENDING") // PENDING, ACCEPTED, REJECTED, ENDED, MISSED
+  sdp               String?      // Stored WebRTC offer SDP so answering from closed/backgrounded notification connects cleanly
+  iceCandidates     String?      // JSON array of buffered caller ICE candidates
+  hiddenByUserIds   String[]     @default([]) // Per-user deleted call history entries
+  complaintId       String?
+  complaint         Complaint?   @relation(fields: [complaintId], references: [id])
+  linkedItemId      String?      // Auto-created/linked Item from founder call so founder can track item status
+  founderFeedback   String?      // 'ITEM_OWNER_FOUND' | 'NOT_AN_OWNER'
+  founderFeedbackAt DateTime?
+  victimReaction    String?      // 'CONFIRMED_HELPFUL' | 'NOT_MY_ITEM' | 'SUSPICIOUS'
+  victimReactionAt  DateTime?
+  createdAt         DateTime     @default(now())
+  endedAt           DateTime?
 
   conversationId String
   conversation   Conversation @relation(fields: [conversationId], references: [id])

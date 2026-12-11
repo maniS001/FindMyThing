@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { Modal, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { API_URL } from '../constants/api';
+import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 
 interface MenuItem {
@@ -17,24 +18,32 @@ export default function Header({ forceShow = false }: { forceShow?: boolean } = 
     const router = useRouter();
     const pathname = usePathname();
     const { colors } = useTheme();
+    const { token, user } = useAuth();
     const [menuVisible, setMenuVisible] = useState(false);
     const [unreadCount, setUnreadCount] = useState(0);
 
-    // Fetch unread count on mount and when pathname changes
+    // Fetch unread count on mount and when pathname/auth changes
     useEffect(() => {
+        if (!token) {
+            setUnreadCount(0);
+            return;
+        }
         fetchUnreadCount();
         // Poll every 30 seconds for updates
         const interval = setInterval(fetchUnreadCount, 30000);
         return () => clearInterval(interval);
-    }, [pathname]);
+    }, [pathname, token]);
 
     const fetchUnreadCount = async () => {
         try {
-            const token = await AsyncStorage.getItem('token');
-            if (!token) return;
+            const activeToken = token || (await AsyncStorage.getItem('token'));
+            if (!activeToken) {
+                setUnreadCount(0);
+                return;
+            }
 
             const response = await fetch(`${API_URL}/notifications/unread-count`, {
-                headers: { 'Authorization': `Bearer ${token}` },
+                headers: { 'Authorization': `Bearer ${activeToken}` },
             });
 
             if (response.ok) {
@@ -46,8 +55,22 @@ export default function Header({ forceShow = false }: { forceShow?: boolean } = 
         }
     };
 
+    const isLoggedIn = Boolean(token && user);
+
+    const handleAccountPress = () => {
+        if (!isLoggedIn) {
+            router.push('/auth/login' as never);
+            return;
+        }
+        if (pathname !== '/account') {
+            router.push('/account' as never);
+        }
+    };
+
+    const authRequiredRoutes = ['/account', '/chat', '/calls', '/account/communities', '/account/organizations'];
+
     const menuItems: MenuItem[] = [
-        { icon: <User size={20} color={colors.text} />, label: 'Account Details', route: '/account' },
+        { icon: <User size={20} color={colors.text} />, label: isLoggedIn ? 'Account Details' : 'Login / Account', route: '/account' },
         { icon: <Settings size={20} color={colors.text} />, label: 'Settings', route: '/settings' },
         { icon: <MessageCircle size={20} color={colors.text} />, label: 'Messages', route: '/chat' },
         { icon: <Phone size={20} color={colors.text} />, label: 'Call History', route: '/calls' },
@@ -91,6 +114,10 @@ export default function Header({ forceShow = false }: { forceShow?: boolean } = 
 
     const handleMenuItemPress = (route: string) => {
         setMenuVisible(false);
+        if (!isLoggedIn && authRequiredRoutes.includes(route)) {
+            router.push({ pathname: '/auth/login', params: { redirect: route === '/account' ? '/' : route } } as never);
+            return;
+        }
         if (pathname !== route) {
             router.push(route as never);
         }
@@ -113,9 +140,7 @@ export default function Header({ forceShow = false }: { forceShow?: boolean } = 
                 <View style={styles.leftSection}>
                     {pathname === '/' && (
                         <TouchableOpacity
-                            onPress={() => {
-                                router.push('/account' as never);
-                            }}
+                            onPress={handleAccountPress}
                             style={[styles.iconButton, { backgroundColor: 'rgba(255, 255, 255, 0.2)' }]}
                             activeOpacity={0.7}
                         >
@@ -155,11 +180,7 @@ export default function Header({ forceShow = false }: { forceShow?: boolean } = 
                     {/* User Icon (on right for non-home pages) */}
                     {pathname !== '/' && (
                         <TouchableOpacity
-                            onPress={() => {
-                                if (pathname !== '/account') {
-                                    router.push('/account' as never);
-                                }
-                            }}
+                            onPress={handleAccountPress}
                             style={[styles.iconButton, { backgroundColor: 'rgba(255, 255, 255, 0.2)' }]}
                             activeOpacity={0.7}
                         >
@@ -170,6 +191,10 @@ export default function Header({ forceShow = false }: { forceShow?: boolean } = 
                     {/* Notification Button */}
                     <TouchableOpacity
                         onPress={() => {
+                            if (!isLoggedIn) {
+                                router.push({ pathname: '/auth/login', params: { redirect: '/notifications', hint: 'Sign in to view your notifications' } } as never);
+                                return;
+                            }
                             if (pathname !== '/notifications') {
                                 router.push('/notifications' as never);
                                 setUnreadCount(0); // Reset count when navigating to notifications

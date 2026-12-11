@@ -131,7 +131,17 @@ export default function ComplaintDetail() {
                 body: JSON.stringify({ recipientId: complaint.userId, complaintId: complaint.id })
             });
             const conv = await res.json();
-            (router as any).push({ pathname: '/call/[conversationId]', params: { conversationId: conv.id, otherName: (complaint as any).user?.name || 'User', isInitiator: 'true' } });
+            (router as any).push({
+                pathname: '/call/[conversationId]',
+                params: {
+                    conversationId: conv.id,
+                    otherName: (complaint as any).user?.name || 'User',
+                    isInitiator: 'true',
+                    complaintId: complaint.id,
+                    complaintName: complaint.name,
+                    callRole: 'FOUNDER_TO_VICTIM',
+                },
+            });
         } catch { showAlert('Error', 'Failed to start call'); }
     };
 
@@ -269,7 +279,31 @@ export default function ComplaintDetail() {
                         {/* Message & Direct Call (if victim exposed phone) or In-App Call */}
                         {complaint.userId && complaint.userId !== user?.id && (
                             <View style={{ marginTop: 8, gap: 10 }}>
-                                {complaint.exposePhoneNumber && complaint.contactInfo ? (
+                                {!token || !user ? (
+                                    <View style={[styles.infoRow, { flexDirection: 'column', alignItems: 'flex-start', gap: 10, backgroundColor: colors.primary + '10', padding: 14, borderRadius: 12, borderWidth: 1, borderColor: colors.primary + '35' }]}>
+                                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                                            <Lock size={16} color={colors.primary} />
+                                            <Text style={{ color: colors.text, fontWeight: '700', fontSize: 14 }}>
+                                                Login Required to Contact Owner
+                                            </Text>
+                                        </View>
+                                        <Text style={{ color: colors.textSecondary, fontSize: 13 }}>
+                                            Please sign in to view message and call options for this lost item.
+                                        </Text>
+                                        <TouchableOpacity
+                                            style={[styles.actionBtn, { backgroundColor: colors.primary, width: '100%' }]}
+                                            onPress={() => router.push({
+                                                pathname: '/auth/login',
+                                                params: {
+                                                    redirect: `/founder/complaint-detail?id=${complaint.id}`,
+                                                    hint: 'Sign in to message or call the lost item owner.',
+                                                },
+                                            } as never)}
+                                        >
+                                            <Text style={styles.actionBtnText}>Login to Message or Call</Text>
+                                        </TouchableOpacity>
+                                    </View>
+                                ) : complaint.exposePhoneNumber && complaint.contactInfo ? (
                                     <>
                                         <View style={[styles.infoRow, { marginBottom: 4, backgroundColor: '#10B98115', padding: 12, borderRadius: 10, borderWidth: 1, borderColor: '#10B98140' }]}>
                                             <PhoneCall size={18} color="#10B981" />

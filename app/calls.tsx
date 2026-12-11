@@ -12,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import {
     BellOff,
+    CheckCircle2,
     MessageCircle,
     Phone,
     PhoneIncoming,
@@ -23,6 +24,7 @@ import {
 } from 'lucide-react-native';
 import AppTextInput from '../components/AppTextInput';
 import ConfirmModal from '../components/ConfirmModal';
+import PostCallFeedbackModal from '../components/PostCallFeedbackModal';
 import UserProfileModal from '../components/UserProfileModal';
 import { API_URL } from '../constants/api';
 import { useAuth } from '../contexts/AuthContext';
@@ -43,6 +45,19 @@ interface CallHistoryItem {
     createdAt: string;
     endedAt?: string | null;
     durationSeconds?: number;
+    complaintId?: string;
+    complaintName?: string;
+    complaintStatus?: string;
+    linkedItemId?: string;
+    founderFeedback?: string;
+    victimReaction?: string;
+    callRole?: string;
+    founderStats?: {
+        totalCalls: number;
+        helpfulCount: number;
+        notMatchCount: number;
+        suspiciousCount: number;
+    };
 }
 
 function formatDuration(secs: number): string {
@@ -68,6 +83,8 @@ export default function CallHistoryScreen() {
     const [deleteTarget, setDeleteTarget] = useState<CallHistoryItem | 'ALL' | null>(null);
     const [deleting, setDeleting] = useState(false);
     const [profileTarget, setProfileTarget] = useState<CallHistoryItem | null>(null);
+    const [feedbackTarget, setFeedbackTarget] = useState<CallHistoryItem | null>(null);
+    const [feedbackSaving, setFeedbackSaving] = useState(false);
     const navLockRef = useRef(false);
 
     const filteredCalls = useMemo(() => {
@@ -224,6 +241,39 @@ export default function CallHistoryScreen() {
                     <Text style={[styles.timeText, { color: colors.textSecondary }]}>
                         {formatCallTime(item.createdAt)}
                     </Text>
+                    {!!item.complaintName && (
+                        <Text style={[styles.itemTagText, { color: colors.primary }]} numberOfLines={1}>
+                            Item: {item.complaintName}
+                        </Text>
+                    )}
+                    {!!item.founderFeedback && (
+                        <Text style={[styles.feedbackTagText, { color: item.founderFeedback === 'ITEM_OWNER_FOUND' ? '#10B981' : '#EF4444' }]}>
+                            Founder: {item.founderFeedback === 'ITEM_OWNER_FOUND' ? 'Item Owner Found' : 'Not an Owner'}
+                        </Text>
+                    )}
+                    {!!item.victimReaction && (
+                        <Text style={[styles.feedbackTagText, { color: item.victimReaction === 'CONFIRMED_HELPFUL' ? '#10B981' : item.victimReaction === 'SUSPICIOUS' ? '#EF4444' : '#F59E0B' }]}>
+                            Owner: {item.victimReaction === 'CONFIRMED_HELPFUL' ? 'Confirmed Helpful' : item.victimReaction === 'NOT_MY_ITEM' ? 'Wrong Item / Not Mine' : 'Flagged Suspicious'}
+                        </Text>
+                    )}
+                    {item.founderStats && item.direction === 'incoming' && item.founderStats.totalCalls > 0 && (
+                        <Text style={[styles.timeText, { color: colors.textSecondary }]}>
+                            Founder track: {item.founderStats.helpfulCount} helpful • {item.founderStats.suspiciousCount} flagged
+                        </Text>
+                    )}
+                    {item.callRole === 'FOUNDER_TO_VICTIM' && item.complaintId && (
+                        <TouchableOpacity
+                            style={[styles.rateCallPill, { borderColor: colors.primary + '55', backgroundColor: colors.primary + '12' }]}
+                            onPress={() => setFeedbackTarget(item)}
+                        >
+                            <CheckCircle2 size={13} color={colors.primary} />
+                            <Text style={{ color: colors.primary, fontSize: 11, fontWeight: '700' }}>
+                                {item.direction === 'outgoing'
+                                    ? (item.founderFeedback ? 'Update Outcome' : 'Mark Owner Found / Not')
+                                    : (item.victimReaction ? 'Update Reaction' : 'Rate Founder Call')}
+                            </Text>
+                        </TouchableOpacity>
+                    )}
                 </View>
 
                 <View style={styles.actionGroup}>
@@ -281,7 +331,21 @@ export default function CallHistoryScreen() {
                 </View>
             </View>
 
-            {loading ? (
+            {!token ? (
+                <View style={styles.emptyContainer}>
+                    <Phone size={48} color={colors.primary} />
+                    <Text style={[styles.emptyTitle, { color: colors.text }]}>Login to View Call History</Text>
+                    <Text style={[styles.emptyDesc, { color: colors.textSecondary }]}>
+                        Sign in to see your incoming, outgoing, and missed in-app voice calls.
+                    </Text>
+                    <TouchableOpacity
+                        style={[styles.loginGateBtn, { backgroundColor: colors.primary }]}
+                        onPress={() => router.push({ pathname: '/auth/login', params: { redirect: '/calls' } } as never)}
+                    >
+                        <Text style={styles.loginGateBtnText}>Login to Continue</Text>
+                    </TouchableOpacity>
+                </View>
+            ) : loading ? (
                 <View style={styles.center}>
                     <ActivityIndicator size="large" color={colors.primary} />
                 </View>
@@ -355,6 +419,46 @@ export default function CallHistoryScreen() {
                     ));
                 }}
             />
+
+            <PostCallFeedbackModal
+                visible={!!feedbackTarget}
+                mode={feedbackTarget?.direction === 'outgoing' ? 'FOUNDER_TO_VICTIM' : 'VICTIM_ON_FOUNDER'}
+                otherName={feedbackTarget?.otherName}
+                complaintName={feedbackTarget?.complaintName}
+                loading={feedbackSaving}
+                onClose={() => { if (!feedbackSaving) setFeedbackTarget(null); }}
+                onSelectFeedback={async (choice) => {
+                    if (!feedbackTarget || !token) return;
+                    setFeedbackSaving(true);
+                    try {
+                        const isFounderSide = feedbackTarget.direction === 'outgoing';
+                        const res = await fetch(`${API_URL}/calls/${feedbackTarget.id}/feedback`, {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                Authorization: `Bearer ${token}`,
+                            },
+                            body: JSON.stringify(
+                                isFounderSide
+                                    ? { founderFeedback: choice }
+                                    : { victimReaction: choice }
+                            ),
+                        });
+                        if (res.ok) {
+                            setCalls(prev => prev.map(c => c.id === feedbackTarget.id
+                                ? {
+                                    ...c,
+                                    ...(isFounderSide ? { founderFeedback: choice } : { victimReaction: choice }),
+                                }
+                                : c));
+                        }
+                    } catch {
+                    } finally {
+                        setFeedbackSaving(false);
+                        setFeedbackTarget(null);
+                    }
+                }}
+            />
         </SafeAreaView>
     );
 }
@@ -423,4 +527,24 @@ const styles = StyleSheet.create({
     emptyContainer: { alignItems: 'center', paddingTop: 72, paddingHorizontal: 32, gap: 10 },
     emptyTitle: { fontSize: 18, fontWeight: '700' },
     emptyDesc: { fontSize: 14, textAlign: 'center', lineHeight: 20 },
+    itemTagText: { fontSize: 12, fontWeight: '600', marginTop: 3 },
+    feedbackTagText: { fontSize: 11, fontWeight: '700', marginTop: 2 },
+    rateCallPill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        alignSelf: 'flex-start',
+        gap: 5,
+        marginTop: 6,
+        paddingHorizontal: 9,
+        paddingVertical: 4,
+        borderRadius: 8,
+        borderWidth: 1,
+    },
+    loginGateBtn: {
+        marginTop: 10,
+        paddingHorizontal: 22,
+        paddingVertical: 12,
+        borderRadius: 12,
+    },
+    loginGateBtnText: { color: '#FFF', fontSize: 15, fontWeight: '700' },
 });

@@ -15,26 +15,22 @@ import { useCall } from '../../contexts/CallContext';
 import chatService, { WSPayload } from '../../services/chatService';
 import webrtcSession from '../../services/webrtcSession';
 import callNotificationBridge, { AudioOutputOption, AudioRouteType } from '../../utils/callNotificationBridge';
+import { fetchIceConfiguration } from '../../utils/iceServers';
 import soundEffects from '../../utils/soundEffects';
-
-const ICE_SERVERS = {
-    iceServers: [
-        { urls: 'stun:stun.l.google.com:19302' },
-        { urls: 'stun:stun1.l.google.com:19302' },
-        { urls: 'stun:stun2.l.google.com:19302' },
-    ]
-};
 
 type CallState = 'connecting' | 'ringing' | 'active' | 'ended' | 'rejected';
 
 export default function CallScreen() {
-    const { conversationId, otherName, isInitiator, incomingSdp, callRequestId, autoAccept } = useLocalSearchParams<{
+    const { conversationId, otherName, isInitiator, incomingSdp, callRequestId, autoAccept, complaintId, complaintName, callRole } = useLocalSearchParams<{
         conversationId: string;
         otherName?: string;
         isInitiator?: string;
         incomingSdp?: string;
         callRequestId?: string;
         autoAccept?: string;
+        complaintId?: string;
+        complaintName?: string;
+        callRole?: string;
     }>();
     const { colors } = useTheme();
     const { activeCall, setActiveCall, updateCall } = useCall();
@@ -45,6 +41,7 @@ export default function CallScreen() {
     const [otherUserId, setOtherUserId] = useState<string | null>(null);
     const [profileModalVisible, setProfileModalVisible] = useState(false);
     const [callState, setCallState] = useState<CallState>(initiator || autoAccept === 'true' ? 'connecting' : 'ringing');
+    const [mediaConnected, setMediaConnected] = useState(false);
     const [muted, setMuted] = useState(false);
     const [audioRoute, setAudioRoute] = useState<'bluetooth' | 'wired' | 'earpiece' | 'speaker'>('earpiece');
     const [audioOutputs, setAudioOutputs] = useState<AudioOutputOption[]>([
@@ -53,12 +50,19 @@ export default function CallScreen() {
     ]);
     const [audioModalVisible, setAudioModalVisible] = useState(false);
     const manualAudioChoiceRef = useRef(false);
+    const audioRouteRef = useRef<'bluetooth' | 'wired' | 'earpiece' | 'speaker'>('earpiece');
+    const mutedRef = useRef(false);
+    audioRouteRef.current = audioRoute;
+    mutedRef.current = muted;
 
     const pcRef = useRef<RTCPeerConnection | null>(null);
     const localStreamRef = useRef<MediaStream | null>(null);
     const isExplicitlyEnded = useRef(false);
     const pendingOfferRef = useRef<any>(null);
     const pendingIceRef = useRef<any[]>([]);
+    const addedRemoteIceKeysRef = useRef<Set<string>>(new Set());
+    const localIceBufferRef = useRef<any[]>([]);
+    const restartingIceRef = useRef(false);
     const activeCallReqIdRef = useRef<string | undefined>(callRequestId);
     const isAcceptingRef = useRef(false);
     const hasAcceptedRef = useRef(false);
@@ -66,6 +70,58 @@ export default function CallScreen() {
     const exitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const callStateRef = useRef<CallState>(callState);
     callStateRef.current = callState;
+
+    const flushRemoteIceCandidates = useCallback(async (pc: any) => {
+        if (!pc?.remoteDescription) return;
+        const wsBuffered = chatService.consumeBufferedIce(conversationId);
+        const queued = [...pendingIceRef.current, ...wsBuffered];
+        pendingIceRef.current = [];
+        for (const cand of queued) {
+            if (!cand) continue;
+            const key = `${cand.candidate || ''}|${cand.sdpMid || ''}|${cand.sdpMLineIndex ?? ''}`;
+            if (addedRemoteIceKeysRef.current.has(key)) continue;
+            addedRemoteIceKeysRef.current.add(key);
+            try {
+                await pc.addIceCandidate(new RTCIceCandidate(cand) as any);
+            } catch {}
+        }
+    }, [conversationId]);
+
+    const fetchRestIceCandidates = useCallback(async (pc: any) => {
+        const reqId = activeCallReqIdRef.current;
+        if (!reqId || !pc?.remoteDescription) return;
+        try {
+            const tok = await AsyncStorage.getItem('token');
+            if (!tok) return;
+            const res = await fetch(`${API_URL}/calls/${reqId}/ice`, {
+                headers: { Authorization: `Bearer ${tok}` },
+            });
+            if (!res.ok) return;
+            const data = await res.json();
+            const list = Array.isArray(data?.iceCandidates) ? data.iceCandidates : [];
+            for (const cand of list) {
+                if (!cand) continue;
+                const key = `${cand.candidate || ''}|${cand.sdpMid || ''}|${cand.sdpMLineIndex ?? ''}`;
+                if (addedRemoteIceKeysRef.current.has(key)) continue;
+                addedRemoteIceKeysRef.current.add(key);
+                try {
+                    await pc.addIceCandidate(new RTCIceCandidate(cand) as any);
+                } catch {}
+            }
+        } catch {}
+    }, []);
+
+    const postCandidateToRest = useCallback(async (reqId: string, cand: any) => {
+        try {
+            const tok = await AsyncStorage.getItem('token');
+            if (!tok) return;
+            await fetch(`${API_URL}/calls/${reqId}/ice`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
+                body: JSON.stringify({ candidate: cand }),
+            });
+        } catch {}
+    }, []);
 
     const navigateOutOfCall = useCallback((delayMs: number) => {
         if (hasNavigatedBackRef.current) return;
@@ -122,13 +178,19 @@ export default function CallScreen() {
                 }
             } catch {}
         }
-        const resolvedRoute = await soundEffects.prepareForVoiceCall('auto');
+        const [resolvedRoute, iceConfig] = await Promise.all([
+            soundEffects.prepareForVoiceCall('auto'),
+            fetchIceConfiguration(),
+        ]);
         if (resolvedRoute === 'bluetooth' || resolvedRoute === 'wired' || resolvedRoute === 'speaker' || resolvedRoute === 'earpiece') {
             setAudioRoute(resolvedRoute);
         }
         refreshAudioOutputs();
-        const pc = new RTCPeerConnection(ICE_SERVERS as any);
+        const pc = new RTCPeerConnection(iceConfig as any);
         pcRef.current = pc;
+        addedRemoteIceKeysRef.current.clear();
+        localIceBufferRef.current = [];
+        restartingIceRef.current = false;
         webrtcSession.setSession(conversationId, { pc, localStream: null, callRequestId: activeCallReqIdRef.current });
 
         try {
@@ -136,7 +198,7 @@ export default function CallScreen() {
             localStreamRef.current = stream;
             webrtcSession.updateLocalStream(conversationId, stream);
             stream.getTracks().forEach((track: any) => {
-                track.enabled = true;
+                track.enabled = !mutedRef.current;
                 pc.addTrack(track, stream);
             });
             // Ensure microphone foreground service starts right after RECORD_AUDIO is granted while still in foreground
@@ -150,12 +212,14 @@ export default function CallScreen() {
         }
 
         (pc as any).ontrack = (e: any) => {
-            const remoteStream = e?.streams?.[0];
-            if (remoteStream) webrtcSession.updateRemoteStream(conversationId, remoteStream);
-            if (remoteStream?.getAudioTracks) {
-                remoteStream.getAudioTracks().forEach((t: any) => {
-                    t.enabled = true;
-                });
+            const remoteStream = e?.streams?.[0] || (e?.track ? new MediaStream([e.track]) : null);
+            if (remoteStream) {
+                webrtcSession.updateRemoteStream(conversationId, remoteStream);
+                if (remoteStream.getAudioTracks) {
+                    remoteStream.getAudioTracks().forEach((t: any) => {
+                        t.enabled = true;
+                    });
+                }
             }
             if (e?.track) {
                 e.track.enabled = true;
@@ -164,16 +228,57 @@ export default function CallScreen() {
 
         pc.onicecandidate = (e: any) => {
             if (e.candidate) {
-                chatService.sendIceCandidate(conversationId, e.candidate.toJSON());
+                const candJson = e.candidate.toJSON();
+                chatService.sendIceCandidate(conversationId, candJson);
+                if (activeCallReqIdRef.current) {
+                    postCandidateToRest(activeCallReqIdRef.current, candJson);
+                } else if (localIceBufferRef.current.length < 25) {
+                    localIceBufferRef.current.push(candJson);
+                }
+            }
+        };
+
+        const handleConnectedAudio = () => {
+            setMediaConnected(true);
+            stopRinging();
+            setCallState('active');
+            updateCall({ status: 'active', mediaConnected: true });
+            const targetRoute = manualAudioChoiceRef.current ? audioRouteRef.current : 'auto';
+            soundEffects.setAudioOutput(targetRoute).then((resolved) => {
+                if (resolved === 'bluetooth' || resolved === 'wired' || resolved === 'speaker' || resolved === 'earpiece') {
+                    setAudioRoute(resolved);
+                }
+            }).catch(() => {});
+            const rec = webrtcSession.getSession(conversationId);
+            (rec?.localStream || localStreamRef.current)?.getAudioTracks?.().forEach((t: any) => {
+                t.enabled = !mutedRef.current;
+            });
+            rec?.remoteStream?.getAudioTracks?.().forEach((t: any) => {
+                t.enabled = true;
+            });
+        };
+
+        (pc as any).oniceconnectionstatechange = () => {
+            const iceState = (pc as any).iceConnectionState;
+            if (iceState === 'connected' || iceState === 'completed') {
+                handleConnectedAudio();
+            } else if (iceState === 'failed' && initiator && !restartingIceRef.current && !isExplicitlyEnded.current) {
+                restartingIceRef.current = true;
+                (async () => {
+                    try {
+                        await fetchRestIceCandidates(pc);
+                        const restartOffer = await (pc as any).createOffer({ iceRestart: true, offerToReceiveAudio: true });
+                        await pc.setLocalDescription(restartOffer as any);
+                        chatService.sendCallOffer(conversationId, restartOffer, complaintId);
+                    } catch {}
+                })();
             }
         };
 
         pc.onconnectionstatechange = () => {
             const state = (pc as any).connectionState;
             if (state === 'connected') {
-                stopRinging();
-                setCallState('active');
-                updateCall({ status: 'active' });
+                handleConnectedAudio();
             } else if (['disconnected', 'failed', 'closed'].includes(state)) {
                 if (isExplicitlyEnded.current && !hasNavigatedBackRef.current && !exitTimerRef.current) {
                     cleanup(false);
@@ -185,7 +290,7 @@ export default function CallScreen() {
         };
 
         return pc;
-    }, [conversationId, updateCall, navigateOutOfCall]);
+    }, [conversationId, complaintId, displayName, otherName, initiator, postCandidateToRest, fetchRestIceCandidates, refreshAudioOutputs, updateCall, navigateOutOfCall]);
 
     const acceptCall = useCallback(async (incomingOffer: any, bufferedIce: any[] = []) => {
         const offerToUse = incomingOffer || pendingOfferRef.current;
@@ -205,13 +310,10 @@ export default function CallScreen() {
             const pc = await setupPC();
             await pc.setRemoteDescription(new RTCSessionDescription(offerToUse) as any);
 
-            const earlyWsIce = chatService.consumeBufferedIce(conversationId);
-            const iceList = [...(bufferedIce.length > 0 ? bufferedIce : pendingIceRef.current), ...earlyWsIce];
-            for (const cand of iceList) {
-                try {
-                    await pc.addIceCandidate(new RTCIceCandidate(cand) as any);
-                } catch {}
+            if (bufferedIce.length > 0) {
+                pendingIceRef.current.push(...bufferedIce);
             }
+            await flushRemoteIceCandidates(pc);
 
             const answer = await pc.createAnswer();
             await pc.setLocalDescription(answer as any);
@@ -228,15 +330,25 @@ export default function CallScreen() {
                         }).catch(() => {});
                     }
                 }).catch(() => {});
+                for (const localCand of localIceBufferRef.current) {
+                    postCandidateToRest(reqId, localCand);
+                }
+                localIceBufferRef.current = [];
             }
             setCallState('active');
             updateCall({ status: 'active' });
+            setTimeout(() => {
+                if (pcRef.current === pc && !isExplicitlyEnded.current) {
+                    flushRemoteIceCandidates(pc);
+                    fetchRestIceCandidates(pc);
+                }
+            }, 900);
         } catch (err) {
             console.warn('[WebRTC Native] acceptCall error:', err);
         } finally {
             isAcceptingRef.current = false;
         }
-    }, [conversationId, callRequestId, setupPC, updateCall]);
+    }, [conversationId, callRequestId, setupPC, flushRemoteIceCandidates, fetchRestIceCandidates, postCandidateToRest, updateCall]);
 
     useEffect(() => {
         const existingSession = webrtcSession.getSession(conversationId);
@@ -247,6 +359,7 @@ export default function CallScreen() {
                 activeCallReqIdRef.current = existingSession.callRequestId;
             }
             setCallState(activeCall.status);
+            setMediaConnected(Boolean(activeCall.mediaConnected));
             setMuted(activeCall.muted);
             return;
         }
@@ -266,6 +379,10 @@ export default function CallScreen() {
             muted: false,
             incomingSdp,
             callRequestId: activeCallReqIdRef.current,
+            complaintId,
+            complaintName,
+            callRole: callRole || (complaintId ? (initiator ? 'FOUNDER_TO_VICTIM' : 'VICTIM_TO_FOUNDER') : undefined),
+            mediaConnected: false,
         });
 
         let cancelled = false;
@@ -275,7 +392,7 @@ export default function CallScreen() {
                 const pc = await setupPC();
                 const offer = await pc.createOffer({ offerToReceiveAudio: true } as any);
                 await pc.setLocalDescription(offer as any);
-                chatService.sendCallOffer(conversationId, offer);
+                chatService.sendCallOffer(conversationId, offer, complaintId);
                 startCallerRinging();
             })();
         } else {
@@ -321,6 +438,10 @@ export default function CallScreen() {
                             callNotificationBridge.dismissIncomingCall();
                             updateCall({
                                 callRequestId: data.call.callRequestId,
+                                ...(data.call.complaintId ? { complaintId: data.call.complaintId } : {}),
+                                ...(data.call.complaintName ? { complaintName: data.call.complaintName } : {}),
+                                ...(data.call.linkedItemId ? { linkedItemId: data.call.linkedItemId } : {}),
+                                ...(data.call.callRole ? { callRole: data.call.callRole } : {}),
                                 ...(data.call.senderName ? { otherName: data.call.senderName } : {}),
                             });
                             if (data.call.senderName) {
@@ -385,9 +506,19 @@ export default function CallScreen() {
 
     useEffect(() => {
         const handleOfferAck = (payload: WSPayload) => {
-            if (payload.conversationId === conversationId && payload.callRequestId && !activeCallReqIdRef.current) {
+            if (payload.conversationId === conversationId && payload.callRequestId) {
                 activeCallReqIdRef.current = payload.callRequestId;
-                updateCall({ callRequestId: payload.callRequestId });
+                updateCall({
+                    callRequestId: payload.callRequestId,
+                    ...(payload.complaintId ? { complaintId: payload.complaintId } : {}),
+                    ...(payload.complaintName ? { complaintName: payload.complaintName } : {}),
+                    ...(payload.linkedItemId ? { linkedItemId: payload.linkedItemId } : {}),
+                    ...(payload.callRole ? { callRole: payload.callRole } : {}),
+                });
+                for (const cand of localIceBufferRef.current) {
+                    postCandidateToRest(payload.callRequestId, cand);
+                }
+                localIceBufferRef.current = [];
             }
         };
 
@@ -398,6 +529,13 @@ export default function CallScreen() {
                 const pc = pcRef.current;
                 if (pc && payload.sdp && pc.signalingState === 'have-local-offer') {
                     await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp) as any);
+                    await flushRemoteIceCandidates(pc);
+                    setTimeout(() => {
+                        if (pcRef.current === pc && !isExplicitlyEnded.current) {
+                            flushRemoteIceCandidates(pc);
+                            fetchRestIceCandidates(pc);
+                        }
+                    }, 800);
                 }
             } catch (err) {
                 console.warn('[WebRTC Native] setRemoteDescription error on answer:', err);
@@ -408,8 +546,14 @@ export default function CallScreen() {
 
         const handleIce = async (payload: WSPayload) => {
             if (payload.conversationId !== conversationId || !payload.candidate) return;
-            if (pcRef.current?.remoteDescription) {
-                try { await pcRef.current.addIceCandidate(new RTCIceCandidate(payload.candidate) as any); } catch {}
+            const pc = pcRef.current;
+            if (pc?.remoteDescription) {
+                const c = payload.candidate;
+                const key = `${c.candidate || ''}|${c.sdpMid || ''}|${c.sdpMLineIndex ?? ''}`;
+                if (!addedRemoteIceKeysRef.current.has(key)) {
+                    addedRemoteIceKeysRef.current.add(key);
+                    try { await pc.addIceCandidate(new RTCIceCandidate(c) as any); } catch {}
+                }
             } else {
                 pendingIceRef.current.push(payload.candidate);
             }
@@ -448,7 +592,7 @@ export default function CallScreen() {
             chatService.off('CALL_ENDED', handleEnded);
             chatService.off('CALL_REJECTED', handleRejected);
         };
-    }, [conversationId, updateCall, navigateOutOfCall]);
+    }, [conversationId, updateCall, navigateOutOfCall, flushRemoteIceCandidates, fetchRestIceCandidates, postCandidateToRest]);
 
     const handleEndCall = useCallback(async () => {
         isExplicitlyEnded.current = true;
@@ -470,7 +614,7 @@ export default function CallScreen() {
         setCallState('ended');
         updateCall({ status: 'ended' });
         navigateOutOfCall(800);
-    }, [conversationId, updateCall, navigateOutOfCall]);
+    }, [conversationId, updateCall, navigateOutOfCall, flushRemoteIceCandidates, fetchRestIceCandidates, postCandidateToRest]);
 
     const handleRejectCall = useCallback(async () => {
         isExplicitlyEnded.current = true;
@@ -492,7 +636,7 @@ export default function CallScreen() {
         setCallState('rejected');
         updateCall({ status: 'rejected' });
         navigateOutOfCall(800);
-    }, [conversationId, updateCall, navigateOutOfCall]);
+    }, [conversationId, updateCall, navigateOutOfCall, flushRemoteIceCandidates, fetchRestIceCandidates, postCandidateToRest]);
 
     useEffect(() => {
         if (!initiator || (callState !== 'connecting' && callState !== 'ringing')) return;
@@ -579,7 +723,7 @@ export default function CallScreen() {
     const stateLabels: Record<CallState, string> = {
         connecting: 'Calling... 📞',
         ringing: 'Incoming call... 🔔',
-        active: formatDuration(activeCall?.duration ?? 0),
+        active: mediaConnected ? formatDuration(activeCall?.duration ?? 0) : 'Connecting audio...',
         ended: 'Call ended',
         rejected: 'Call declined',
     };

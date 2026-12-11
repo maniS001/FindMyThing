@@ -1,11 +1,15 @@
 import React from 'react';
 import { ActivityIndicator, Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { CheckCircle, PhoneMissed, X } from 'lucide-react-native';
+import { AlertTriangle, CheckCircle, PhoneMissed, X, XCircle } from 'lucide-react-native';
 import { useTheme } from '../contexts/ThemeContext';
+
+export type PostCallFeedbackMode = 'LEAD' | 'FOUNDER_TO_VICTIM' | 'VICTIM_ON_FOUNDER';
 
 interface PostCallFeedbackModalProps {
     visible: boolean;
+    mode?: PostCallFeedbackMode;
     otherName?: string;
+    complaintName?: string;
     loading?: boolean;
     onSelectFeedback: (feedback: string) => void;
     onClose: () => void;
@@ -13,29 +17,95 @@ interface PostCallFeedbackModalProps {
 
 export default function PostCallFeedbackModal({
     visible,
+    mode = 'LEAD',
     otherName,
+    complaintName,
     loading = false,
     onSelectFeedback,
     onClose,
 }: PostCallFeedbackModalProps) {
     const { colors } = useTheme();
 
+    const itemSuffix = complaintName ? ` for "${complaintName}"` : '';
+    const subtitleText =
+        mode === 'FOUNDER_TO_VICTIM'
+            ? `Call with ${otherName || 'the owner'} ended${itemSuffix}. Please confirm the outcome so the item status is tracked:`
+            : mode === 'VICTIM_ON_FOUNDER'
+                ? `${otherName || 'A founder'} called you${itemSuffix}. How did the call go?`
+                : `How did your call with ${otherName || 'the founder'} go?`;
+
     return (
         <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
             <View style={styles.overlay}>
                 <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
                     <View style={styles.header}>
-                        <Text style={[styles.title, { color: colors.text }]}>Call Feedback</Text>
+                        <Text style={[styles.title, { color: colors.text }]}>
+                            {mode === 'VICTIM_ON_FOUNDER' ? 'Rate Call & Founder' : 'Call Feedback'}
+                        </Text>
                         <TouchableOpacity onPress={onClose} disabled={loading} style={{ padding: 4 }}>
                             <X size={20} color={colors.textSecondary} />
                         </TouchableOpacity>
                     </View>
                     <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-                        How did your call with {otherName || 'the founder'} go?
+                        {subtitleText}
                     </Text>
 
                     {loading ? (
                         <ActivityIndicator size="small" color={colors.primary} style={{ marginVertical: 20 }} />
+                    ) : mode === 'FOUNDER_TO_VICTIM' ? (
+                        <View style={styles.options}>
+                            <TouchableOpacity
+                                style={[styles.optionBtn, { backgroundColor: '#10B98115', borderColor: '#10B981' }]}
+                                onPress={() => onSelectFeedback('ITEM_OWNER_FOUND')}
+                            >
+                                <CheckCircle size={20} color="#10B981" />
+                                <Text style={[styles.optionText, { color: colors.text }]}>
+                                    Item Owner Found
+                                </Text>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                                style={[styles.optionBtn, { backgroundColor: '#EF444415', borderColor: '#EF4444' }]}
+                                onPress={() => onSelectFeedback('NOT_AN_OWNER')}
+                            >
+                                <XCircle size={20} color="#EF4444" />
+                                <Text style={[styles.optionText, { color: colors.text }]}>
+                                    Not an Owner
+                                </Text>
+                            </TouchableOpacity>
+                        </View>
+                    ) : mode === 'VICTIM_ON_FOUNDER' ? (
+                        <View style={styles.options}>
+                            <TouchableOpacity
+                                style={[styles.optionBtn, { backgroundColor: '#10B98115', borderColor: '#10B981' }]}
+                                onPress={() => onSelectFeedback('CONFIRMED_HELPFUL')}
+                            >
+                                <CheckCircle size={20} color="#10B981" />
+                                <Text style={[styles.optionText, { color: colors.text }]}>
+                                    Owner Confirmed / Helpful Founder
+                                </Text>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                                style={[styles.optionBtn, { backgroundColor: '#F59E0B15', borderColor: '#F59E0B' }]}
+                                onPress={() => onSelectFeedback('NOT_MY_ITEM')}
+                            >
+                                <XCircle size={20} color="#F59E0B" />
+                                <Text style={[styles.optionText, { color: colors.text }]}>
+                                    Wrong Item / Not Mine
+                                </Text>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                                style={[styles.optionBtn, { backgroundColor: '#EF444415', borderColor: '#EF4444' }]}
+                                onPress={() => onSelectFeedback('SUSPICIOUS')}
+                            >
+                                <AlertTriangle size={20} color="#EF4444" />
+                                <Text style={[styles.optionText, { color: colors.text }]}>
+                                    Report Suspicious / Unhelpful Caller
+                                </Text>
+                            </TouchableOpacity>
+                        </View>
                     ) : (
                         <View style={styles.options}>
                             <TouchableOpacity

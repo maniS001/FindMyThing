@@ -69,11 +69,14 @@ export interface Notification {
 
 export const addItem = async (item: Omit<Item, 'id' | 'createdAt'> | FormData | any) => {
     try {
+        const token = await AsyncStorage.getItem('token');
         const isFormData = item instanceof FormData;
         const headers: HeadersInit = isFormData ? {
             'Accept': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
         } : {
             'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
         };
 
         const response = await fetch(`${API_URL}/items`, {
@@ -271,10 +274,12 @@ export const getRecoveredItems = async (): Promise<Item[]> => {
 
 export const addComplaint = async (complaint: Omit<Complaint, 'id' | 'createdAt' | 'status'>) => {
     try {
+        const token = await AsyncStorage.getItem('token');
         const response = await fetch(`${API_URL}/complaints`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
+                ...(token ? { Authorization: `Bearer ${token}` } : {}),
             },
             body: JSON.stringify(complaint),
         });

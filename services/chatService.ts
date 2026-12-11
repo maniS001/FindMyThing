@@ -37,6 +37,10 @@ export interface WSPayload {
     sdp?: any;
     candidate?: any;
     callRequestId?: string;
+    complaintId?: string;
+    complaintName?: string;
+    linkedItemId?: string;
+    callRole?: 'FOUNDER_TO_VICTIM' | 'VICTIM_TO_FOUNDER' | 'DIRECT' | string;
     error?: string;
     delivered?: boolean;
     read?: boolean;
@@ -191,8 +195,8 @@ class ChatService {
         });
     };
 
-    sendCallOffer = (conversationId: string, sdp: any) => {
-        this.send({ type: 'CALL_OFFER', conversationId, sdp });
+    sendCallOffer = (conversationId: string, sdp: any, complaintId?: string) => {
+        this.send({ type: 'CALL_OFFER', conversationId, sdp, ...(complaintId ? { complaintId } : {}) });
     };
 
     sendCallAnswer = (conversationId: string, sdp: any) => {

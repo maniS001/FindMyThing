@@ -32,18 +32,52 @@ export default function SearchResults() {
     }>();
     const router = useRouter();
     const { colors } = useTheme();
-    const { user } = useAuth();
+    const { user, token } = useAuth();
     const { width } = useWindowDimensions();
     const numColumns = width >= 600 ? 2 : 1;
     const [results, setResults] = useState<Item[]>([]);
     const [loading, setLoading] = useState(false);
     const [filing, setFiling] = useState(false);
     const [adModalVisible, setAdModalVisible] = useState(false);
+    const [restoredDraft, setRestoredDraft] = useState<any>(null);
     const pendingAutoRef = useRef(false);
     const hasFetchedRef = useRef(false);
 
+    useEffect(() => {
+        if (!token || !user) return;
+        AsyncStorage.getItem('pendingResultsDraft').then((raw) => {
+            if (!raw) return;
+            try {
+                const parsed = JSON.parse(raw);
+                setRestoredDraft(parsed);
+                AsyncStorage.removeItem('pendingResultsDraft').catch(() => {});
+                if (parsed?.autoFile) {
+                    pendingAutoRef.current = Boolean(parsed.isAuto);
+                    setTimeout(() => setAdModalVisible(true), 250);
+                }
+            } catch {}
+        }).catch(() => {});
+    }, [token, user]);
+
+    const effectiveParams = {
+        name: params.name || restoredDraft?.name || '',
+        category: params.category || restoredDraft?.category || '',
+        location: params.location || restoredDraft?.location || '',
+        date: params.date || restoredDraft?.date || '',
+        description: params.description || restoredDraft?.description || '',
+        contactInfo: params.contactInfo || restoredDraft?.contactInfo || '',
+        exposePhoneNumber: params.exposePhoneNumber || restoredDraft?.exposePhoneNumber || 'false',
+        latitude: params.latitude || restoredDraft?.latitude || '',
+        longitude: params.longitude || restoredDraft?.longitude || '',
+        imageUris: params.imageUris || restoredDraft?.imageUris || '',
+        cashPrize: params.cashPrize || restoredDraft?.cashPrize || '',
+        notifyRadius: params.notifyRadius || restoredDraft?.notifyRadius || '',
+        targetCommunityId: params.targetCommunityId || restoredDraft?.targetCommunityId || '',
+        targetOrganizationId: params.targetOrganizationId || restoredDraft?.targetOrganizationId || '',
+    };
+
     const submitComplaintDirect = useCallback(async (isAuto = false) => {
-        if (!params.name || !params.location) {
+        if (!effectiveParams.name || !effectiveParams.location) {
             Alert.alert('Missing Information', 'Please go back and fill in required fields (item name, location).');
             return;
         }
@@ -51,7 +85,7 @@ export default function SearchResults() {
         setFiling(true);
         try {
             // Parse image URIs from params
-            const imageUris = params.imageUris ? JSON.parse(params.imageUris) : [];
+            const imageUris = effectiveParams.imageUris ? JSON.parse(effectiveParams.imageUris) : [];
 
             // Convert images to base64
             const { convertImagesToBase64 } = await import('../../utils/imageUtils');
@@ -60,21 +94,21 @@ export default function SearchResults() {
                 : [];
 
             await addComplaint({
-                name: params.name,
-                category: params.category || '',
-                location: params.location,
-                date: params.date || new Date().toISOString().split('T')[0],
-                description: params.description || '',
-                contactInfo: params.contactInfo?.trim() || undefined,
-                exposePhoneNumber: params.exposePhoneNumber === 'true' && Boolean(params.contactInfo?.trim()),
-                latitude: params.latitude ? parseFloat(params.latitude) : undefined,
-                longitude: params.longitude ? parseFloat(params.longitude) : undefined,
+                name: effectiveParams.name,
+                category: effectiveParams.category || '',
+                location: effectiveParams.location,
+                date: effectiveParams.date || new Date().toISOString().split('T')[0],
+                description: effectiveParams.description || '',
+                contactInfo: effectiveParams.contactInfo?.trim() || undefined,
+                exposePhoneNumber: effectiveParams.exposePhoneNumber === 'true' && Boolean(effectiveParams.contactInfo?.trim()),
+                latitude: effectiveParams.latitude ? parseFloat(effectiveParams.latitude) : undefined,
+                longitude: effectiveParams.longitude ? parseFloat(effectiveParams.longitude) : undefined,
                 imageUris: base64Images,
                 userId: user?.id,
-                cashPrize: params.cashPrize?.trim() || undefined,
-                notifyRadius: params.notifyRadius ? parseInt(params.notifyRadius) : undefined,
-                targetCommunityId: params.targetCommunityId || undefined,
-                targetOrganizationId: params.targetOrganizationId || undefined,
+                cashPrize: effectiveParams.cashPrize?.trim() || undefined,
+                notifyRadius: effectiveParams.notifyRadius ? parseInt(effectiveParams.notifyRadius) : undefined,
+                targetCommunityId: effectiveParams.targetCommunityId || undefined,
+                targetOrganizationId: effectiveParams.targetOrganizationId || undefined,
             });
             await AsyncStorage.removeItem('pendingSearchComplaintDraft').catch(() => {});
             setAdModalVisible(false);
@@ -93,16 +127,31 @@ export default function SearchResults() {
         } finally {
             setFiling(false);
         }
-    }, [params, router, user?.id]);
+    }, [effectiveParams, router, user?.id]);
 
-    const handleFileComplaint = useCallback((isAuto = false) => {
-        if (!params.name || !params.location) {
+    const handleFileComplaint = useCallback(async (isAuto = false) => {
+        if (!effectiveParams.name || !effectiveParams.location) {
             Alert.alert('Missing Information', 'Please go back and fill in required fields (item name, location).');
+            return;
+        }
+        if (!token || !user) {
+            await AsyncStorage.setItem('pendingResultsDraft', JSON.stringify({
+                ...effectiveParams,
+                isAuto,
+                autoFile: true,
+            })).catch(() => {});
+            router.push({
+                pathname: '/auth/login',
+                params: {
+                    redirect: '/victim/results',
+                    hint: 'Sign in to file your lost-item complaint.',
+                },
+            } as never);
             return;
         }
         pendingAutoRef.current = isAuto;
         setAdModalVisible(true);
-    }, [params.location, params.name]);
+    }, [effectiveParams, router, token, user]);
 
     useEffect(() => {
         if (hasFetchedRef.current) return;
@@ -185,6 +234,16 @@ export default function SearchResults() {
                     targetOrganizationId: params.targetOrganizationId || undefined,
                 }));
             } catch {}
+            if (!token || !user) {
+                router.push({
+                    pathname: '/auth/login',
+                    params: {
+                        redirect: `/victim/claim/${item.id}?fromSearch=1`,
+                        hint: 'Sign in to claim this item.',
+                    },
+                } as never);
+                return;
+            }
             router.push(`/victim/claim/${item.id}?fromSearch=1`);
         };
 

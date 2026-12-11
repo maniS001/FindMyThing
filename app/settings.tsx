@@ -237,6 +237,20 @@ export default function SettingsScreen() {
                         Personalization
                     </Text>
 
+                    {!user || !authToken ? (
+                        <View style={{ gap: 10 }}>
+                            <Text style={[styles.settingDescription, { color: colors.textSecondary }]}>
+                                Sign in to customize your display name, control who sees your real name vs User ID, and view your unique ID.
+                            </Text>
+                            <TouchableOpacity
+                                style={[styles.saveNameBtn, { backgroundColor: colors.primary, alignSelf: 'flex-start', paddingHorizontal: 18 }]}
+                                onPress={() => router.push({ pathname: '/auth/login', params: { redirect: '/settings', hint: 'Sign in to edit your name and privacy controls' } } as never)}
+                            >
+                                <Text style={styles.saveNameText}>Login to Edit Profile</Text>
+                            </TouchableOpacity>
+                        </View>
+                    ) : (
+                        <>
                     <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Display Name</Text>
                     <View style={styles.nameEditRow}>
                         <View style={[styles.nameInputWrap, { backgroundColor: colors.background, borderColor: colors.border }]}>
@@ -303,6 +317,8 @@ export default function SettingsScreen() {
                             </View>
                             <Copy size={16} color={colors.primary} />
                         </TouchableOpacity>
+                    )}
+                        </>
                     )}
 
                     <View style={[styles.divider, { backgroundColor: colors.border, marginVertical: 12 }]} />
@@ -514,6 +530,7 @@ export default function SettingsScreen() {
                 </View>
 
                 {/* Account Actions */}
+                {Boolean(user && authToken) && (
                 <View style={[styles.card, { backgroundColor: colors.surface, borderColor: '#EF444455' }]}>
                     <Text style={[styles.cardTitle, { color: colors.text }]}>
                         Account Security
@@ -539,6 +556,7 @@ export default function SettingsScreen() {
                         <ChevronRight size={20} color="#EF444480" />
                     </TouchableOpacity>
                 </View>
+                )}
             </ScrollView>
 
             <ConfirmModal

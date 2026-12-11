@@ -141,8 +141,11 @@ class SoundEffectsService {
         const gen = ++this.playGen;
         this.isRingbackPlaying = true;
 
-        // Native Mobile App via expo-audio (mixWithOthers + allowsRecording keeps WebRTC mic active)
+        // Native Mobile App: use Android native ringback (USAGE_VOICE_COMMUNICATION_SIGNALLING) so expo-audio never resets AudioManager.MODE_IN_COMMUNICATION
         if (Platform.OS !== 'web') {
+            if (Platform.OS === 'android' && callNotificationBridge.startInAppRingback()) {
+                return;
+            }
             if (expoAudioModule?.createAudioPlayer && nativeRingbackAsset) {
                 try {
                     try { await expoAudioModule.setIsAudioActiveAsync?.(true); } catch {}
@@ -242,6 +245,9 @@ class SoundEffectsService {
     stopRingback() {
         this.playGen++;
         this.isRingbackPlaying = false;
+        if (Platform.OS === 'android') {
+            callNotificationBridge.stopInAppRingback();
+        }
         if (this.nativeRingbackPlayer) {
             try {
                 this.nativeRingbackPlayer.pause();

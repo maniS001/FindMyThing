@@ -99,6 +99,20 @@ export const callNotificationBridge = {
             nativeModule?.clearPendingIncomingCall?.();
         } catch {}
     },
+    startInAppRingback(): boolean {
+        try {
+            if (nativeModule?.startInAppRingback) {
+                nativeModule.startInAppRingback();
+                return true;
+            }
+        } catch {}
+        return false;
+    },
+    stopInAppRingback() {
+        try {
+            nativeModule?.stopInAppRingback?.();
+        } catch {}
+    },
     startInAppRingtone(): boolean {
         try {
             if (nativeModule?.startInAppRingtone) {

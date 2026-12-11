@@ -1,4 +1,5 @@
 import { useRouter } from 'expo-router';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useState, useEffect } from 'react';
 import * as Location from 'expo-location';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View, ActivityIndicator, Modal, FlatList, Linking } from 'react-native';
@@ -56,7 +57,23 @@ export default function ReportFoundItem() {
                 .then(setOrgs)
                 .catch(e => console.log('Orgs fetch error:', e.message));
         }
-    }, [user]);
+        if (token) {
+            AsyncStorage.getItem('pendingFounderReportDraft').then((raw) => {
+                if (!raw) return;
+                try {
+                    const draft = JSON.parse(raw);
+                    if (draft?.form) setForm(draft.form);
+                    if (draft?.date) setDate(new Date(draft.date));
+                    if (draft?.locationCoords) setLocationCoords(draft.locationCoords);
+                    if (draft?.notificationType) setNotificationType(draft.notificationType);
+                    if (draft?.notifyRadius) setNotifyRadius(draft.notifyRadius);
+                    if (draft?.targetCommunityId) setTargetCommunityId(draft.targetCommunityId);
+                    if (draft?.targetOrganizationId) setTargetOrganizationId(draft.targetOrganizationId);
+                    AsyncStorage.removeItem('pendingFounderReportDraft').catch(() => {});
+                } catch {}
+            }).catch(() => {});
+        }
+    }, [user, token]);
 
     const [form, setForm] = useState({
         name: '',
@@ -179,6 +196,25 @@ export default function ReportFoundItem() {
     };
 
     const handleSubmit = async () => {
+        if (!token || !user) {
+            await AsyncStorage.setItem('pendingFounderReportDraft', JSON.stringify({
+                form,
+                date: date.toISOString(),
+                locationCoords,
+                notificationType,
+                notifyRadius,
+                targetCommunityId,
+                targetOrganizationId,
+            })).catch(() => {});
+            router.push({
+                pathname: '/auth/login',
+                params: {
+                    redirect: '/founder/report',
+                    hint: 'Sign in to submit your found item report.',
+                },
+            } as never);
+            return;
+        }
         const areQuestionsValid = form.questions.every(q => q.question.trim() && q.answer.trim());
 
         if (!form.name || !form.location || !areQuestionsValid ) {

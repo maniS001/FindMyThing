@@ -40,6 +40,14 @@ export default function CommunityDetailScreen() {
     }, [joined, toastOpacity]);
 
     const fetchCommunity = useCallback(async () => {
+        if (!token) {
+            setLoading(false);
+            router.replace({
+                pathname: '/auth/login',
+                params: { redirect: `/account/community/${id}` },
+            } as never);
+            return;
+        }
         try {
             const res = await fetch(`${API_URL}/communities/${id}`, {
                 headers: { Authorization: `Bearer ${token}` }

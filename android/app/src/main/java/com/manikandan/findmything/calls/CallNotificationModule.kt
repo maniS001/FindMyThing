@@ -101,6 +101,16 @@ class CallNotificationModule(private val reactContext: ReactApplicationContext) 
     }
 
     @ReactMethod
+    fun startInAppRingback() {
+        CallNotificationHelper.startInAppRingback(reactContext)
+    }
+
+    @ReactMethod
+    fun stopInAppRingback() {
+        CallNotificationHelper.stopInAppRingback()
+    }
+
+    @ReactMethod
     fun startInAppRingtone() {
         CallNotificationHelper.startInAppRingtone(reactContext)
     }

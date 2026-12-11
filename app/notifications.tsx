@@ -44,6 +44,8 @@ export default function NotificationsScreen() {
         if (token) {
             setLoading(true);
             fetchNotifications();
+        } else {
+            setLoading(false);
         }
     }, [token]);
 
@@ -577,7 +579,23 @@ export default function NotificationsScreen() {
                 </View>
             )}
 
-            {loading ? (
+            {!token ? (
+                <View style={[styles.center, { paddingHorizontal: 28 }]}>
+                    <Bell size={48} color={colors.primary} />
+                    <Text style={[styles.emptyText, { color: colors.text, fontWeight: '700' }]}>
+                        Login to View Notifications
+                    </Text>
+                    <Text style={{ color: colors.textSecondary, textAlign: 'center', fontSize: 14 }}>
+                        Sign in to see match alerts, community updates, and call or message notifications.
+                    </Text>
+                    <TouchableOpacity
+                        style={{ backgroundColor: colors.primary, paddingHorizontal: 22, paddingVertical: 12, borderRadius: 12 }}
+                        onPress={() => router.push({ pathname: '/auth/login', params: { redirect: '/notifications' } } as never)}
+                    >
+                        <Text style={{ color: '#FFF', fontSize: 15, fontWeight: '700' }}>Login to Continue</Text>
+                    </TouchableOpacity>
+                </View>
+            ) : loading ? (
                 <View style={styles.center}>
                     <ActivityIndicator size="large" color={colors.primary} />
                 </View>

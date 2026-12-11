@@ -67,6 +67,27 @@ export default function SearchLostItem() {
                 .then(r => { if (!r.ok) throw new Error(); return r.json(); })
                 .then(d => setOrgs(Array.isArray(d) ? d : []))
                 .catch(() => {});
+
+            // Resume pending auto-complaint draft after returning from Login
+            AsyncStorage.getItem('pendingSearchFormDraft').then((raw) => {
+                if (!raw) return;
+                try {
+                    const draft = JSON.parse(raw);
+                    if (draft?.form) setForm(draft.form);
+                    if (draft?.locationCoords) setLocationCoords(draft.locationCoords);
+                    if (draft?.date) setDate(new Date(draft.date));
+                    if (typeof draft?.lostTime === 'string') setLostTime(draft.lostTime);
+                    if (typeof draft?.cashPrize === 'string') setCashPrize(draft.cashPrize);
+                    if (draft?.notificationType) setNotificationType(draft.notificationType);
+                    if (draft?.notifyRadius) setNotifyRadius(draft.notifyRadius);
+                    if (draft?.selectedCommunity) setSelectedCommunity(draft.selectedCommunity);
+                    if (draft?.selectedOrg) setSelectedOrg(draft.selectedOrg);
+                    AsyncStorage.removeItem('pendingSearchFormDraft').catch(() => {});
+                    if (draft?.autoOpenAd) {
+                        setTimeout(() => setAdModalVisible(true), 250);
+                    }
+                } catch {}
+            }).catch(() => {});
         }
     }, [token]);
 
@@ -160,6 +181,28 @@ export default function SearchLostItem() {
 
             if (items.length === 0) {
                 setAiLoading(false);
+                if (!token || !user) {
+                    await AsyncStorage.setItem('pendingSearchFormDraft', JSON.stringify({
+                        form,
+                        locationCoords,
+                        date: date.toISOString(),
+                        lostTime,
+                        cashPrize,
+                        notificationType,
+                        notifyRadius,
+                        selectedCommunity,
+                        selectedOrg,
+                        autoOpenAd: true,
+                    })).catch(() => {});
+                    router.push({
+                        pathname: '/auth/login',
+                        params: {
+                            redirect: '/victim/search',
+                            hint: 'No matching items found. Login to file your lost-item complaint.',
+                        },
+                    } as never);
+                    return;
+                }
                 setAdModalVisible(true);
                 return;
             }

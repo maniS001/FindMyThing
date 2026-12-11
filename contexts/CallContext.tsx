@@ -16,12 +16,23 @@ export interface ActiveCall {
     muted: boolean;
     incomingSdp?: string;
     callRequestId?: string;
+    complaintId?: string;
+    complaintName?: string;
+    linkedItemId?: string;
+    callRole?: 'FOUNDER_TO_VICTIM' | 'VICTIM_TO_FOUNDER' | 'DIRECT' | string;
+    mediaConnected?: boolean;
 }
 
 export interface PendingCallFeedback {
     conversationId: string;
     otherName: string;
     endedAt: number;
+    callRequestId?: string;
+    complaintId?: string;
+    complaintName?: string;
+    linkedItemId?: string;
+    callRole?: string;
+    isInitiator?: boolean;
 }
 
 interface CallContextType {
@@ -91,16 +102,22 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     const updateCall = useCallback((partial: Partial<ActiveCall>) => {
         setActiveCallState(prev => {
             if (!prev) return null;
+            const merged = { ...prev, ...partial };
             if ((partial.status === 'ended' || partial.status === 'rejected') && prev.status !== 'ended' && prev.status !== 'rejected') {
                 setPendingCallFeedback({
-                    conversationId: prev.conversationId,
-                    otherName: prev.otherName,
+                    conversationId: merged.conversationId,
+                    otherName: merged.otherName,
                     endedAt: Date.now(),
+                    callRequestId: merged.callRequestId,
+                    complaintId: merged.complaintId,
+                    complaintName: merged.complaintName,
+                    linkedItemId: merged.linkedItemId,
+                    callRole: merged.callRole,
+                    isInitiator: merged.isInitiator,
                 });
             }
-            const next = { ...prev, ...partial };
-            activeCallRef.current = next;
-            return next;
+            activeCallRef.current = merged;
+            return merged;
         });
     }, []);
 
@@ -126,6 +143,12 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
             conversationId: current.conversationId,
             otherName: current.otherName,
             endedAt: Date.now(),
+            callRequestId: current.callRequestId,
+            complaintId: current.complaintId,
+            complaintName: current.complaintName,
+            linkedItemId: current.linkedItemId,
+            callRole: current.callRole,
+            isInitiator: current.isInitiator,
         });
         setActiveCallState(prev => {
             const next = prev ? { ...prev, status: 'ended' as const } : null;
@@ -151,6 +174,12 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
                     conversationId: current.conversationId,
                     otherName: current.otherName,
                     endedAt: Date.now(),
+                    callRequestId: current.callRequestId,
+                    complaintId: current.complaintId,
+                    complaintName: current.complaintName,
+                    linkedItemId: current.linkedItemId,
+                    callRole: current.callRole,
+                    isInitiator: current.isInitiator,
                 });
                 setActiveCallState(prev => {
                     const next = prev ? { ...prev, status: 'ended' as const } : null;
@@ -174,6 +203,12 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
                     conversationId: current.conversationId,
                     otherName: current.otherName,
                     endedAt: Date.now(),
+                    callRequestId: current.callRequestId,
+                    complaintId: current.complaintId,
+                    complaintName: current.complaintName,
+                    linkedItemId: current.linkedItemId,
+                    callRole: current.callRole,
+                    isInitiator: current.isInitiator,
                 });
                 setActiveCallState(prev => {
                     const next = prev ? { ...prev, status: 'rejected' as const } : null;

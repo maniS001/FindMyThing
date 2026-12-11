@@ -90,7 +90,128 @@ const isUserActivelyViewingChat = (userId: string, conversationId?: string | nul
 };
 
 // In-memory ICE candidate buffer per conversation/call so offline receivers answering via push get ICE candidates
-const pendingCallIceMap = new Map<string, any[]>();
+const pendingCallIceMap = new Map<string, Array<{ senderId: string; candidate: any }>>();
+
+let cachedIceConfig: { expiresAt: number; iceServers: any[] } | null = null;
+
+async function getIceServersConfig(): Promise<any[]> {
+    const fallbackStun: any[] = [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun2.l.google.com:19302' },
+    ];
+
+    if (cachedIceConfig && cachedIceConfig.expiresAt > Date.now()) {
+        return cachedIceConfig.iceServers;
+    }
+
+    // 1. Metered REST API if configured
+    const meteredApp = process.env.METERED_APP_NAME;
+    const meteredKey = process.env.METERED_API_KEY;
+    if (meteredApp && meteredKey) {
+        try {
+            const resp = await fetch(`https://${meteredApp}.metered.live/api/v1/turn/credentials?apiKey=${encodeURIComponent(meteredKey)}`);
+            if (resp.ok) {
+                const list = await resp.json();
+                if (Array.isArray(list) && list.length > 0) {
+                    const combined = [...fallbackStun, ...list];
+                    cachedIceConfig = { iceServers: combined, expiresAt: Date.now() + 30 * 60 * 1000 };
+                    return combined;
+                }
+            }
+        } catch {}
+    }
+
+    // 2. Explicit static TURN_URLS / TURN_USERNAME / TURN_CREDENTIAL env vars
+    if (process.env.TURN_URLS && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL) {
+        const urls = process.env.TURN_URLS.split(',').map(s => s.trim()).filter(Boolean);
+        if (urls.length > 0) {
+            const servers = [
+                ...fallbackStun,
+                {
+                    urls,
+                    username: process.env.TURN_USERNAME,
+                    credential: process.env.TURN_CREDENTIAL,
+                },
+            ];
+            cachedIceConfig = { iceServers: servers, expiresAt: Date.now() + 60 * 60 * 1000 };
+            return servers;
+        }
+    }
+
+    // 3. Time-limited HMAC TURN credentials (supports TURN_STATIC_SECRET or public OpenRelay staticauth)
+    const secret = process.env.TURN_STATIC_SECRET || 'openrelayprojectsecret';
+    const turnHost = process.env.TURN_STATIC_HOST || 'staticauth.openrelay.metered.ca';
+    const ttlSeconds = 12 * 3600;
+    const expiry = Math.floor(Date.now() / 1000) + ttlSeconds;
+    const username = `${expiry}:findmything`;
+    const credential = crypto.createHmac('sha1', secret).update(username).digest('base64');
+
+    const servers = [
+        ...fallbackStun,
+        { urls: `stun:${turnHost}:80` },
+        { urls: `turn:${turnHost}:80`, username, credential },
+        { urls: `turn:${turnHost}:80?transport=tcp`, username, credential },
+        { urls: `turn:${turnHost}:443`, username, credential },
+        { urls: `turn:${turnHost}:443?transport=tcp`, username, credential },
+    ];
+    cachedIceConfig = { iceServers: servers, expiresAt: Date.now() + 30 * 60 * 1000 };
+    return servers;
+}
+
+async function ensureFounderTrackedItemForComplaint(founderUserId: string, complaint: any) {
+    const existing = await prisma.item.findFirst({
+        where: {
+            userId: founderUserId,
+            linkedComplaintId: complaint.id,
+        },
+        orderBy: { createdAt: 'desc' },
+    });
+    if (existing) return existing;
+
+    return prisma.item.create({
+        data: {
+            name: String(complaint.name || 'Reported Match').trim(),
+            category: String(complaint.category || 'Other').trim(),
+            location: String(complaint.location || 'Not specified').trim(),
+            date: new Date().toISOString().split('T')[0],
+            description: `Tracked from founder call regarding lost item "${complaint.name}"`,
+            imageUris: [],
+            status: 'NOTIFIED',
+            linkedComplaintId: complaint.id,
+            latitude: complaint.latitude ?? null,
+            longitude: complaint.longitude ?? null,
+            userId: founderUserId,
+        },
+    });
+}
+
+async function getFounderStatsMap(founderIds: string[]): Promise<Map<string, { totalCalls: number; helpfulCount: number; notMatchCount: number; suspiciousCount: number }>> {
+    const map = new Map<string, { totalCalls: number; helpfulCount: number; notMatchCount: number; suspiciousCount: number }>();
+    const unique = Array.from(new Set(founderIds.filter(Boolean)));
+    if (unique.length === 0) return map;
+
+    const calls = await prisma.callRequest.findMany({
+        where: {
+            initiatorId: { in: unique },
+            complaintId: { not: null },
+        },
+        select: { initiatorId: true, victimReaction: true, founderFeedback: true },
+    });
+
+    for (const id of unique) {
+        map.set(id, { totalCalls: 0, helpfulCount: 0, notMatchCount: 0, suspiciousCount: 0 });
+    }
+    for (const c of calls) {
+        const entry = map.get(c.initiatorId);
+        if (!entry) continue;
+        entry.totalCalls += 1;
+        if (c.victimReaction === 'CONFIRMED_HELPFUL') entry.helpfulCount += 1;
+        else if (c.victimReaction === 'NOT_MY_ITEM') entry.notMatchCount += 1;
+        else if (c.victimReaction === 'SUSPICIOUS') entry.suspiciousCount += 1;
+    }
+    return map;
+}
 
 const wsBroadcastToUser = (userId: string, payload: object) => {
     const clients = wsClients.get(userId);
@@ -345,6 +466,33 @@ wss.on('connection', (ws) => {
                 });
                 pendingCallIceMap.delete(conversationId);
 
+                // Resolve complaint & track item if founder is calling a lost-item owner
+                const requestedComplaintId = typeof msg.complaintId === 'string' && msg.complaintId.trim()
+                    ? msg.complaintId.trim()
+                    : (conversation.complaintId || null);
+
+                let trackedComplaint: any = null;
+                let linkedItem: any = null;
+                let callRole = 'DIRECT';
+
+                if (requestedComplaintId) {
+                    trackedComplaint = await prisma.complaint.findUnique({ where: { id: requestedComplaintId } });
+                    if (trackedComplaint) {
+                        if (conversation.complaintId !== trackedComplaint.id) {
+                            await prisma.conversation.update({
+                                where: { id: conversationId },
+                                data: { complaintId: trackedComplaint.id },
+                            }).catch(() => {});
+                        }
+                        if (trackedComplaint.userId && trackedComplaint.userId !== authenticatedUserId) {
+                            callRole = 'FOUNDER_TO_VICTIM';
+                            linkedItem = await ensureFounderTrackedItemForComplaint(authenticatedUserId!, trackedComplaint);
+                        } else if (trackedComplaint.userId === authenticatedUserId) {
+                            callRole = 'VICTIM_TO_FOUNDER';
+                        }
+                    }
+                }
+
                 // Create a call record storing the WebRTC offer SDP for offline/closed notification answer
                 const callReq = await prisma.callRequest.create({
                     data: {
@@ -354,6 +502,8 @@ wss.on('connection', (ws) => {
                         status: 'PENDING',
                         sdp: sdp ? JSON.stringify(sdp) : null,
                         iceCandidates: '[]',
+                        complaintId: trackedComplaint ? trackedComplaint.id : null,
+                        linkedItemId: linkedItem ? linkedItem.id : null,
                     }
                 });
 
@@ -432,10 +582,22 @@ wss.on('connection', (ws) => {
                     senderName: callerName,
                     senderId: authenticatedUserId,
                     mutedCall: recipientMute.muteCalls,
+                    complaintId: trackedComplaint?.id || undefined,
+                    complaintName: trackedComplaint?.name || undefined,
+                    linkedItemId: linkedItem?.id || undefined,
+                    callRole,
                 });
                 if (ws.readyState === WebSocket.OPEN) {
                     try {
-                        ws.send(JSON.stringify({ type: 'CALL_OFFER_ACK', conversationId, callRequestId: callReq.id }));
+                        ws.send(JSON.stringify({
+                            type: 'CALL_OFFER_ACK',
+                            conversationId,
+                            callRequestId: callReq.id,
+                            complaintId: trackedComplaint?.id || undefined,
+                            complaintName: trackedComplaint?.name || undefined,
+                            linkedItemId: linkedItem?.id || undefined,
+                            callRole,
+                        }));
                     } catch {}
                 }
 
@@ -509,8 +671,8 @@ wss.on('connection', (ws) => {
             } else if (type === 'ICE_CANDIDATE') {
                 if (candidate) {
                     const list = pendingCallIceMap.get(conversationId) || [];
-                    if (list.length < 50) {
-                        list.push(candidate);
+                    if (list.length < 80) {
+                        list.push({ senderId: authenticatedUserId!, candidate });
                         pendingCallIceMap.set(conversationId, list);
                     }
                 }
@@ -2279,7 +2441,21 @@ app.get('/api/places/geocode', async (req, res) => {
     res.json({ address: `Location (${lat.toFixed(4)}, ${lng.toFixed(4)})`, provider: 'coords' });
 });
 
-// ============= Call State Recovery Endpoints (for Background / Closed App Notification Answering) =============
+// ============= Call State Recovery & Feedback Endpoints =============
+
+app.get('/api/calls/ice-servers', async (_req: any, res: any) => {
+    try {
+        const iceServers = await getIceServersConfig();
+        res.json({ iceServers });
+    } catch {
+        res.json({
+            iceServers: [
+                { urls: 'stun:stun.l.google.com:19302' },
+                { urls: 'stun:stun1.l.google.com:19302' },
+            ],
+        });
+    }
+});
 
 app.get('/api/calls/pending', authenticateToken, async (req: any, res: any) => {
     try {
@@ -2293,7 +2469,10 @@ app.get('/api/calls/pending', authenticateToken, async (req: any, res: any) => {
                     createdAt: { gte: cutoff },
                 },
                 orderBy: { createdAt: 'desc' },
-                include: { initiator: { select: VISIBLE_USER_SELECT } },
+                include: {
+                    initiator: { select: VISIBLE_USER_SELECT },
+                    complaint: { select: { id: true, name: true, userId: true } },
+                },
             }),
             getViewerContext(userId),
         ]);
@@ -2306,7 +2485,14 @@ app.get('/api/calls/pending', authenticateToken, async (req: any, res: any) => {
 
         let parsedSdp = null;
         try { parsedSdp = call.sdp ? JSON.parse(call.sdp) : null; } catch {}
-        const iceCandidates = pendingCallIceMap.get(call.conversationId) || [];
+        const rawIce = pendingCallIceMap.get(call.conversationId) || [];
+        const iceCandidates = rawIce
+            .filter((entry) => entry && entry.senderId !== userId && entry.candidate)
+            .map((entry) => entry.candidate);
+
+        const callRole = call.complaintId && call.complaint?.userId === userId
+            ? 'FOUNDER_TO_VICTIM'
+            : (call.complaintId ? 'VICTIM_TO_FOUNDER' : 'DIRECT');
 
         res.json({
             call: {
@@ -2317,6 +2503,10 @@ app.get('/api/calls/pending', authenticateToken, async (req: any, res: any) => {
                 sdp: parsedSdp,
                 iceCandidates,
                 createdAt: call.createdAt,
+                complaintId: call.complaintId || undefined,
+                complaintName: call.complaint?.name || undefined,
+                linkedItemId: call.linkedItemId || undefined,
+                callRole,
             }
         });
     } catch (e: any) {
@@ -2340,7 +2530,10 @@ app.get('/api/calls/conversation/:conversationId/pending', authenticateToken, as
                 createdAt: { gte: cutoff },
             },
             orderBy: { createdAt: 'desc' },
-            include: { initiator: { select: VISIBLE_USER_SELECT } },
+            include: {
+                initiator: { select: VISIBLE_USER_SELECT },
+                complaint: { select: { id: true, name: true, userId: true } },
+            },
         });
 
         let alreadyAccepted = false;
@@ -2353,7 +2546,10 @@ app.get('/api/calls/conversation/:conversationId/pending', authenticateToken, as
                     status: { in: ['PENDING', 'ACCEPTED'] },
                     createdAt: { gte: cutoff },
                 },
-                include: { initiator: { select: VISIBLE_USER_SELECT } },
+                include: {
+                    initiator: { select: VISIBLE_USER_SELECT },
+                    complaint: { select: { id: true, name: true, userId: true } },
+                },
             });
             alreadyAccepted = Boolean(call && call.status === 'ACCEPTED');
         }
@@ -2362,7 +2558,14 @@ app.get('/api/calls/conversation/:conversationId/pending', authenticateToken, as
 
         let parsedSdp = null;
         try { parsedSdp = call.sdp ? JSON.parse(call.sdp) : null; } catch {}
-        const iceCandidates = pendingCallIceMap.get(conversationId) || [];
+        const rawIce = pendingCallIceMap.get(conversationId) || [];
+        const iceCandidates = rawIce
+            .filter((entry) => entry && entry.senderId !== userId && entry.candidate)
+            .map((entry) => entry.candidate);
+
+        const callRole = call.complaintId && call.complaint?.userId === userId
+            ? 'FOUNDER_TO_VICTIM'
+            : (call.complaintId ? 'VICTIM_TO_FOUNDER' : 'DIRECT');
 
         res.json({
             alreadyAccepted,
@@ -2374,8 +2577,59 @@ app.get('/api/calls/conversation/:conversationId/pending', authenticateToken, as
                 status: call.status,
                 sdp: parsedSdp,
                 iceCandidates,
+                complaintId: call.complaintId || undefined,
+                complaintName: call.complaint?.name || undefined,
+                linkedItemId: call.linkedItemId || undefined,
+                callRole,
             }
         });
+    } catch (e: any) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+// REST ICE exchange fallback so ICE never fails even if WebSocket momentarily reconnects during a call
+app.post('/api/calls/:id/ice', authenticateToken, async (req: any, res: any) => {
+    try {
+        const userId = req.user.id;
+        const { id } = req.params;
+        const { candidate } = req.body || {};
+        if (!candidate) return res.status(400).json({ error: 'candidate required' });
+        const call = await prisma.callRequest.findUnique({ where: { id } });
+        if (!call || (call.initiatorId !== userId && call.recipientId !== userId)) {
+            return res.status(404).json({ error: 'Call not found' });
+        }
+        const list = pendingCallIceMap.get(call.conversationId) || [];
+        if (list.length < 80) {
+            list.push({ senderId: userId, candidate });
+            pendingCallIceMap.set(call.conversationId, list);
+        }
+        const otherId = call.initiatorId === userId ? call.recipientId : call.initiatorId;
+        wsBroadcastToUser(otherId, {
+            type: 'ICE_CANDIDATE',
+            conversationId: call.conversationId,
+            candidate,
+            senderId: userId,
+        });
+        res.json({ success: true });
+    } catch (e: any) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.get('/api/calls/:id/ice', authenticateToken, async (req: any, res: any) => {
+    try {
+        const userId = req.user.id;
+        const { id } = req.params;
+        const call = await prisma.callRequest.findUnique({ where: { id } });
+        if (!call || (call.initiatorId !== userId && call.recipientId !== userId)) {
+            return res.status(404).json({ error: 'Call not found' });
+        }
+        const rawIce = pendingCallIceMap.get(call.conversationId) || [];
+        const iceCandidates = rawIce
+            .filter((entry) => entry && entry.senderId !== userId && entry.candidate)
+            .map((entry) => entry.candidate);
+        res.json({ iceCandidates });
     } catch (e: any) {
         res.status(500).json({ error: e.message });
     }
@@ -2525,6 +2779,200 @@ app.post('/api/calls/:id/mark-missed-alerted', authenticateToken, async (req: an
     }
 });
 
+// Save founder feedback ("ITEM_OWNER_FOUND" | "NOT_AN_OWNER") or victim reaction ("CONFIRMED_HELPFUL" | "NOT_MY_ITEM" | "SUSPICIOUS")
+app.post('/api/calls/:id/feedback', authenticateToken, async (req: any, res: any) => {
+    try {
+        const userId = req.user.id;
+        const { id } = req.params;
+        const { founderFeedback, victimReaction, reportReason } = req.body || {};
+
+        const call = await prisma.callRequest.findUnique({
+            where: { id },
+            include: {
+                complaint: true,
+                conversation: true,
+                initiator: { select: VISIBLE_USER_SELECT },
+                recipient: { select: VISIBLE_USER_SELECT },
+            },
+        });
+        if (!call || (call.initiatorId !== userId && call.recipientId !== userId)) {
+            return res.status(404).json({ error: 'Call record not found' });
+        }
+
+        const effectiveComplaintId = call.complaintId || call.conversation?.complaintId || null;
+        const complaint = call.complaint || (effectiveComplaintId
+            ? await prisma.complaint.findUnique({ where: { id: effectiveComplaintId } })
+            : null);
+
+        let linkedItemId = call.linkedItemId || null;
+        if (!linkedItemId && complaint && call.initiatorId !== complaint.userId) {
+            const createdItem = await ensureFounderTrackedItemForComplaint(call.initiatorId, complaint);
+            linkedItemId = createdItem.id;
+        }
+
+        const updateData: any = {};
+        if (linkedItemId && linkedItemId !== call.linkedItemId) {
+            updateData.linkedItemId = linkedItemId;
+        }
+        if (effectiveComplaintId && effectiveComplaintId !== call.complaintId) {
+            updateData.complaintId = effectiveComplaintId;
+        }
+
+        const now = new Date();
+        let nextFounderFeedback = call.founderFeedback;
+        let nextVictimReaction = call.victimReaction;
+
+        if (typeof founderFeedback === 'string' && call.initiatorId === userId) {
+            const validFounder = ['ITEM_OWNER_FOUND', 'NOT_AN_OWNER'];
+            if (!validFounder.includes(founderFeedback)) {
+                return res.status(400).json({ error: 'Invalid founderFeedback value' });
+            }
+            nextFounderFeedback = founderFeedback;
+            updateData.founderFeedback = founderFeedback;
+            updateData.founderFeedbackAt = now;
+        }
+
+        if (typeof victimReaction === 'string' && call.recipientId === userId) {
+            const validVictim = ['CONFIRMED_HELPFUL', 'NOT_MY_ITEM', 'SUSPICIOUS'];
+            if (!validVictim.includes(victimReaction)) {
+                return res.status(400).json({ error: 'Invalid victimReaction value' });
+            }
+            nextVictimReaction = victimReaction;
+            updateData.victimReaction = victimReaction;
+            updateData.victimReactionAt = now;
+        }
+
+        const updatedCall = await prisma.callRequest.update({
+            where: { id },
+            data: updateData,
+        });
+
+        // Synchronize linked Item and Complaint statuses from founder & victim responses
+        let updatedItemStatus: string | undefined;
+        let updatedComplaintStatus: string | undefined;
+
+        if (linkedItemId) {
+            if (nextFounderFeedback === 'NOT_AN_OWNER' || nextVictimReaction === 'NOT_MY_ITEM' || nextVictimReaction === 'SUSPICIOUS') {
+                updatedItemStatus = 'CLOSED';
+            } else if (nextFounderFeedback === 'ITEM_OWNER_FOUND' && nextVictimReaction === 'CONFIRMED_HELPFUL') {
+                updatedItemStatus = 'RECOVERED';
+            } else if (nextFounderFeedback === 'ITEM_OWNER_FOUND' || nextVictimReaction === 'CONFIRMED_HELPFUL') {
+                updatedItemStatus = 'CLAIMED';
+            } else {
+                updatedItemStatus = 'NOTIFIED';
+            }
+
+            await prisma.item.update({
+                where: { id: linkedItemId },
+                data: {
+                    status: updatedItemStatus,
+                    ...(updatedItemStatus === 'CLAIMED' || updatedItemStatus === 'RECOVERED'
+                        ? { claimedByUserId: complaint?.userId || call.recipientId }
+                        : {}),
+                    ...(updatedItemStatus === 'RECOVERED' ? { recoveredAt: now } : {}),
+                },
+            }).catch(() => {});
+        }
+
+        if (complaint) {
+            if (nextFounderFeedback === 'ITEM_OWNER_FOUND' && nextVictimReaction === 'CONFIRMED_HELPFUL') {
+                updatedComplaintStatus = 'RESOLVED';
+                await prisma.complaint.update({
+                    where: { id: complaint.id },
+                    data: { status: 'RESOLVED', resolvedAt: now },
+                }).catch(() => {});
+            } else if (nextFounderFeedback === 'NOT_AN_OWNER' || nextVictimReaction === 'NOT_MY_ITEM' || nextVictimReaction === 'SUSPICIOUS') {
+                if (complaint.status === 'NOTIFIED') {
+                    updatedComplaintStatus = 'OPEN';
+                    await prisma.complaint.update({
+                        where: { id: complaint.id },
+                        data: { status: 'OPEN' },
+                    }).catch(() => {});
+                }
+            } else if (nextFounderFeedback === 'ITEM_OWNER_FOUND' && complaint.status === 'OPEN') {
+                updatedComplaintStatus = 'NOTIFIED';
+                await prisma.complaint.update({
+                    where: { id: complaint.id },
+                    data: { status: 'NOTIFIED' },
+                }).catch(() => {});
+            }
+        }
+
+        // Notify the other party and track victim suspicious reaction if reported
+        if (typeof founderFeedback === 'string' && call.initiatorId === userId) {
+            const recipientViewer = await getViewerContext(call.recipientId);
+            const founderLabel = getVisibleUserName(call.initiator, recipientViewer, 'Founder');
+            const itemTitle = complaint?.name ? `"${complaint.name}"` : 'your lost item';
+            await notifyUserAction({
+                userId: call.recipientId,
+                userObj: recipientViewer || undefined,
+                title: founderFeedback === 'ITEM_OWNER_FOUND'
+                    ? 'Founder Marked: Item Owner Found 🎉'
+                    : 'Call Update: Not an Owner',
+                message: founderFeedback === 'ITEM_OWNER_FOUND'
+                    ? `${founderLabel} reported that the owner of ${itemTitle} was found during your call. Confirm or share your reaction in Call History.`
+                    : `${founderLabel} marked the call about ${itemTitle} as not matching the owner.`,
+                type: 'FOUNDER_CALL_FEEDBACK',
+                url: '/calls',
+                payload: {
+                    callRequestId: call.id,
+                    conversationId: call.conversationId,
+                    complaintId: complaint?.id,
+                    linkedItemId,
+                    founderFeedback,
+                },
+            });
+        }
+
+        if (typeof victimReaction === 'string' && call.recipientId === userId) {
+            if (victimReaction === 'SUSPICIOUS') {
+                await prisma.userReport.create({
+                    data: {
+                        reporterId: userId,
+                        reportedUserId: call.initiatorId,
+                        reason: String(reportReason || 'Suspicious or unhelpful founder call').trim(),
+                        details: complaint?.name ? `Call regarding complaint "${complaint.name}" (${complaint.id})` : 'Founder call feedback',
+                        contextType: 'CALL',
+                        conversationId: call.conversationId,
+                    },
+                }).catch(() => {});
+            }
+
+            const founderViewer = await getViewerContext(call.initiatorId);
+            const victimLabel = getVisibleUserName(call.recipient, founderViewer, 'Owner');
+            const reactionLabel = victimReaction === 'CONFIRMED_HELPFUL'
+                ? 'confirmed owner match & helpful call'
+                : victimReaction === 'NOT_MY_ITEM'
+                    ? 'noted this was not their item'
+                    : 'flagged a concern from the call';
+            await notifyUserAction({
+                userId: call.initiatorId,
+                userObj: founderViewer || undefined,
+                title: 'Owner Call Reaction Received',
+                message: `${victimLabel} ${reactionLabel}${complaint?.name ? ` for "${complaint.name}"` : ''}.`,
+                type: 'VICTIM_CALL_REACTION',
+                url: '/account',
+                payload: {
+                    callRequestId: call.id,
+                    complaintId: complaint?.id,
+                    linkedItemId,
+                    victimReaction,
+                },
+            });
+        }
+
+        res.json({
+            success: true,
+            call: updatedCall,
+            itemStatus: updatedItemStatus,
+            complaintStatus: updatedComplaintStatus,
+            linkedItemId,
+        });
+    } catch (e: any) {
+        res.status(500).json({ error: e.message || 'Failed to save call feedback' });
+    }
+});
+
 // Call History for current user (excludes entries deleted by this user)
 app.get('/api/calls/history', authenticateToken, async (req: any, res: any) => {
     try {
@@ -2540,6 +2988,7 @@ app.get('/api/calls/history', authenticateToken, async (req: any, res: any) => {
                 include: {
                     initiator: { select: VISIBLE_USER_SELECT },
                     recipient: { select: VISIBLE_USER_SELECT },
+                    complaint: { select: { id: true, name: true, status: true, userId: true } },
                 },
             }),
             getViewerContext(userId),
@@ -2550,6 +2999,11 @@ app.get('/api/calls/history', authenticateToken, async (req: any, res: any) => {
         const blockedByMeSet = new Set(blocks.filter(b => b.blockerId === userId).map(b => b.blockedId));
         const blockedMeSet = new Set(blocks.filter(b => b.blockedId === userId).map(b => b.blockerId));
 
+        const founderIds = calls
+            .filter((c: any) => c.complaintId && c.complaint?.userId && c.initiatorId !== c.complaint.userId)
+            .map((c: any) => c.initiatorId);
+        const founderStatsMap = await getFounderStatsMap(founderIds);
+
         const formatted = calls.map((c: any) => {
             const isOutgoing = c.initiatorId === userId;
             const other = isOutgoing ? c.recipient : c.initiator;
@@ -2558,6 +3012,7 @@ app.get('/api/calls/history', authenticateToken, async (req: any, res: any) => {
             const durationSeconds = c.endedAt && c.createdAt && c.status === 'ENDED'
                 ? Math.max(0, Math.round((new Date(c.endedAt).getTime() - new Date(c.createdAt).getTime()) / 1000))
                 : 0;
+            const isFounderToVictim = Boolean(c.complaintId && c.complaint?.userId && c.initiatorId !== c.complaint.userId);
             return {
                 id: c.id,
                 conversationId: c.conversationId,
@@ -2572,6 +3027,14 @@ app.get('/api/calls/history', authenticateToken, async (req: any, res: any) => {
                 createdAt: c.createdAt,
                 endedAt: c.endedAt,
                 durationSeconds,
+                complaintId: c.complaintId || undefined,
+                complaintName: c.complaint?.name || undefined,
+                complaintStatus: c.complaint?.status || undefined,
+                linkedItemId: c.linkedItemId || undefined,
+                founderFeedback: c.founderFeedback || undefined,
+                victimReaction: c.victimReaction || undefined,
+                callRole: isFounderToVictim ? 'FOUNDER_TO_VICTIM' : (c.complaintId ? 'VICTIM_TO_FOUNDER' : 'DIRECT'),
+                founderStats: isFounderToVictim ? founderStatsMap.get(c.initiatorId) || undefined : undefined,
             };
         });
         res.json(formatted);
@@ -2767,9 +3230,40 @@ app.get('/api/auth/me', authenticateToken, async (req: any, res) => {
             return { ...c, leads };
         });
 
+        const founderCalls = await prisma.callRequest.findMany({
+            where: { initiatorId: req.user.id, complaintId: { not: null } },
+            orderBy: { createdAt: 'desc' },
+            include: { complaint: { select: { id: true, name: true, status: true } } },
+        });
+        const callTrackByItem = new Map<string, any>();
+        for (const fc of founderCalls) {
+            if (fc.linkedItemId && !callTrackByItem.has(fc.linkedItemId)) {
+                callTrackByItem.set(fc.linkedItemId, {
+                    callRequestId: fc.id,
+                    complaintId: fc.complaintId,
+                    complaintName: fc.complaint?.name,
+                    complaintStatus: fc.complaint?.status,
+                    founderFeedback: fc.founderFeedback,
+                    victimReaction: fc.victimReaction,
+                    status: fc.status,
+                });
+            }
+        }
+        const founderStatsMap = await getFounderStatsMap([req.user.id]);
+        const enrichedItems = (user.items || []).map((it: any) => ({
+            ...it,
+            callTrack: callTrackByItem.get(it.id) || null,
+        }));
+
         const safeUser: any = { ...user };
         delete safeUser.knownContactHashes;
-        res.json({ ...safeUser, showNameToOthers: user.showNameToOthers === true, complaints: enrichedComplaints });
+        res.json({
+            ...safeUser,
+            items: enrichedItems,
+            founderStats: founderStatsMap.get(req.user.id) || { totalCalls: 0, helpfulCount: 0, notMatchCount: 0, suspiciousCount: 0 },
+            showNameToOthers: user.showNameToOthers === true,
+            complaints: enrichedComplaints,
+        });
     } catch (error) {
         res.status(500).json({ error: 'Failed to fetch profile' });
     }
@@ -3162,9 +3656,10 @@ app.post('/api/items', async (req, res) => {
     }
 });
 
-// Create Complaint (Updated with optional phone, exposePhoneNumber, and reliable cross-platform push notifications)
-app.post('/api/complaints', async (req, res) => {
+// Create Complaint (Requires authentication + optional phone, exposePhoneNumber, and push notifications)
+app.post('/api/complaints', authenticateToken, async (req: any, res) => {
     try {
+        const authenticatedId = req.user.id;
         const {
             name,
             category,
@@ -3174,7 +3669,6 @@ app.post('/api/complaints', async (req, res) => {
             contactInfo,
             exposePhoneNumber,
             imageUris,
-            userId,
             cashPrize,
             latitude,
             longitude,
@@ -3196,7 +3690,7 @@ app.post('/api/complaints', async (req, res) => {
                 contactInfo: cleanContact,
                 exposePhoneNumber: canExposePhone,
                 imageUris: imageUris ? JSON.stringify(imageUris) : '[]',
-                userId: userId || null,
+                userId: authenticatedId,
                 cashPrize: cashPrize || null,
                 latitude: typeof latitude === 'number' ? latitude : (latitude ? parseFloat(latitude) : null),
                 longitude: typeof longitude === 'number' ? longitude : (longitude ? parseFloat(longitude) : null),
@@ -3209,7 +3703,7 @@ app.post('/api/complaints', async (req, res) => {
         // Notify relevant users BEFORE finalizing response so push delivery never gets cut off
         try {
             await dispatchAreaAlertNotifications({
-                creatorUserId: userId || null,
+                creatorUserId: authenticatedId,
                 location,
                 latitude: complaint.latitude,
                 longitude: complaint.longitude,
@@ -3601,7 +4095,7 @@ app.get('/api/complaints', async (req, res) => {
 
         const sanitizedComplaints = enrichedComplaints.map((c: any) => ({
             ...c,
-            contactInfo: (c.exposePhoneNumber || (currentUser && c.userId === currentUser.id)) ? c.contactInfo : null,
+            contactInfo: currentUser && (c.exposePhoneNumber || c.userId === currentUser.id) ? c.contactInfo : null,
         }));
 
         res.json(sanitizedComplaints);
@@ -3639,7 +4133,7 @@ app.get('/api/complaints/:id', async (req, res) => {
         }
 
         const isOwner = requesterId && complaint.userId === requesterId;
-        if (!complaint.exposePhoneNumber && !isOwner) {
+        if (!requesterId || (!complaint.exposePhoneNumber && !isOwner)) {
             complaint.contactInfo = null;
         }
         if (complaint.user) {
@@ -5283,6 +5777,16 @@ app.post('/api/conversations', authenticateToken, async (req: any, res: any) => 
         if (!conversation) {
             conversation = await prisma.conversation.create({
                 data: { initiatorId, recipientId, complaintId: complaintId || null },
+                include: {
+                    initiator: { select: VISIBLE_USER_SELECT },
+                    recipient: { select: VISIBLE_USER_SELECT },
+                    messages: { orderBy: { createdAt: 'asc' }, take: 1 }
+                }
+            });
+        } else if (complaintId && conversation.complaintId !== complaintId) {
+            conversation = await prisma.conversation.update({
+                where: { id: conversation.id },
+                data: { complaintId },
                 include: {
                     initiator: { select: VISIBLE_USER_SELECT },
                     recipient: { select: VISIBLE_USER_SELECT },

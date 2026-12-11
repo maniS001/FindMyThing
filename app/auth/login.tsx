@@ -1,10 +1,10 @@
 import auth, { FirebaseAuthTypes } from '@react-native-firebase/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View, Modal, TouchableOpacity, FlatList } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ChevronDown } from 'lucide-react-native';
+import { ArrowLeft, ChevronDown } from 'lucide-react-native';
 import AppTextInput from '../../components/AppTextInput';
 import Button from '../../components/Button';
 import Input from '../../components/Input';
@@ -18,7 +18,14 @@ export default function Login() {
     const { theme, colors } = useTheme();
     const { login } = useAuth();
     const router = useRouter();
+    const { redirect, hint } = useLocalSearchParams<{ redirect?: string; hint?: string }>();
     const isKeyboardVisible = useKeyboardVisible();
+
+    useEffect(() => {
+        if (redirect && typeof redirect === 'string') {
+            AsyncStorage.setItem('pendingPostLoginRedirect', redirect).catch(() => {});
+        }
+    }, [redirect]);
 
     const COUNTRIES = [
         { code: '+91', country: 'India', flag: '🇮🇳' },
@@ -250,6 +257,18 @@ export default function Login() {
 
     return (
         <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 8 }}>
+                <TouchableOpacity
+                    onPress={() => {
+                        if (router.canGoBack()) router.back();
+                        else router.replace('/');
+                    }}
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 8, paddingRight: 12 }}
+                >
+                    <ArrowLeft size={20} color={colors.text} />
+                    <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>Back</Text>
+                </TouchableOpacity>
+            </View>
             <KeyboardAvoidingView
                 behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
                 style={{ flex: 1 }}
@@ -263,8 +282,10 @@ export default function Login() {
                     {!isKeyboardVisible && (
                         <View style={styles.header}>
                             <Text style={[styles.title, { color: colors.primary }]}>FindMyThing</Text>
-                            <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-                                {step === 'phone' ? 'Login with your phone number' : 'Verify your phone'}
+                            <Text style={[styles.subtitle, { color: colors.textSecondary, textAlign: 'center' }]}>
+                                {hint
+                                    ? String(hint)
+                                    : step === 'phone' ? 'Login with your phone number' : 'Verify your phone'}
                             </Text>
                         </View>
                     )}

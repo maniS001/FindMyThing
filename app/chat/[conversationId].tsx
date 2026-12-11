@@ -239,6 +239,16 @@ export default function ChatScreen() {
     }, []);
 
     useEffect(() => {
+        if (!token) {
+            setLoading(false);
+            router.replace({
+                pathname: '/auth/login',
+                params: { redirect: `/chat/${conversationId}` },
+            } as never);
+        }
+    }, [token, conversationId, router]);
+
+    useEffect(() => {
         if (otherName && String(otherName).trim()) {
             setResolvedOtherName(String(otherName));
         }

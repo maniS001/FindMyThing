@@ -291,7 +291,21 @@ export default function ChatInbox() {
                     )}
                 </View>
             </View>
-            {loading ? (
+            {!token || !user ? (
+                <View style={styles.emptyContainer}>
+                    <MessageCircle size={48} color={colors.primary} />
+                    <Text style={[styles.emptyTitle, { color: colors.text }]}>Login to View Messages</Text>
+                    <Text style={[styles.emptyDesc, { color: colors.textSecondary }]}>
+                        Sign in to see your chats and message item owners or finders safely in-app.
+                    </Text>
+                    <TouchableOpacity
+                        style={{ marginTop: 10, backgroundColor: colors.primary, paddingHorizontal: 22, paddingVertical: 12, borderRadius: 12 }}
+                        onPress={() => router.push({ pathname: '/auth/login', params: { redirect: '/chat' } } as never)}
+                    >
+                        <Text style={{ color: '#FFF', fontSize: 15, fontWeight: '700' }}>Login to Continue</Text>
+                    </TouchableOpacity>
+                </View>
+            ) : loading ? (
                 <View style={styles.center}><ActivityIndicator color={colors.primary} /></View>
             ) : (
                 <FlatList

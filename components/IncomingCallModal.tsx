@@ -92,6 +92,10 @@ export default function IncomingCallModal() {
                         senderName: data.call.senderName,
                         sdp: data.call.sdp,
                         iceCandidates: data.call.iceCandidates || [],
+                        complaintId: data.call.complaintId,
+                        complaintName: data.call.complaintName,
+                        linkedItemId: data.call.linkedItemId,
+                        callRole: data.call.callRole,
                     };
                 });
             } else {
@@ -177,7 +181,7 @@ export default function IncomingCallModal() {
         soundEffects.stopRingtone();
         callNotificationBridge.markCallAnswered(incoming.callRequestId || '');
         callNotificationBridge.dismissIncomingCall();
-        const { conversationId, senderName, sdp, callRequestId } = incoming;
+        const { conversationId, senderName, sdp, callRequestId, complaintId, complaintName, linkedItemId, callRole } = incoming;
         const sdpStr = sdp ? JSON.stringify(sdp) : '';
 
         setActiveCall({
@@ -189,6 +193,10 @@ export default function IncomingCallModal() {
             muted: false,
             incomingSdp: sdpStr,
             callRequestId,
+            complaintId,
+            complaintName,
+            linkedItemId,
+            callRole,
         });
 
         setIncoming(null);
@@ -200,6 +208,9 @@ export default function IncomingCallModal() {
                 isInitiator: 'false',
                 incomingSdp: sdpStr,
                 callRequestId: callRequestId || '',
+                ...(complaintId ? { complaintId } : {}),
+                ...(complaintName ? { complaintName } : {}),
+                ...(callRole ? { callRole } : {}),
                 autoAccept: 'true',
             }
         });
@@ -234,7 +245,9 @@ export default function IncomingCallModal() {
                         <Text style={styles.avatarText}>{(incoming.senderName || '?')[0].toUpperCase()}</Text>
                     </View>
                     <Text style={styles.callerName}>{incoming.senderName || 'Caller'}</Text>
-                    <Text style={styles.subtitle}>FindMyThing In-App Call</Text>
+                    <Text style={styles.subtitle}>
+                        {incoming.complaintName ? `Regarding: ${incoming.complaintName}` : 'FindMyThing In-App Call'}
+                    </Text>
 
                     <View style={styles.btns}>
                         <TouchableOpacity style={[styles.btn, styles.declineBtn]} onPress={decline}>

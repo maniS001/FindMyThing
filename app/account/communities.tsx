@@ -79,7 +79,10 @@ export default function CommunitiesScreen() {
     }, [router]);
 
     const fetchMyComms = useCallback(async () => {
-        if (!token) return;
+        if (!token) {
+            setLoading(false);
+            return;
+        }
         setLoading(true);
         try {
             const res = await fetch(`${API_URL}/users/me/communities`, {
@@ -403,6 +406,24 @@ export default function CommunitiesScreen() {
             </View>
         </View>
     );
+
+    if (!token || !user) {
+        return (
+            <View style={[styles.container, { backgroundColor: colors.background, justifyContent: 'center', alignItems: 'center', padding: 28, gap: 14 }]}>
+                <Users size={48} color={colors.primary} />
+                <Text style={{ color: colors.text, fontSize: 18, fontWeight: '700', textAlign: 'center' }}>Login to Use Communities</Text>
+                <Text style={{ color: colors.textSecondary, fontSize: 14, textAlign: 'center' }}>
+                    Sign in to create communities, join groups, or manage community requests.
+                </Text>
+                <TouchableOpacity
+                    style={{ backgroundColor: colors.primary, paddingHorizontal: 22, paddingVertical: 12, borderRadius: 12 }}
+                    onPress={() => router.push({ pathname: '/auth/login', params: { redirect: '/account/communities' } } as never)}
+                >
+                    <Text style={{ color: '#FFF', fontSize: 15, fontWeight: '700' }}>Login to Continue</Text>
+                </TouchableOpacity>
+            </View>
+        );
+    }
 
     return (
         <View style={[styles.container, { backgroundColor: colors.background }]}>

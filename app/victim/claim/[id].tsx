@@ -332,8 +332,18 @@ export default function ClaimItem() {
                     </Card>
 
                     <Button
-                        title="CLAIM THIS ITEM"
-                        onPress={() => setIsClaiming(true)}
+                        title={token ? 'CLAIM THIS ITEM' : 'LOGIN TO CLAIM THIS ITEM'}
+                        onPress={() => {
+                            if (!token) {
+                                const redirectPath = `/victim/claim/${id}${fromSearch ? `?fromSearch=${fromSearch}` : ''}`;
+                                router.push({
+                                    pathname: '/auth/login',
+                                    params: { redirect: redirectPath, hint: 'Sign in to claim this item.' },
+                                } as never);
+                                return;
+                            }
+                            setIsClaiming(true);
+                        }}
                         style={{ marginTop: 24 }}
                     />
                 </ScrollView>

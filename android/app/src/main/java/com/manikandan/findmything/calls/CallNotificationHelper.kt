@@ -13,6 +13,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
@@ -76,6 +77,12 @@ object CallNotificationHelper {
 
     @Volatile
     private var ringtonePlayer: MediaPlayer? = null
+
+    @Volatile
+    private var ringbackPlayer: MediaPlayer? = null
+
+    @Volatile
+    private var callAudioFocusRequest: AudioFocusRequest? = null
 
     @Volatile
     private var vibratorRef: Vibrator? = null
@@ -1077,6 +1084,43 @@ object CallNotificationHelper {
     }
 
     @Synchronized
+    fun startInAppRingback(context: Context) {
+        if (ringbackPlayer?.isPlaying == true) return
+        stopInAppRingback()
+        try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.mode = AudioManager.MODE_IN_COMMUNICATION
+            val ringbackUri = Uri.parse("android.resource://${context.packageName}/${R.raw.ringback}")
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val player = MediaPlayer()
+            player.setDataSource(context, ringbackUri)
+            player.setAudioAttributes(attrs)
+            player.isLooping = true
+            player.setVolume(0.75f, 0.75f)
+            player.prepare()
+            player.start()
+            ringbackPlayer = player
+        } catch (_: Exception) {
+        }
+    }
+
+    @Synchronized
+    fun stopInAppRingback() {
+        try {
+            ringbackPlayer?.let { p ->
+                if (p.isPlaying) p.stop()
+                p.release()
+            }
+        } catch (_: Exception) {
+        } finally {
+            ringbackPlayer = null
+        }
+    }
+
+    @Synchronized
     fun startInAppRingtone(context: Context) {
         if (ringtonePlayer?.isPlaying == true) return
         startLoopingRingtone(context)
@@ -1243,11 +1287,49 @@ object CallNotificationHelper {
         return "earpiece"
     }
 
+    private fun requestCallAudioFocus(am: AudioManager) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (callAudioFocusRequest == null) {
+                    val attrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                    callAudioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                        .setAudioAttributes(attrs)
+                        .setAcceptsDelayedFocusGain(true)
+                        .setOnAudioFocusChangeListener { }
+                        .build()
+                }
+                callAudioFocusRequest?.let { am.requestAudioFocus(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(null, AudioManager.STREAM_VOICE_CALL, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun abandonCallAudioFocus(am: AudioManager) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                callAudioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+                callAudioFocusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(null)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     fun setAudioOutputRoute(context: Context, route: String): String {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         var resolved = route.lowercase()
         try {
+            requestCallAudioFocus(am)
             am.mode = AudioManager.MODE_IN_COMMUNICATION
+            am.isMicrophoneMute = false
             val outputs = getAudioOutputs(context)
             val hasBt = outputs.any { it.route == "bluetooth" }
             val hasWired = outputs.any { it.route == "wired" }
@@ -1312,6 +1394,8 @@ object CallNotificationHelper {
 
     fun resetAudioRouting(context: Context) {
         selectedAudioRoute = "auto"
+        stopInAppRingback()
+        stopLoopingRingtone()
         try {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -1325,7 +1409,9 @@ object CallNotificationHelper {
             }
             @Suppress("DEPRECATION")
             am.isSpeakerphoneOn = false
+            am.isMicrophoneMute = false
             am.mode = AudioManager.MODE_NORMAL
+            abandonCallAudioFocus(am)
         } catch (_: Exception) {
         }
     }

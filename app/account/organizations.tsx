@@ -42,7 +42,10 @@ export default function OrganizationsScreen() {
     useFocusEffect(
         useCallback(() => {
             navLockRef.current = false;
-            if (!token) return;
+            if (!token) {
+                setLoading(false);
+                return;
+            }
             fetchOrgs();
             fetchMyComms();
         }, [token])
@@ -265,6 +268,24 @@ export default function OrganizationsScreen() {
             </View>
         );
     };
+
+    if (!token || !user) {
+        return (
+            <SafeAreaView style={[styles.container, { backgroundColor: colors.background, justifyContent: 'center', alignItems: 'center', padding: 28, gap: 14 }]}>
+                <Users size={48} color={colors.primary} />
+                <Text style={{ color: colors.text, fontSize: 18, fontWeight: '700', textAlign: 'center' }}>Login to Use Organizations</Text>
+                <Text style={{ color: colors.textSecondary, fontSize: 14, textAlign: 'center' }}>
+                    Sign in to create organizations and link communities.
+                </Text>
+                <TouchableOpacity
+                    style={{ backgroundColor: colors.primary, paddingHorizontal: 22, paddingVertical: 12, borderRadius: 12 }}
+                    onPress={() => router.push({ pathname: '/auth/login', params: { redirect: '/account/organizations' } } as never)}
+                >
+                    <Text style={{ color: '#FFF', fontSize: 15, fontWeight: '700' }}>Login to Continue</Text>
+                </TouchableOpacity>
+            </SafeAreaView>
+        );
+    }
 
     return (
         <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>

@@ -226,6 +226,32 @@ export default function AccountScreen() {
         }
     };
 
+    if (!token || !user) {
+        return (
+            <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+                <View style={[styles.header, { borderBottomColor: colors.border }]}>
+                    <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+                        <ArrowLeft size={24} color={colors.text} />
+                    </TouchableOpacity>
+                    <Text style={[styles.title, { color: colors.text }]}>Account</Text>
+                    <View style={{ width: 32 }} />
+                </View>
+                <View style={[styles.loadingContainer, { paddingHorizontal: 28, gap: 12 }]}>
+                    <Text style={[styles.userName, { color: colors.text, textAlign: 'center' }]}>Login to Your Account</Text>
+                    <Text style={[styles.userEmail, { color: colors.textSecondary, textAlign: 'center' }]}>
+                        Sign in to view your reported items, complaints, messages, calls, and communities.
+                    </Text>
+                    <TouchableOpacity
+                        style={{ backgroundColor: colors.primary, paddingHorizontal: 24, paddingVertical: 12, borderRadius: 12, marginTop: 8 }}
+                        onPress={() => router.replace({ pathname: '/auth/login', params: { redirect: '/account' } } as never)}
+                    >
+                        <Text style={{ color: '#FFF', fontWeight: '700', fontSize: 15 }}>Login</Text>
+                    </TouchableOpacity>
+                </View>
+            </SafeAreaView>
+        );
+    }
+
     if (loading) {
         return (
             <View style={[styles.loadingContainer, { backgroundColor: colors.background }]}>
@@ -432,6 +458,17 @@ export default function AccountScreen() {
                     </View>
                 </View>
 
+                {profile?.founderStats && profile.founderStats.totalCalls > 0 && (
+                    <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border, paddingVertical: 14 }]}>
+                        <Text style={{ color: colors.text, fontWeight: '700', fontSize: 14, marginBottom: 4 }}>
+                            Founder Call Tracking ({profile.founderStats.totalCalls} call{profile.founderStats.totalCalls === 1 ? '' : 's'})
+                        </Text>
+                        <Text style={{ color: colors.textSecondary, fontSize: 13 }}>
+                            Owner Confirmed: {profile.founderStats.helpfulCount}  •  Wrong Item: {profile.founderStats.notMatchCount}  •  Flagged: {profile.founderStats.suspiciousCount}
+                        </Text>
+                    </View>
+                )}
+
                 {/* Organizations & Communities */}
                 <Text style={[styles.sectionTitle, { color: colors.text, marginTop: 24 }]}>Network</Text>
                 <View style={styles.networkContainer}>
@@ -591,6 +628,16 @@ export default function AccountScreen() {
                                                     </View>
                                                 </View>
                                                 <Text style={[styles.historyDate, { color: colors.textSecondary }]}>{item.date}</Text>
+                                                {item.callTrack?.founderFeedback && (
+                                                    <Text style={{ color: item.callTrack.founderFeedback === 'ITEM_OWNER_FOUND' ? '#10B981' : '#EF4444', fontSize: 11, fontWeight: '700', marginTop: 2 }}>
+                                                        Founder: {item.callTrack.founderFeedback === 'ITEM_OWNER_FOUND' ? 'Item Owner Found' : 'Not an Owner'}
+                                                    </Text>
+                                                )}
+                                                {item.callTrack?.victimReaction && (
+                                                    <Text style={{ color: item.callTrack.victimReaction === 'CONFIRMED_HELPFUL' ? '#10B981' : '#F59E0B', fontSize: 11, fontWeight: '700', marginTop: 2 }}>
+                                                        Victim: {item.callTrack.victimReaction === 'CONFIRMED_HELPFUL' ? 'Owner Confirmed' : item.callTrack.victimReaction === 'NOT_MY_ITEM' ? 'Wrong Item / Not Mine' : 'Flagged Suspicious'}
+                                                    </Text>
+                                                )}
                                             </View>
                                             <View style={{ gap: 8 }}>
                                                 <TouchableOpacity
@@ -624,6 +671,16 @@ export default function AccountScreen() {
                                                 </View>
                                             </View>
                                             <Text style={[styles.historyDate, { color: colors.textSecondary }]}>{item.date}</Text>
+                                            {item.callTrack?.founderFeedback && (
+                                                <Text style={{ color: '#EF4444', fontSize: 11, fontWeight: '700', marginTop: 2 }}>
+                                                    Founder: {item.callTrack.founderFeedback === 'ITEM_OWNER_FOUND' ? 'Item Owner Found' : 'Not an Owner'}
+                                                </Text>
+                                            )}
+                                            {item.callTrack?.victimReaction && (
+                                                <Text style={{ color: '#F59E0B', fontSize: 11, fontWeight: '700', marginTop: 2 }}>
+                                                    Victim: {item.callTrack.victimReaction === 'CONFIRMED_HELPFUL' ? 'Owner Confirmed' : item.callTrack.victimReaction === 'NOT_MY_ITEM' ? 'Wrong Item / Not Mine' : 'Flagged Suspicious'}
+                                                </Text>
+                                            )}
                                         </View>
                                     </View>
                                 ))}
@@ -642,6 +699,16 @@ export default function AccountScreen() {
                                         <View style={styles.historyContent}>
                                             <Text style={[styles.historyTitle, { color: colors.text }]}>{item.name}</Text>
                                             <Text style={[styles.historyDate, { color: colors.textSecondary }]}>{item.date}</Text>
+                                            {item.callTrack?.founderFeedback && (
+                                                <Text style={{ color: item.callTrack.founderFeedback === 'ITEM_OWNER_FOUND' ? '#10B981' : '#EF4444', fontSize: 11, fontWeight: '700', marginTop: 2 }}>
+                                                    Founder: {item.callTrack.founderFeedback === 'ITEM_OWNER_FOUND' ? 'Item Owner Found' : 'Not an Owner'}
+                                                </Text>
+                                            )}
+                                            {item.callTrack?.victimReaction && (
+                                                <Text style={{ color: item.callTrack.victimReaction === 'CONFIRMED_HELPFUL' ? '#10B981' : '#F59E0B', fontSize: 11, fontWeight: '700', marginTop: 2 }}>
+                                                    Victim: {item.callTrack.victimReaction === 'CONFIRMED_HELPFUL' ? 'Owner Confirmed' : item.callTrack.victimReaction === 'NOT_MY_ITEM' ? 'Wrong Item / Not Mine' : 'Flagged Suspicious'}
+                                                </Text>
+                                            )}
                                             {item.status === 'RECOVERED' && item.feedbackRating && (
                                                 <View style={{ marginTop: 4 }}>
                                                     <View style={{ flexDirection: 'row', gap: 2, alignItems: 'center' }}>

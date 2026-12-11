@@ -11,9 +11,10 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import ActiveCallBanner from '../components/ActiveCallBanner';
 import Header from '../components/Header';
 import IncomingCallModal from '../components/IncomingCallModal';
+import PostCallFeedbackModal from '../components/PostCallFeedbackModal';
 import { API_URL } from '../constants/api';
 import { AuthProvider, useAuth } from '../contexts/AuthContext';
-import { CallProvider } from '../contexts/CallContext';
+import { CallProvider, useCall } from '../contexts/CallContext';
 import { ThemeProvider, useTheme } from '../contexts/ThemeContext';
 import chatService from '../services/chatService';
 import activeChatTracker from '../utils/activeChatTracker';
@@ -63,6 +64,8 @@ function RootLayoutContent() {
   const seenWsNotifKeysRef = useRef<Map<string, number>>(new Map());
 
   const { user, token: authToken, isLoading: authLoading } = useAuth();
+  const { pendingCallFeedback, clearPendingCallFeedback } = useCall();
+  const [globalFeedbackSaving, setGlobalFeedbackSaving] = useState(false);
   const pathnameRef = useRef(pathname);
   pathnameRef.current = pathname;
 
@@ -459,6 +462,49 @@ function RootLayoutContent() {
             </Stack>
             <ActiveCallBanner />
             <IncomingCallModal />
+            {(() => {
+              const showGlobalCallFeedback = Boolean(
+                pendingCallFeedback?.callRequestId &&
+                pendingCallFeedback?.callRole === 'FOUNDER_TO_VICTIM' &&
+                !pathname.startsWith('/call/')
+              );
+              const feedbackMode = pendingCallFeedback?.isInitiator ? 'FOUNDER_TO_VICTIM' : 'VICTIM_ON_FOUNDER';
+              return (
+                <PostCallFeedbackModal
+                  visible={showGlobalCallFeedback}
+                  mode={feedbackMode}
+                  otherName={pendingCallFeedback?.otherName}
+                  complaintName={pendingCallFeedback?.complaintName}
+                  loading={globalFeedbackSaving}
+                  onClose={() => clearPendingCallFeedback()}
+                  onSelectFeedback={async (choice) => {
+                    const reqId = pendingCallFeedback?.callRequestId;
+                    if (!reqId || !authToken) {
+                      clearPendingCallFeedback();
+                      return;
+                    }
+                    setGlobalFeedbackSaving(true);
+                    try {
+                      const body = feedbackMode === 'FOUNDER_TO_VICTIM'
+                        ? { founderFeedback: choice }
+                        : { victimReaction: choice };
+                      await fetch(`${API_URL}/calls/${reqId}/feedback`, {
+                        method: 'POST',
+                        headers: {
+                          'Content-Type': 'application/json',
+                          Authorization: `Bearer ${authToken}`,
+                        },
+                        body: JSON.stringify(body),
+                      });
+                    } catch {
+                    } finally {
+                      setGlobalFeedbackSaving(false);
+                      clearPendingCallFeedback();
+                    }
+                  }}
+                />
+              );
+            })()}
           </>
         </View>
       </SafeAreaProvider>

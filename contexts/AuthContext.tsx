@@ -83,26 +83,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
     };
 
-    // Protected Route Logic
+    // Auth-redirect logic: allow guests to browse the app freely; redirect back to target page right after logging in
     useEffect(() => {
         if (isLoading) return;
 
-        const PUBLIC_ROUTES = ['delete-account', 'privacy', 'terms', 'about', 'manual'];
         const inAuthGroup = segments[0] === 'auth' || segments[0] === 'onboarding';
-        const inPublicRoute = PUBLIC_ROUTES.includes(String(segments[0] || ''));
 
-        if (!user && !inAuthGroup && !inPublicRoute) {
-            // Redirect to login if not authenticated and not on an auth or public info route
-            router.replace('/auth/login');
-        } else if (user && inAuthGroup) {
-            // If user logged in after opening a community invite link, resume that join flow
-            AsyncStorage.getItem('pendingJoinCommunityId').then((pendingId) => {
+        if (user && inAuthGroup) {
+            AsyncStorage.getItem('pendingJoinCommunityId').then(async (pendingId) => {
                 if (pendingId) {
-                    AsyncStorage.removeItem('pendingJoinCommunityId');
+                    await AsyncStorage.removeItem('pendingJoinCommunityId').catch(() => {});
                     router.replace(`/join/${pendingId}` as any);
-                } else {
-                    router.replace('/');
+                    return;
                 }
+                const postRedirect = await AsyncStorage.getItem('pendingPostLoginRedirect').catch(() => null);
+                if (postRedirect) {
+                    await AsyncStorage.removeItem('pendingPostLoginRedirect').catch(() => {});
+                    router.replace(postRedirect as any);
+                    return;
+                }
+                router.replace('/');
             }).catch(() => {
                 router.replace('/');
             });
