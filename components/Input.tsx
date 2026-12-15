@@ -29,7 +29,7 @@ export default function Input({
                     styles.input,
                     props.multiline && { height: 120, textAlignVertical: 'top', paddingTop: 16 },
                     {
-                        backgroundColor: colors.surface,
+                        backgroundColor: colors.surfaceLow,
                         borderColor: error ? colors.error : (isFocused ? colors.primary : colors.border),
                         borderWidth: isFocused ? 2 : 1,
                         color: colors.text

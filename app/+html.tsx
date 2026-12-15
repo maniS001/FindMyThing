@@ -16,7 +16,10 @@ export default function Root({ children }: { children: React.ReactNode }) {
                 <link rel="shortcut icon" href="/favicon.ico?v=3" />
                 <link rel="apple-touch-icon" sizes="180x180" href="/icon.png?v=3" />
                 <link rel="manifest" href="/manifest.json" />
-                <meta name="theme-color" content="#1E3A8A" />
+                <meta name="theme-color" content="#F3F6FA" />
+                <link rel="preconnect" href="https://fonts.googleapis.com" />
+                <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+                <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700&family=IBM+Plex+Mono:wght@500;600&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
 
                 {/* Required for Google Sign-In on Web */}
                 <script src="https://accounts.google.com/gsi/client" async defer></script>

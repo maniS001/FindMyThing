@@ -1,10 +1,32 @@
 import { useFocusEffect, useRouter } from 'expo-router';
-import { AlertCircle, ArrowLeft, Bell, CheckCircle, Edit2, FileText, LogOut, Package, Phone, RefreshCw, Star, XCircle } from 'lucide-react-native';
+import {
+    AlertCircle,
+    ArrowLeft,
+    Bell,
+    BookOpen,
+    Building2,
+    CheckCircle,
+    Edit2,
+    FileText,
+    Handshake,
+    HelpCircle,
+    LogOut,
+    Package,
+    Phone,
+    RefreshCw,
+    Settings,
+    ShieldCheck,
+    Star,
+    Users,
+    XCircle,
+} from 'lucide-react-native';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import ConfirmModal from '../components/ConfirmModal';
+import DesktopNavbar from '../components/DesktopNavbar';
 import FeedbackModal from '../components/FeedbackModal';
+import FloatingDock from '../components/FloatingDock';
 import LeadDetailsModal, { LeadRecord } from '../components/LeadDetailsModal';
 import PostCallFeedbackModal from '../components/PostCallFeedbackModal';
 import ReasonModal from '../components/ReasonModal';
@@ -19,6 +41,8 @@ export default function AccountScreen() {
     const router = useRouter();
     const { colors } = useTheme();
     const { user, logout, token } = useAuth();
+    const { width } = useWindowDimensions();
+    const isDesktopWeb = Platform.OS === 'web' && width >= 960;
     const { pendingCallFeedback, clearPendingCallFeedback } = useCall();
     const [profile, setProfile] = useState<any>(null);
     const [loading, setLoading] = useState(true);
@@ -228,26 +252,34 @@ export default function AccountScreen() {
 
     if (!token || !user) {
         return (
-            <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
-                <View style={[styles.header, { borderBottomColor: colors.border }]}>
-                    <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-                        <ArrowLeft size={24} color={colors.text} />
-                    </TouchableOpacity>
-                    <Text style={[styles.title, { color: colors.text }]}>Account</Text>
-                    <View style={{ width: 32 }} />
-                </View>
+            <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={isDesktopWeb ? ['bottom'] : ['top']}>
+                {isDesktopWeb ? (
+                    <DesktopNavbar activeRoute="profile" />
+                ) : (
+                    <View style={[styles.header, { backgroundColor: colors.background }]}>
+                        <TouchableOpacity
+                            onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+                            style={[styles.circleIconBtn, { backgroundColor: colors.surface }]}
+                        >
+                            <ArrowLeft size={20} color={colors.text} />
+                        </TouchableOpacity>
+                        <Text style={[styles.title, { color: colors.text }]}>Profile</Text>
+                        <View style={{ width: 40 }} />
+                    </View>
+                )}
                 <View style={[styles.loadingContainer, { paddingHorizontal: 28, gap: 12 }]}>
-                    <Text style={[styles.userName, { color: colors.text, textAlign: 'center' }]}>Login to Your Account</Text>
+                    <Text style={[styles.userName, { color: colors.text, textAlign: 'center' }]}>Log In to Your Profile</Text>
                     <Text style={[styles.userEmail, { color: colors.textSecondary, textAlign: 'center' }]}>
                         Sign in to view your reported items, complaints, messages, calls, and communities.
                     </Text>
                     <TouchableOpacity
-                        style={{ backgroundColor: colors.primary, paddingHorizontal: 24, paddingVertical: 12, borderRadius: 12, marginTop: 8 }}
+                        style={{ backgroundColor: colors.primary, paddingHorizontal: 26, paddingVertical: 13, borderRadius: 9999, marginTop: 8 }}
                         onPress={() => router.replace({ pathname: '/auth/login', params: { redirect: '/account' } } as never)}
                     >
-                        <Text style={{ color: '#FFF', fontWeight: '700', fontSize: 15 }}>Login</Text>
+                        <Text style={{ color: '#FFF', fontWeight: '700', fontSize: 15 }}>Log In</Text>
                     </TouchableOpacity>
                 </View>
+                <FloatingDock activeTab="profile" />
             </SafeAreaView>
         );
     }
@@ -377,7 +409,8 @@ export default function AccountScreen() {
     };
 
     return (
-        <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+        <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={isDesktopWeb ? ['bottom'] : ['top']}>
+            {isDesktopWeb && <DesktopNavbar activeRoute="profile" />}
             <ReasonModal
                 visible={modalVisible}
                 type={modalType}
@@ -402,18 +435,41 @@ export default function AccountScreen() {
                 type="danger"
             />
 
-            <View style={[styles.header, { borderBottomColor: colors.border }]}>
-                <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-                    <ArrowLeft size={24} color={colors.text} />
-                </TouchableOpacity>
-                <Text style={[styles.title, { color: colors.text }]}>My Account</Text>
-                <TouchableOpacity onPress={handleLogout} style={styles.logoutButton}>
-                    <LogOut size={24} color={colors.error} />
-                </TouchableOpacity>
-            </View>
+            {!isDesktopWeb && (
+                <View style={[styles.header, { backgroundColor: colors.background }]}>
+                    <TouchableOpacity
+                        onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+                        style={[styles.circleIconBtn, { backgroundColor: colors.surface }]}
+                    >
+                        <ArrowLeft size={20} color={colors.text} />
+                    </TouchableOpacity>
+                    <Text style={[styles.title, { color: colors.text }]}>Profile</Text>
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                        <TouchableOpacity
+                            onPress={() => router.push('/settings' as never)}
+                            style={[styles.circleIconBtn, { backgroundColor: colors.surface }]}
+                        >
+                            <Settings size={19} color={colors.text} />
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                            onPress={handleLogout}
+                            style={[styles.circleIconBtn, { backgroundColor: colors.surface }]}
+                        >
+                            <LogOut size={19} color={colors.error} />
+                        </TouchableOpacity>
+                    </View>
+                </View>
+            )}
 
-            <ScrollView contentContainerStyle={styles.content}>
-                {/* Profile Card */}
+            <ScrollView
+                contentContainerStyle={[
+                    styles.content,
+                    isDesktopWeb && styles.desktopContent,
+                    !isDesktopWeb && { paddingBottom: 112 },
+                ]}
+                showsVerticalScrollIndicator={false}
+            >
+                {/* User Identity Card */}
                 <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
                     <View style={styles.avatarContainer}>
                         <View style={[styles.avatar, { backgroundColor: colors.primary }]}>
@@ -421,10 +477,15 @@ export default function AccountScreen() {
                                 {user?.name?.charAt(0).toUpperCase() || 'U'}
                             </Text>
                         </View>
-                        <View style={{ flex: 1 }}>
-                            <Text style={[styles.userName, { color: colors.text }]}>{profile?.name || user?.name}</Text>
+                        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                <Text style={[styles.userName, { color: colors.text }]} numberOfLines={1}>
+                                    {profile?.name || user?.name}
+                                </Text>
+                                <ShieldCheck size={18} color={colors.secondary} />
+                            </View>
                             {!!(profile?.phone || user?.phone) && (
-                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 }}>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
                                     <Phone size={13} color={colors.textSecondary} />
                                     <Text style={[styles.userEmail, { color: colors.textSecondary }]}>
                                         {profile?.phone || user?.phone}
@@ -436,21 +497,49 @@ export default function AccountScreen() {
                                     {profile?.email || user?.email}
                                 </Text>
                             )}
+                            <View style={{ flexDirection: 'row', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
+                                <View style={[styles.pillTag, { backgroundColor: colors.secondaryContainer }]}>
+                                    <Text style={[styles.pillTagText, { color: colors.secondaryText }]}>
+                                        {profile?.items?.length || 0} Found Reported
+                                    </Text>
+                                </View>
+                                <View style={[styles.pillTag, { backgroundColor: colors.surfaceVariant }]}>
+                                    <Text style={[styles.pillTagText, { color: colors.primary }]}>
+                                        Phone Verified
+                                    </Text>
+                                </View>
+                            </View>
                         </View>
+                        {isDesktopWeb && (
+                            <View style={{ flexDirection: 'row', gap: 8 }}>
+                                <TouchableOpacity
+                                    onPress={() => router.push('/settings' as never)}
+                                    style={[styles.circleIconBtn, { backgroundColor: colors.surfaceContainer }]}
+                                >
+                                    <Settings size={18} color={colors.text} />
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                    onPress={handleLogout}
+                                    style={[styles.circleIconBtn, { backgroundColor: colors.errorContainer }]}
+                                >
+                                    <LogOut size={18} color={colors.errorText} />
+                                </TouchableOpacity>
+                            </View>
+                        )}
                     </View>
                 </View>
 
                 {/* Stats */}
                 <View style={styles.statsContainer}>
                     <View style={[styles.statCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                        <Package size={24} color={colors.primary} />
+                        <Package size={22} color={colors.primary} />
                         <Text style={[styles.statValue, { color: colors.text }]}>
                             {profile?.items?.length || 0}
                         </Text>
                         <Text style={[styles.statLabel, { color: colors.textSecondary }]}>Items Reported</Text>
                     </View>
                     <View style={[styles.statCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                        <FileText size={24} color={colors.primary} />
+                        <FileText size={22} color={colors.secondary} />
                         <Text style={[styles.statValue, { color: colors.text }]}>
                             {profile?.complaints?.length || 0}
                         </Text>
@@ -469,25 +558,82 @@ export default function AccountScreen() {
                     </View>
                 )}
 
-                {/* Organizations & Communities */}
-                <Text style={[styles.sectionTitle, { color: colors.text, marginTop: 24 }]}>Network</Text>
-                <View style={styles.networkContainer}>
-                    <TouchableOpacity 
+                {/* Network & Account Quick Tiles */}
+                <Text style={[styles.sectionTitle, { color: colors.text }]}>Network & Tools</Text>
+                <View style={styles.networkGrid}>
+                    <TouchableOpacity
                         style={[styles.networkCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
-                        onPress={() => router.push('/account/organizations')}
+                        onPress={() => router.push('/account/communities' as never)}
                     >
-                        <FileText size={24} color={colors.primary} />
+                        <Users size={22} color={colors.primary} />
+                        <Text style={[styles.networkTitle, { color: colors.text }]}>Communities</Text>
+                        <Text style={[styles.networkSubtitle, { color: colors.textSecondary }]}>Manage your groups</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                        style={[styles.networkCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
+                        onPress={() => router.push('/account/organizations' as never)}
+                    >
+                        <Building2 size={22} color={colors.primary} />
                         <Text style={[styles.networkTitle, { color: colors.text }]}>Organizations</Text>
                         <Text style={[styles.networkSubtitle, { color: colors.textSecondary }]}>Manage your orgs</Text>
                     </TouchableOpacity>
-                    
-                    <TouchableOpacity 
+
+                    <TouchableOpacity
                         style={[styles.networkCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
-                        onPress={() => router.push('/account/communities')}
+                        onPress={() => router.push('/calls' as never)}
                     >
-                        <FileText size={24} color={colors.primary} />
-                        <Text style={[styles.networkTitle, { color: colors.text }]}>Communities</Text>
-                        <Text style={[styles.networkSubtitle, { color: colors.textSecondary }]}>Manage your groups</Text>
+                        <Phone size={22} color={colors.secondary} />
+                        <Text style={[styles.networkTitle, { color: colors.text }]}>Call History</Text>
+                        <Text style={[styles.networkSubtitle, { color: colors.textSecondary }]}>Recent voice calls</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                        style={[styles.networkCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
+                        onPress={() => router.push('/notifications' as never)}
+                    >
+                        <Bell size={22} color={colors.bounty} />
+                        <Text style={[styles.networkTitle, { color: colors.text }]}>Notifications</Text>
+                        <Text style={[styles.networkSubtitle, { color: colors.textSecondary }]}>Alerts & updates</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                        style={[styles.networkCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
+                        onPress={() => router.push('/manual' as never)}
+                    >
+                        <BookOpen size={22} color={colors.text} />
+                        <Text style={[styles.networkTitle, { color: colors.text }]}>App Manual</Text>
+                        <Text style={[styles.networkSubtitle, { color: colors.textSecondary }]}>Guides & how-to</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                        style={[styles.networkCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
+                        onPress={() => router.push('/help' as never)}
+                    >
+                        <HelpCircle size={22} color={colors.primary} />
+                        <Text style={[styles.networkTitle, { color: colors.text }]}>Help & Support</Text>
+                        <Text style={[styles.networkSubtitle, { color: colors.textSecondary }]}>Ask FindBot AI</Text>
+                    </TouchableOpacity>
+                </View>
+
+                {/* Direct Handoff & Switch Account Card */}
+                <View style={[styles.handoffRowCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                    <View style={[styles.handoffIconCircle, { backgroundColor: colors.surfaceVariant }]}>
+                        <Handshake size={18} color={colors.primary} />
+                    </View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={{ color: colors.text, fontSize: 14, fontWeight: '700' }} numberOfLines={1}>
+                            Safe In-Person Handoffs
+                        </Text>
+                        <Text style={{ color: colors.textSecondary, fontSize: 12.5 }} numberOfLines={1}>
+                            Zero platform fees
+                        </Text>
+                    </View>
+                    <TouchableOpacity
+                        style={[styles.switchPill, { backgroundColor: colors.surfaceVariant }]}
+                        onPress={handleLogout}
+                    >
+                        <Text style={{ color: colors.primary, fontSize: 12.5, fontWeight: '700' }}>Switch Account</Text>
                     </TouchableOpacity>
                 </View>
 
@@ -762,6 +908,8 @@ export default function AccountScreen() {
                     router.push(`/victim/claim/${lead.itemId}`);
                 }}
             />
+
+            <FloatingDock activeTab="profile" />
         </SafeAreaView>
     );
 }
@@ -779,32 +927,55 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        padding: 16,
-        borderBottomWidth: 1,
+        paddingHorizontal: 16,
+        paddingVertical: 10,
+    },
+    circleIconBtn: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        alignItems: 'center',
+        justifyContent: 'center',
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.06,
+        shadowRadius: 10,
+        elevation: 2,
     },
     backButton: {
         padding: 8,
     },
-    logoutButton: {
-        padding: 8,
-    },
     title: {
-        fontSize: 20,
+        fontSize: 22,
         fontWeight: '700',
     },
     content: {
-        padding: 24,
-        gap: 24,
+        paddingHorizontal: 16,
+        paddingTop: 6,
+        gap: 16,
+    },
+    desktopContent: {
+        maxWidth: 840,
+        width: '100%',
+        alignSelf: 'center',
+        paddingHorizontal: 24,
+        paddingTop: 24,
+        paddingBottom: 48,
     },
     card: {
-        padding: 24,
-        borderRadius: 16,
+        padding: 18,
+        borderRadius: 22,
         borderWidth: 1,
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.06,
+        shadowRadius: 20,
+        elevation: 2,
     },
     avatarContainer: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 16,
+        gap: 14,
     },
     avatar: {
         width: 60,
@@ -823,42 +994,86 @@ const styles = StyleSheet.create({
         fontWeight: 'bold',
     },
     userEmail: {
-        fontSize: 14,
+        fontSize: 13.5,
+    },
+    pillTag: {
+        borderRadius: 9999,
+        paddingHorizontal: 9,
+        paddingVertical: 3,
+    },
+    pillTagText: {
+        fontSize: 11.5,
+        fontWeight: '700',
     },
     statsContainer: {
         flexDirection: 'row',
-        gap: 16,
-        marginBottom: 24,
+        gap: 12,
     },
-    networkContainer: {
+    networkGrid: {
         flexDirection: 'row',
-        gap: 16,
-        marginBottom: 24,
+        flexWrap: 'wrap',
+        gap: 12,
     },
     networkCard: {
-        flex: 1,
+        width: '48.2%',
         padding: 16,
-        borderRadius: 16,
+        borderRadius: 20,
         borderWidth: 1,
         alignItems: 'center',
         justifyContent: 'center',
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.05,
+        shadowRadius: 16,
+        elevation: 2,
     },
     networkTitle: {
-        fontSize: 16,
+        fontSize: 15,
         fontWeight: 'bold',
         marginTop: 8,
     },
     networkSubtitle: {
         fontSize: 12,
-        marginTop: 4,
+        marginTop: 3,
+        textAlign: 'center',
+    },
+    handoffRowCard: {
+        borderRadius: 20,
+        borderWidth: 1,
+        padding: 14,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.05,
+        shadowRadius: 16,
+        elevation: 2,
+    },
+    handoffIconCircle: {
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    switchPill: {
+        borderRadius: 9999,
+        paddingHorizontal: 14,
+        paddingVertical: 8,
     },
     statCard: {
         flex: 1,
         padding: 16,
-        borderRadius: 12,
+        borderRadius: 20,
         borderWidth: 1,
         alignItems: 'center',
-        gap: 8,
+        gap: 6,
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.05,
+        shadowRadius: 16,
+        elevation: 2,
     },
     statValue: {
         fontSize: 24,
@@ -866,11 +1081,12 @@ const styles = StyleSheet.create({
     },
     statLabel: {
         fontSize: 12,
+        fontWeight: '600',
     },
     sectionTitle: {
         fontSize: 18,
         fontWeight: 'bold',
-        marginBottom: -8,
+        marginTop: 6,
     },
     subSectionTitle: {
         fontSize: 16,

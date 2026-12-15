@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, TouchableOpacity, FlatList, StyleSheet, ActivityIndicator } from 'react-native';
+import { View, Text, TouchableOpacity, FlatList, StyleSheet, ActivityIndicator, Platform, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { BellOff, MessageCircle, Search, ShieldAlert, Trash2, X } from 'lucide-react-native';
+import { BellOff, Handshake, MessageCircle, Search, ShieldAlert, ShieldCheck, Trash2, X } from 'lucide-react-native';
 import AppTextInput from '../../components/AppTextInput';
 import ConfirmModal from '../../components/ConfirmModal';
+import DesktopNavbar from '../../components/DesktopNavbar';
+import FloatingDock from '../../components/FloatingDock';
 import UserProfileModal from '../../components/UserProfileModal';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
@@ -35,6 +37,8 @@ export default function ChatInbox() {
     const { colors } = useTheme();
     const { user, token } = useAuth();
     const router = useRouter();
+    const { width } = useWindowDimensions();
+    const isDesktopWeb = Platform.OS === 'web' && width >= 960;
     const [conversations, setConversations] = useState<Conversation[]>([]);
     const [loading, setLoading] = useState(true);
     const [searchQuery, setSearchQuery] = useState('');
@@ -195,6 +199,11 @@ export default function ChatInbox() {
         setDeleteTarget(conv);
     };
 
+    const totalUnreadMsgs = useMemo(
+        () => conversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0),
+        [conversations]
+    );
+
     const renderItem = ({ item }: { item: Conversation }) => {
         const other = getOther(item);
         const lastMsg = item.messages[0];
@@ -202,15 +211,16 @@ export default function ChatInbox() {
         const hasUnread = unreadCount > 0;
         return (
             <TouchableOpacity
-                style={[styles.row, { borderBottomColor: colors.border }]}
+                style={[styles.cardRow, { backgroundColor: colors.surface, borderColor: colors.border }]}
                 onPress={() => handleOpenConversation(item)}
                 onLongPress={() => confirmDeleteConversation(item)}
                 delayLongPress={350}
+                activeOpacity={0.9}
             >
                 <TouchableOpacity
                     activeOpacity={0.8}
                     onPress={() => setProfileTarget({ userId: other.id, name: other.name, conversationId: item.id })}
-                    style={[styles.avatar, { backgroundColor: item.isBlockedByMe ? '#64748B' : '#7C3AED' }]}
+                    style={[styles.avatar, { backgroundColor: item.isBlockedByMe ? colors.placeholder : colors.primary }]}
                 >
                     <Text style={styles.avatarText}>{other.name[0].toUpperCase()}</Text>
                 </TouchableOpacity>
@@ -218,10 +228,10 @@ export default function ChatInbox() {
                     <View style={styles.rowHeader}>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, marginRight: 8 }}>
                             <Text style={[styles.name, { color: colors.text }]} numberOfLines={1}>{other.name}</Text>
-                            {item.muteChat && <BellOff size={14} color="#F59E0B" />}
+                            {item.muteChat && <BellOff size={14} color={colors.warning} />}
                             {item.isBlockedByMe && (
-                                <View style={{ backgroundColor: '#EF444420', paddingHorizontal: 6, paddingVertical: 1, borderRadius: 6 }}>
-                                    <Text style={{ color: '#EF4444', fontSize: 10, fontWeight: '700' }}>Blocked</Text>
+                                <View style={{ backgroundColor: colors.errorContainer, paddingHorizontal: 6, paddingVertical: 1, borderRadius: 9999 }}>
+                                    <Text style={{ color: colors.errorText, fontSize: 10, fontWeight: '700' }}>Blocked</Text>
                                 </View>
                             )}
                         </View>
@@ -229,6 +239,11 @@ export default function ChatInbox() {
                             {new Date(item.updatedAt).toLocaleDateString()}
                         </Text>
                     </View>
+                    {!!item.complaint?.name && (
+                        <Text style={[styles.context, { color: colors.secondary }]} numberOfLines={1}>
+                            Re: {item.complaint.name}
+                        </Text>
+                    )}
                     <View style={styles.previewRow}>
                         <Text
                             style={[
@@ -272,62 +287,91 @@ export default function ChatInbox() {
     };
 
     return (
-        <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['bottom']}>
-            {/* Search bar right below top Header */}
-            <View style={[styles.searchSection, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
-                <View style={[styles.searchBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
-                    <Search size={18} color={colors.textSecondary} />
-                    <AppTextInput
-                        style={[styles.searchInput, { color: colors.text }]}
-                        placeholder="Search messages or users..."
-                        value={searchQuery}
-                        onChangeText={setSearchQuery}
-                        returnKeyType="search"
-                    />
-                    {!!searchQuery && (
-                        <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                            <X size={16} color={colors.textSecondary} />
-                        </TouchableOpacity>
-                    )}
-                </View>
-            </View>
-            {!token || !user ? (
-                <View style={styles.emptyContainer}>
-                    <MessageCircle size={48} color={colors.primary} />
-                    <Text style={[styles.emptyTitle, { color: colors.text }]}>Login to View Messages</Text>
-                    <Text style={[styles.emptyDesc, { color: colors.textSecondary }]}>
-                        Sign in to see your chats and message item owners or finders safely in-app.
-                    </Text>
-                    <TouchableOpacity
-                        style={{ marginTop: 10, backgroundColor: colors.primary, paddingHorizontal: 22, paddingVertical: 12, borderRadius: 12 }}
-                        onPress={() => router.push({ pathname: '/auth/login', params: { redirect: '/chat' } } as never)}
-                    >
-                        <Text style={{ color: '#FFF', fontSize: 15, fontWeight: '700' }}>Login to Continue</Text>
-                    </TouchableOpacity>
-                </View>
-            ) : loading ? (
-                <View style={styles.center}><ActivityIndicator color={colors.primary} /></View>
+        <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={isDesktopWeb ? ['bottom'] : ['top']}>
+            {isDesktopWeb ? (
+                <DesktopNavbar activeRoute="chat" unreadMessages={totalUnreadMsgs} />
             ) : (
-                <FlatList
-                    data={displayedConversations}
-                    keyExtractor={i => i.id}
-                    renderItem={renderItem}
-                    keyboardShouldPersistTaps="handled"
-                    ListEmptyComponent={
-                        <View style={styles.emptyContainer}>
-                            <MessageCircle size={48} color={colors.textSecondary} />
-                            <Text style={[styles.emptyTitle, { color: colors.text }]}>
-                                {searchQuery.trim() ? 'No matching messages or users' : 'No conversations yet'}
-                            </Text>
-                            <Text style={[styles.emptyDesc, { color: colors.textSecondary }]}>
-                                {searchQuery.trim()
-                                    ? 'Try a different user name or message keyword.'
-                                    : 'When a Founder messages you about a found item, it will appear here.'}
-                            </Text>
-                        </View>
-                    }
-                />
+                <View style={[styles.airyHeader, { backgroundColor: colors.background }]}>
+                    <View>
+                        <Text style={[styles.airyTitle, { color: colors.text }]}>Verified Chats</Text>
+                        <Text style={[styles.airySub, { color: colors.textSecondary }]}>Private in-app chats • Phone hidden</Text>
+                    </View>
+                    <View style={[styles.protectedPill, { backgroundColor: colors.secondaryContainer }]}>
+                        <ShieldCheck size={14} color={colors.secondaryText} />
+                        <Text style={[styles.protectedText, { color: colors.secondaryText }]}>Protected</Text>
+                    </View>
+                </View>
             )}
+
+            <View style={[styles.bodyContainer, isDesktopWeb && styles.desktopBodyContainer]}>
+                {/* Pill Search Box */}
+                <View style={styles.searchSection}>
+                    <View style={[styles.searchBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                        <Search size={18} color={colors.primary} />
+                        <AppTextInput
+                            style={[styles.searchInput, { color: colors.text }]}
+                            placeholder="Search messages or users..."
+                            value={searchQuery}
+                            onChangeText={setSearchQuery}
+                            returnKeyType="search"
+                        />
+                        {!!searchQuery && (
+                            <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                                <X size={16} color={colors.textSecondary} />
+                            </TouchableOpacity>
+                        )}
+                    </View>
+                </View>
+
+                {!token || !user ? (
+                    <View style={[styles.emptyCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                        <MessageCircle size={44} color={colors.primary} />
+                        <Text style={[styles.emptyTitle, { color: colors.text }]}>Log In to View Messages</Text>
+                        <Text style={[styles.emptyDesc, { color: colors.textSecondary }]}>
+                            Sign in to see your chats and message item owners or finders safely in-app.
+                        </Text>
+                        <TouchableOpacity
+                            style={{ marginTop: 8, backgroundColor: colors.primary, paddingHorizontal: 22, paddingVertical: 12, borderRadius: 9999 }}
+                            onPress={() => router.push({ pathname: '/auth/login', params: { redirect: '/chat' } } as never)}
+                        >
+                            <Text style={{ color: '#FFF', fontSize: 15, fontWeight: '700' }}>Log In to Continue</Text>
+                        </TouchableOpacity>
+                    </View>
+                ) : loading ? (
+                    <View style={styles.center}><ActivityIndicator color={colors.primary} /></View>
+                ) : (
+                    <FlatList
+                        data={displayedConversations}
+                        keyExtractor={i => i.id}
+                        renderItem={renderItem}
+                        keyboardShouldPersistTaps="handled"
+                        contentContainerStyle={[styles.listContent, !isDesktopWeb && { paddingBottom: 112 }]}
+                        ListFooterComponent={
+                            <View style={[styles.handoffTipBox, { backgroundColor: colors.surfaceVariant }]}>
+                                <View style={[styles.handoffIcon, { backgroundColor: colors.surface }]}>
+                                    <Handshake size={18} color={colors.primary} />
+                                </View>
+                                <Text style={[styles.handoffText, { color: colors.textSecondary }]}>
+                                    Meet at a safe public spot before handing over items or settling rewards directly.
+                                </Text>
+                            </View>
+                        }
+                        ListEmptyComponent={
+                            <View style={[styles.emptyCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                                <MessageCircle size={44} color={colors.textSecondary} />
+                                <Text style={[styles.emptyTitle, { color: colors.text }]}>
+                                    {searchQuery.trim() ? 'No matching messages or users' : 'No conversations yet'}
+                                </Text>
+                                <Text style={[styles.emptyDesc, { color: colors.textSecondary }]}>
+                                    {searchQuery.trim()
+                                        ? 'Try a different user name or message keyword.'
+                                        : 'When someone contacts you about a lost or found item, the thread appears here.'}
+                                </Text>
+                            </View>
+                        }
+                    />
+                )}
+            </View>
 
             <ConfirmModal
                 visible={!!deleteTarget}
@@ -362,38 +406,100 @@ export default function ChatInbox() {
                     }));
                 }}
             />
+
+            <FloatingDock activeTab="chat" unreadMessages={totalUnreadMsgs} />
         </SafeAreaView>
     );
 }
 
 const styles = StyleSheet.create({
     container: { flex: 1 },
+    airyHeader: {
+        paddingHorizontal: 16,
+        paddingVertical: 12,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 10,
+    },
+    airyTitle: {
+        fontSize: 23,
+        fontWeight: '700',
+        letterSpacing: -0.3,
+    },
+    airySub: {
+        fontSize: 12.5,
+        marginTop: 2,
+    },
+    protectedPill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+        borderRadius: 9999,
+        paddingHorizontal: 11,
+        paddingVertical: 6,
+    },
+    protectedText: {
+        fontSize: 12,
+        fontWeight: '700',
+    },
+    bodyContainer: {
+        flex: 1,
+        width: '100%',
+    },
+    desktopBodyContainer: {
+        maxWidth: 840,
+        alignSelf: 'center',
+        paddingTop: 12,
+    },
     searchSection: {
-        paddingHorizontal: 14,
-        paddingVertical: 10,
-        borderBottomWidth: 1,
+        paddingHorizontal: 16,
+        paddingBottom: 10,
     },
     searchBox: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 10,
         borderWidth: 1,
-        borderRadius: 12,
-        paddingHorizontal: 12,
-        height: 44,
+        borderRadius: 9999,
+        paddingHorizontal: 14,
+        height: 46,
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.05,
+        shadowRadius: 16,
+        elevation: 2,
     },
     searchInput: {
         flex: 1,
-        fontSize: 15,
+        fontSize: 14.5,
         height: '100%',
     },
     center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-    row: { flexDirection: 'row', alignItems: 'center', padding: 16, borderBottomWidth: 1, gap: 14 },
-    avatar: { width: 50, height: 50, borderRadius: 25, justifyContent: 'center', alignItems: 'center' },
-    avatarText: { color: '#FFF', fontWeight: 'bold', fontSize: 20 },
-    rowContent: { flex: 1 },
-    rowHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
-    previewRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    listContent: {
+        paddingHorizontal: 16,
+        paddingTop: 4,
+        paddingBottom: 32,
+        gap: 10,
+    },
+    cardRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        padding: 14,
+        borderRadius: 20,
+        borderWidth: 1,
+        gap: 12,
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.05,
+        shadowRadius: 16,
+        elevation: 2,
+    },
+    avatar: { width: 48, height: 48, borderRadius: 24, justifyContent: 'center', alignItems: 'center' },
+    avatarText: { color: '#FFF', fontWeight: 'bold', fontSize: 18 },
+    rowContent: { flex: 1, minWidth: 0 },
+    rowHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 3 },
+    previewRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 },
     unreadBadge: {
         minWidth: 22,
         height: 22,
@@ -407,11 +513,39 @@ const styles = StyleSheet.create({
         fontSize: 11,
         fontWeight: '700',
     },
-    name: { fontSize: 16, fontWeight: '600' },
+    name: { fontSize: 15.5, fontWeight: '700' },
     time: { fontSize: 12 },
-    context: { fontSize: 12, fontWeight: '600', marginBottom: 2 },
-    preview: { fontSize: 14 },
-    emptyContainer: { flex: 1, alignItems: 'center', paddingTop: 80, paddingHorizontal: 32, gap: 12 },
-    emptyTitle: { fontSize: 20, fontWeight: '700' },
-    emptyDesc: { fontSize: 15, textAlign: 'center', lineHeight: 22 },
+    context: { fontSize: 12, fontWeight: '600' },
+    preview: { fontSize: 13.5 },
+    emptyCard: {
+        marginHorizontal: 16,
+        marginTop: 20,
+        borderRadius: 22,
+        borderWidth: 1,
+        alignItems: 'center',
+        padding: 28,
+        gap: 10,
+    },
+    emptyTitle: { fontSize: 18, fontWeight: '700', textAlign: 'center' },
+    emptyDesc: { fontSize: 14, textAlign: 'center', lineHeight: 20 },
+    handoffTipBox: {
+        marginTop: 6,
+        borderRadius: 20,
+        padding: 14,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+    },
+    handoffIcon: {
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    handoffText: {
+        flex: 1,
+        fontSize: 12.5,
+        lineHeight: 18,
+    },
 });

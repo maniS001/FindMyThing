@@ -1,33 +1,29 @@
-import { useFocusEffect, useRouter } from 'expo-router';
 import * as Location from 'expo-location';
+import { useFocusEffect, useRouter } from 'expo-router';
 import {
+    AlertCircle,
+    ArrowRight,
+    Award,
     Bell,
-    BookOpen,
-    Building2,
-    Calendar,
-    ChevronRight,
-    HelpCircle,
+    Compass,
+    HandHeart,
+    Lock,
+    Map as MapIcon,
     MapPin,
-    Menu,
-    MessageCircle,
     Navigation,
-    Phone,
+    PackageCheck,
     Plus,
     Search,
-    Settings,
+    ShieldCheck,
     SlidersHorizontal,
-    User,
-    Users,
     X,
 } from 'lucide-react-native';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     FlatList,
     Image,
-    KeyboardAvoidingView,
     Linking,
-    Modal,
     Platform,
     RefreshControl,
     ScrollView,
@@ -39,7 +35,9 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AppTextInput from '../components/AppTextInput';
-import Card from '../components/Card';
+import DesktopNavbar from '../components/DesktopNavbar';
+import FloatingDock from '../components/FloatingDock';
+import LiveMapCanvas, { MapPinItem } from '../components/LiveMapCanvas';
 import { API_URL } from '../constants/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -47,8 +45,28 @@ import { Complaint, Item, searchComplaints, searchReportedItems } from '../store
 import { showAlert } from '../utils/alert';
 import { wakeUpServer } from '../utils/serverWakeUp';
 
-type HomeSection = 'LOST' | 'FOUND';
+type HomeFilter = 'ALL' | 'LOST' | 'FOUND' | 'BOUNTY';
 type FilterScope = 'RADIUS' | 'COMMUNITY' | 'ORGANIZATION';
+
+interface UnifiedListing {
+    key: string;
+    id: string;
+    kind: 'LOST' | 'FOUND';
+    title: string;
+    description: string;
+    location: string;
+    category?: string;
+    date?: string;
+    distanceKm?: number;
+    latitude?: number;
+    longitude?: number;
+    cashPrize?: string;
+    status?: string;
+    imageUri?: string;
+    exposePhoneNumber?: boolean;
+    contactInfo?: string;
+    raw: any;
+}
 
 const CATEGORIES = [
     'All',
@@ -66,25 +84,36 @@ const CATEGORIES = [
 
 const RADIUS_OPTIONS = ['All', '1', '2', '5', '10', '100', '250', '500'];
 
+function parseFirstImage(raw: any, fallbackUri?: string): string | undefined {
+    try {
+        if (Array.isArray(raw) && raw.length > 0) return raw[0];
+        if (typeof raw === 'string' && raw.trim()) {
+            if (raw.trim().startsWith('[')) {
+                const parsed = JSON.parse(raw);
+                if (Array.isArray(parsed) && parsed.length > 0) return parsed[0];
+            } else {
+                return raw;
+            }
+        }
+    } catch {}
+    return fallbackUri;
+}
+
 export default function LandingScreen() {
     const router = useRouter();
     const { colors } = useTheme();
     const { token, user } = useAuth();
     const { width } = useWindowDimensions();
-    const numColumns = width >= 640 ? 2 : 1;
+    const isDesktopWeb = Platform.OS === 'web' && width >= 960;
     const isLoggedIn = Boolean(token && user);
 
-    const [activeSection, setActiveSection] = useState<HomeSection>('LOST');
+    const [activeFilter, setActiveFilter] = useState<HomeFilter>('ALL');
     const [reportedItems, setReportedItems] = useState<Item[]>([]);
     const [complaints, setComplaints] = useState<Complaint[]>([]);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
 
-    // Independent search queries per section
-    const [lostQuery, setLostQuery] = useState('');
-    const [foundQuery, setFoundQuery] = useState('');
-
-    // Shared filter panel state
+    const [searchQuery, setSearchQuery] = useState('');
     const [showFilters, setShowFilters] = useState(false);
     const [filterType, setFilterType] = useState<FilterScope>('RADIUS');
     const [filterRadius, setFilterRadius] = useState('All');
@@ -94,13 +123,11 @@ export default function LandingScreen() {
     const [comms, setComms] = useState<any[]>([]);
     const [orgs, setOrgs] = useState<any[]>([]);
 
-    // Bottom navigation state (unread counts + "More" menu)
     const [unreadNotifications, setUnreadNotifications] = useState(0);
-    const [unreadMessages, setUnreadMessages] = useState(0);
-    const [moreMenuVisible, setMoreMenuVisible] = useState(false);
-
     const [locationHint, setLocationHint] = useState<string | null>(null);
     const [locationIssue, setLocationIssue] = useState<'services_disabled' | 'permission_denied' | 'unavailable' | null>(null);
+    const [userCoords, setUserCoords] = useState<{ latitude: number; longitude: number } | null>(null);
+    const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
 
     const navLockRef = useRef(false);
     const cachedCoordsRef = useRef<{ lat?: number; lng?: number; fetchedAt: number }>({ fetchedAt: 0 });
@@ -117,6 +144,7 @@ export default function LandingScreen() {
             if (filterType !== 'RADIUS') setFilterType('RADIUS');
             setSelectedCommunity(null);
             setSelectedOrg(null);
+            setUnreadNotifications(0);
             return;
         }
         fetch(`${API_URL}/users/me/communities`, { headers: { Authorization: `Bearer ${token}` } })
@@ -126,6 +154,12 @@ export default function LandingScreen() {
         fetch(`${API_URL}/users/me/orgs`, { headers: { Authorization: `Bearer ${token}` } })
             .then(async (r) => (r.ok ? r.json() : []))
             .then((d) => setOrgs(Array.isArray(d) ? d : []))
+            .catch(() => {});
+        fetch(`${API_URL}/notifications/unread-count`, { headers: { Authorization: `Bearer ${token}` } })
+            .then(async (r) => (r.ok ? r.json() : null))
+            .then((d) => {
+                if (d && typeof d.count === 'number') setUnreadNotifications(d.count);
+            })
             .catch(() => {});
     }, [token]);
 
@@ -149,6 +183,7 @@ export default function LandingScreen() {
                     });
                     if (res.lat !== undefined && res.lng !== undefined) {
                         cachedCoordsRef.current = { lat: res.lat, lng: res.lng, fetchedAt: Date.now() };
+                        setUserCoords({ latitude: res.lat, longitude: res.lng });
                     }
                     return res;
                 }
@@ -156,26 +191,21 @@ export default function LandingScreen() {
             }
 
             const servicesEnabled = await Location.hasServicesEnabledAsync();
-            if (!servicesEnabled) {
-                return { issue: 'services_disabled' };
-            }
+            if (!servicesEnabled) return { issue: 'services_disabled' };
 
             const perm = forcePrompt
                 ? await Location.requestForegroundPermissionsAsync()
                 : await Location.getForegroundPermissionsAsync();
-            if (perm.status !== 'granted') {
-                return { issue: 'permission_denied' };
-            }
+            if (perm.status !== 'granted') return { issue: 'permission_denied' };
 
             let loc = null;
             try {
                 loc = await Location.getLastKnownPositionAsync({});
-                if (!loc) {
-                    loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-                }
+                if (!loc) loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
             } catch {}
             if (loc) {
                 cachedCoordsRef.current = { lat: loc.coords.latitude, lng: loc.coords.longitude, fetchedAt: Date.now() };
+                setUserCoords({ latitude: loc.coords.latitude, longitude: loc.coords.longitude });
                 return { lat: loc.coords.latitude, lng: loc.coords.longitude };
             }
             return { issue: 'unavailable' };
@@ -185,9 +215,7 @@ export default function LandingScreen() {
     }, []);
 
     const fetchFeed = useCallback(async (overrides?: {
-        section?: HomeSection;
-        lostQ?: string;
-        foundQ?: string;
+        q?: string;
         type?: FilterScope;
         radius?: string;
         category?: string;
@@ -201,8 +229,7 @@ export default function LandingScreen() {
         const activeCategory = overrides?.category ?? selectedCategory;
         const activeCommunity = overrides?.community !== undefined ? overrides.community : selectedCommunity;
         const activeOrg = overrides?.org !== undefined ? overrides.org : selectedOrg;
-        const qLost = overrides?.lostQ !== undefined ? overrides.lostQ : lostQuery;
-        const qFound = overrides?.foundQ !== undefined ? overrides.foundQ : foundQuery;
+        const q = overrides?.q !== undefined ? overrides.q : searchQuery;
 
         if (!overrides?.silent) setLoading(true);
         setLocationHint(null);
@@ -214,9 +241,7 @@ export default function LandingScreen() {
             let radiusNum: number | undefined;
 
             if (activeType === 'RADIUS') {
-                if (activeRadius !== 'All') {
-                    radiusNum = parseFloat(activeRadius);
-                }
+                if (activeRadius !== 'All') radiusNum = parseFloat(activeRadius);
                 const coords = await getDeviceCoords(Boolean(overrides?.promptLocation));
                 lat = coords.lat;
                 lng = coords.lng;
@@ -232,7 +257,7 @@ export default function LandingScreen() {
                         showAlert(
                             'Turn On Location',
                             Platform.OS === 'web'
-                                ? 'Location access is off or blocked. Please enable location in your browser settings to filter nearby items.'
+                                ? 'Location access is off or blocked. Enable location in browser settings to filter nearby items.'
                                 : 'Your location is turned off. Turn on location to filter nearby items.',
                             [
                                 { text: 'Not Now', style: 'cancel' },
@@ -248,8 +273,8 @@ export default function LandingScreen() {
             const catParam = activeCategory !== 'All' ? activeCategory : undefined;
 
             const [itemsData, complaintsData] = await Promise.all([
-                searchReportedItems(qLost, commId, orgId, lat, lng, radiusNum, catParam),
-                searchComplaints(qFound, commId, orgId, lat, lng, radiusNum, catParam),
+                searchReportedItems(q, commId, orgId, lat, lng, radiusNum, catParam),
+                searchComplaints(q, commId, orgId, lat, lng, radiusNum, catParam),
             ]);
 
             setReportedItems(itemsData);
@@ -258,14 +283,12 @@ export default function LandingScreen() {
             setLoading(false);
             setRefreshing(false);
         }
-    }, [filterType, filterRadius, selectedCategory, selectedCommunity, selectedOrg, lostQuery, foundQuery, getDeviceCoords]);
+    }, [filterType, filterRadius, selectedCategory, selectedCommunity, selectedOrg, searchQuery, getDeviceCoords]);
 
     const requestTurnOnLocation = async (issueType?: 'services_disabled' | 'permission_denied' | 'unavailable') => {
         if (Platform.OS === 'android') {
             if (issueType === 'services_disabled') {
-                try {
-                    await Location.enableNetworkProviderAsync();
-                } catch {}
+                try { await Location.enableNetworkProviderAsync(); } catch {}
             } else if (issueType === 'permission_denied') {
                 const { status } = await Location.requestForegroundPermissionsAsync();
                 if (status !== 'granted') {
@@ -283,930 +306,1413 @@ export default function LandingScreen() {
         await fetchFeed({ promptLocation: true });
     };
 
-    const fetchUnreadCounts = useCallback(async () => {
-        if (!token) {
-            setUnreadNotifications(0);
-            setUnreadMessages(0);
-            return;
-        }
-        try {
-            const [notifRes, convRes] = await Promise.all([
-                fetch(`${API_URL}/notifications/unread-count`, { headers: { Authorization: `Bearer ${token}` } }).catch(() => null),
-                fetch(`${API_URL}/conversations`, { headers: { Authorization: `Bearer ${token}` } }).catch(() => null),
-            ]);
-            if (notifRes && notifRes.ok) {
-                const nd = await notifRes.json().catch(() => null);
-                if (nd && typeof nd.count === 'number') setUnreadNotifications(nd.count);
-            }
-            if (convRes && convRes.ok) {
-                const cd = await convRes.json().catch(() => null);
-                if (Array.isArray(cd)) {
-                    const totalMsgUnread = cd.reduce((sum: number, c: any) => sum + (Number(c?.unreadCount) || 0), 0);
-                    setUnreadMessages(totalMsgUnread);
-                }
-            }
-        } catch {}
-    }, [token]);
-
-    useEffect(() => {
-        fetchUnreadCounts();
-        if (!token) return;
-        const interval = setInterval(fetchUnreadCounts, 30000);
-        return () => clearInterval(interval);
-    }, [token, fetchUnreadCounts]);
-
     useFocusEffect(
         useCallback(() => {
             navLockRef.current = false;
-            fetchUnreadCounts();
             fetchFeed({ silent: reportedItems.length > 0 || complaints.length > 0 });
-        }, [token, fetchUnreadCounts])
+        }, [token])
     );
 
-    // Trigger live search smoothly when typing since there is no separate search icon button
     useEffect(() => {
         if (!searchDidMountRef.current) {
             searchDidMountRef.current = true;
             return;
         }
-        const timer = setTimeout(() => {
-            fetchFeed({ silent: true, lostQ: lostQuery, foundQ: foundQuery });
+        const t = setTimeout(() => {
+            fetchFeed({ silent: true, q: searchQuery });
         }, 350);
-        return () => clearTimeout(timer);
-    }, [lostQuery, foundQuery]);
+        return () => clearTimeout(t);
+    }, [searchQuery]);
 
     const navigateOnce = (target: any) => {
         if (navLockRef.current) return;
         navLockRef.current = true;
         router.push(target);
-        setTimeout(() => { navLockRef.current = false; }, 800);
+        setTimeout(() => { navLockRef.current = false; }, 700);
     };
 
-    const handleProtectedNav = (route: string, hint?: string) => {
-        if (!isLoggedIn) {
-            navigateOnce({
-                pathname: '/auth/login',
-                params: hint ? { redirect: route, hint } : { redirect: route === '/account' ? '/' : route },
-            });
-            return;
-        }
-        navigateOnce(route);
-    };
+    const bountyCount = useMemo(() => complaints.filter((c) => Boolean(c.cashPrize?.trim())).length, [complaints]);
 
-    const currentQuery = activeSection === 'LOST' ? lostQuery : foundQuery;
-    const setCurrentQuery = (val: string) => {
-        if (activeSection === 'LOST') setLostQuery(val);
-        else setFoundQuery(val);
-    };
+    const unifiedFeed = useMemo<UnifiedListing[]>(() => {
+        const lostCards: UnifiedListing[] = complaints.map((c) => ({
+            key: `lost-${c.id}`,
+            id: c.id,
+            kind: 'LOST',
+            title: c.name,
+            description: c.description,
+            location: c.location,
+            category: c.category,
+            date: c.date,
+            distanceKm: typeof c.distanceKm === 'number' ? c.distanceKm : undefined,
+            latitude: c.latitude,
+            longitude: c.longitude,
+            cashPrize: c.cashPrize,
+            status: c.status,
+            imageUri: parseFirstImage(c.imageUris),
+            exposePhoneNumber: c.exposePhoneNumber,
+            contactInfo: c.contactInfo,
+            raw: c,
+        }));
+        const foundCards: UnifiedListing[] = reportedItems.map((i) => ({
+            key: `found-${i.id}`,
+            id: i.id,
+            kind: 'FOUND',
+            title: i.name,
+            description: i.description,
+            location: i.location,
+            category: i.category,
+            date: i.date,
+            distanceKm: typeof i.distanceKm === 'number' ? i.distanceKm : undefined,
+            latitude: i.latitude,
+            longitude: i.longitude,
+            imageUri: parseFirstImage(i.imageUris, i.imageUri),
+            raw: i,
+        }));
+
+        if (activeFilter === 'LOST') return lostCards;
+        if (activeFilter === 'FOUND') return foundCards;
+        if (activeFilter === 'BOUNTY') return lostCards.filter((l) => Boolean(l.cashPrize?.trim()));
+        return [...lostCards, ...foundCards];
+    }, [complaints, reportedItems, activeFilter]);
+
+    const mapPins = useMemo<MapPinItem[]>(() => {
+        return unifiedFeed
+            .filter((item) => typeof item.latitude === 'number' && typeof item.longitude === 'number')
+            .map((item) => ({
+                id: item.id,
+                kind: item.kind,
+                title: item.title,
+                subtitle: item.description,
+                location: item.location,
+                latitude: item.latitude as number,
+                longitude: item.longitude as number,
+                cashPrize: item.cashPrize,
+                distanceKm: item.distanceKm,
+                imageUri: item.imageUri,
+                raw: item.raw,
+            }));
+    }, [unifiedFeed]);
+
+    const selectedPin = useMemo(() => {
+        return mapPins.find((p) => p.id === selectedPinId) || mapPins[0] || null;
+    }, [mapPins, selectedPinId]);
+
+    const hasCustomFilter = filterType !== 'RADIUS' || filterRadius !== 'All' || selectedCategory !== 'All';
 
     const activeFilterSummary = () => {
         const scopeLabel =
             filterType === 'COMMUNITY' && selectedCommunity
-                ? `👥 ${selectedCommunity.name}`
+                ? selectedCommunity.name
                 : filterType === 'ORGANIZATION' && selectedOrg
-                    ? `🏢 ${selectedOrg.name}`
+                    ? selectedOrg.name
                     : filterRadius === 'All'
-                        ? '📍 All locations'
-                        : `📍 ${filterRadius} km`;
-        return selectedCategory !== 'All' ? `${scopeLabel} • ${selectedCategory}` : scopeLabel;
+                        ? 'All Locations'
+                        : `Within ${filterRadius} km`;
+        return selectedCategory !== 'All' ? `${scopeLabel} · ${selectedCategory}` : scopeLabel;
     };
 
-    const hasCustomFilter =
-        filterType !== 'RADIUS' || filterRadius !== 'All' || selectedCategory !== 'All';
-
-    const parseImageList = (raw: any, fallbackUri?: string): string[] => {
-        let images: string[] = [];
-        try {
-            if (Array.isArray(raw)) {
-                images = raw;
-            } else if (typeof raw === 'string' && raw.trim()) {
-                if (raw.trim().startsWith('[')) {
-                    const parsed = JSON.parse(raw);
-                    if (Array.isArray(parsed)) images = parsed;
-                } else {
-                    images = [raw];
-                }
-            }
-        } catch {}
-        if (images.length === 0 && fallbackUri) images = [fallbackUri];
-        return images;
+    const openListing = (item: UnifiedListing) => {
+        if (item.kind === 'FOUND') {
+            navigateOnce(`/victim/claim/${item.id}`);
+        } else {
+            navigateOnce({ pathname: '/founder/complaint-detail', params: { id: item.id } });
+        }
     };
 
-    const renderReportedItemCard = ({ item }: { item: Item }) => {
-        const images = parseImageList(item.imageUris, item.imageUri);
+    const renderBadge = (item: UnifiedListing) => {
+        if (item.kind === 'FOUND') {
+            return (
+                <View style={[styles.badgePill, { backgroundColor: colors.surfaceVariant }]}>
+                    <PackageCheck size={12} color={colors.primary} />
+                    <Text style={[styles.badgeText, { color: colors.primary }]}>Found • Verify Owner</Text>
+                </View>
+            );
+        }
+        if (item.cashPrize) {
+            return (
+                <View style={[styles.badgePill, { backgroundColor: colors.bountyContainer }]}>
+                    <Award size={12} color={colors.bountyText} />
+                    <Text style={[styles.badgeText, styles.monoText, { color: colors.bountyText }]}>{item.cashPrize} Reward</Text>
+                </View>
+            );
+        }
         return (
-            <TouchableOpacity
-                onPress={() => navigateOnce(`/victim/claim/${item.id}`)}
-                activeOpacity={0.9}
-                style={[styles.cardWrapper, numColumns > 1 && { maxWidth: '48.8%' }]}
-            >
-                <Card style={styles.card}>
-                    {images.length > 0 ? (
-                        <View style={[styles.itemImage, styles.noImagePlaceholder, { backgroundColor: colors.background, borderColor: colors.border }]}>
-                            <Text style={{ fontSize: 22, marginBottom: 4 }}>🔒</Text>
-                            <Text style={[styles.noImageText, { color: colors.textSecondary, textAlign: 'center' }]}>
-                                Photo hidden until verified
-                            </Text>
-                        </View>
-                    ) : (
-                        <View style={[styles.itemImage, styles.noImagePlaceholder, { backgroundColor: colors.background, borderColor: colors.border }]}>
-                            <Text style={[styles.noImageText, { color: colors.textSecondary }]}>No Image</Text>
-                        </View>
-                    )}
-
-                    <View style={styles.itemHeader}>
-                        <Text style={[styles.itemName, { color: colors.text }]} numberOfLines={1}>{item.name}</Text>
-                        <View style={[styles.badge, { backgroundColor: '#3B82F620' }]}>
-                            <Text style={[styles.badgeText, { color: '#3B82F6' }]}>Found</Text>
-                        </View>
-                    </View>
-
-                    {!!item.category && (
-                        <Text style={[styles.categoryChip, { color: colors.textSecondary }]} numberOfLines={1}>
-                            {item.category}
-                        </Text>
-                    )}
-
-                    <View style={styles.metaRow}>
-                        <MapPin size={15} color={colors.textSecondary} />
-                        <Text style={[styles.itemMeta, { color: colors.textSecondary, flex: 1 }]} numberOfLines={1}>
-                            {item.location}
-                        </Text>
-                        {typeof item.distanceKm === 'number' && (
-                            <View style={[styles.distanceBadge, { backgroundColor: '#3B82F618' }]}>
-                                <Text style={[styles.distanceBadgeText, { color: '#3B82F6' }]}>
-                                    {item.distanceKm < 1 ? `${Math.round(item.distanceKm * 1000)} m` : `${item.distanceKm.toFixed(1)} km`}
-                                </Text>
-                            </View>
-                        )}
-                    </View>
-
-                    <View style={styles.metaRow}>
-                        <Calendar size={15} color={colors.textSecondary} />
-                        <Text style={[styles.itemMeta, { color: colors.textSecondary }]}>{item.date}</Text>
-                    </View>
-
-                    <Text style={[styles.description, { color: colors.textSecondary }]} numberOfLines={2}>
-                        {item.description}
-                    </Text>
-
-                    <View style={[styles.footer, { borderTopColor: colors.border }]}>
-                        <Text style={{ color: '#3B82F6', fontSize: 13, fontWeight: '700' }}>Tap to Claim</Text>
-                        <ChevronRight size={18} color="#3B82F6" />
-                    </View>
-                </Card>
-            </TouchableOpacity>
+            <View style={[styles.badgePill, { backgroundColor: colors.errorContainer }]}>
+                <AlertCircle size={12} color={colors.errorText} />
+                <Text style={[styles.badgeText, { color: colors.errorText }]}>
+                    {item.status === 'NOTIFIED' ? 'Lost • Tip Sent' : 'Lost • Free'}
+                </Text>
+            </View>
         );
     };
 
-    const renderComplaintCard = ({ item }: { item: Complaint }) => {
-        const images = parseImageList(item.imageUris);
-        return (
-            <TouchableOpacity
-                onPress={() => navigateOnce({ pathname: '/founder/complaint-detail', params: { id: item.id } })}
-                activeOpacity={0.9}
-                style={[styles.cardWrapper, numColumns > 1 && { maxWidth: '48.8%' }]}
-            >
-                <Card style={styles.card}>
-                    {images.length > 0 ? (
-                        <Image
-                            source={{ uri: images[0] }}
-                            style={[styles.itemImage, { backgroundColor: colors.background }]}
-                            resizeMode="contain"
-                        />
-                    ) : (
-                        <View style={[styles.itemImage, styles.noImagePlaceholder, { backgroundColor: colors.background, borderColor: colors.border }]}>
-                            <Text style={[styles.noImageText, { color: colors.textSecondary }]}>No Image</Text>
-                        </View>
-                    )}
-
-                    <View style={styles.itemHeader}>
-                        <Text style={[styles.itemName, { color: colors.text }]} numberOfLines={1}>{item.name}</Text>
-                        <View style={[styles.badge, { backgroundColor: item.status === 'NOTIFIED' ? colors.primary + '20' : '#EF444420' }]}>
-                            <Text style={[styles.badgeText, { color: item.status === 'NOTIFIED' ? colors.primary : '#EF4444' }]}>
-                                {item.status === 'NOTIFIED' ? 'Notified' : 'Lost'}
-                            </Text>
-                        </View>
+    const renderMobileCard = ({ item }: { item: UnifiedListing }) => (
+        <TouchableOpacity
+            activeOpacity={0.9}
+            onPress={() => openListing(item)}
+            style={[
+                styles.mobileCard,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+        >
+            <View style={styles.mobileCardTop}>
+                {item.kind === 'FOUND' ? (
+                    <View style={[styles.thumbBox, styles.hiddenPhotoBox, { backgroundColor: colors.surfaceContainer }]}>
+                        <Lock size={18} color={colors.textSecondary} />
+                        <Text style={[styles.hiddenPhotoText, { color: colors.textSecondary }]}>Verify</Text>
                     </View>
-
-                    {!!item.category && (
-                        <Text style={[styles.categoryChip, { color: colors.textSecondary }]} numberOfLines={1}>
-                            {item.category}
-                        </Text>
-                    )}
-
-                    <View style={styles.metaRow}>
-                        <MapPin size={15} color={colors.textSecondary} />
-                        <Text style={[styles.itemMeta, { color: colors.textSecondary, flex: 1 }]} numberOfLines={1}>
-                            {item.location}
-                        </Text>
-                        {typeof item.distanceKm === 'number' && (
-                            <View style={[styles.distanceBadge, { backgroundColor: '#10B98118' }]}>
-                                <Text style={[styles.distanceBadgeText, { color: '#10B981' }]}>
-                                    {item.distanceKm < 1 ? `${Math.round(item.distanceKm * 1000)} m` : `${item.distanceKm.toFixed(1)} km`}
-                                </Text>
-                            </View>
-                        )}
-                    </View>
-
-                    <View style={styles.metaRow}>
-                        <Calendar size={15} color={colors.textSecondary} />
-                        <Text style={[styles.itemMeta, { color: colors.textSecondary }]}>{item.date}</Text>
-                    </View>
-
-                    {!!item.cashPrize && (
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 4, backgroundColor: '#10B98115', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, alignSelf: 'flex-start' }}>
-                            <Text style={{ fontSize: 13 }}>💰</Text>
-                            <Text style={{ color: '#10B981', fontWeight: '700', fontSize: 12 }}>Reward: {item.cashPrize}</Text>
-                        </View>
-                    )}
-
-                    <Text style={[styles.description, { color: colors.textSecondary }]} numberOfLines={2}>
-                        {item.description}
-                    </Text>
-
-                    <View style={[styles.footer, { borderTopColor: colors.border }]}>
-                        {!token ? (
-                            <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '700' }}>
-                                🔐 Login to see message & call options
-                            </Text>
-                        ) : item.exposePhoneNumber && item.contactInfo ? (
-                            <Text style={{ color: '#10B981', fontSize: 12, fontWeight: '700' }}>
-                                📞 Direct Call: {item.contactInfo}
-                            </Text>
-                        ) : (
-                            <Text style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '600' }}>
-                                🔒 In-App Call & Message
-                            </Text>
-                        )}
-                        <ChevronRight size={18} color={colors.textSecondary} />
-                    </View>
-                </Card>
-            </TouchableOpacity>
-        );
-    };
-
-    const activeAccent = activeSection === 'LOST' ? '#3B82F6' : '#10B981';
-
-    const moreMenuItems = [
-        { icon: <Phone size={20} color={colors.text} />, label: 'Call History', route: '/calls', authRequired: true },
-        { icon: <Building2 size={20} color={colors.text} />, label: 'Organizations', route: '/account/organizations', authRequired: true },
-        { icon: <Settings size={20} color={colors.text} />, label: 'Settings', route: '/settings', authRequired: false },
-        { icon: <BookOpen size={20} color={colors.text} />, label: 'App Manual', route: '/manual', authRequired: false },
-        { icon: <HelpCircle size={20} color={colors.text} />, label: 'Help & Support', route: '/help', authRequired: false },
-    ];
-
-    return (
-        <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'bottom']}>
-            <KeyboardAvoidingView
-                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-                style={{ flex: 1, minHeight: 0 }}
-            >
-                {/* Top Search + Filter + New Bar (replaces the old Top Header) */}
-                <View style={[styles.toolbarOuter, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
-                    <View style={styles.toolbarInner}>
-                        <View style={styles.searchRow}>
-                            <View style={[styles.searchBox, { backgroundColor: colors.background, borderColor: colors.inputBorder }]}>
-                                <AppTextInput
-                                    style={[styles.searchInput, { color: colors.text }]}
-                                    placeholder={activeSection === 'LOST' ? 'Search found items...' : 'Search lost complaints...'}
-                                    value={currentQuery}
-                                    onChangeText={setCurrentQuery}
-                                    returnKeyType="search"
-                                    onSubmitEditing={() => fetchFeed()}
-                                />
-                                {!!currentQuery && (
-                                    <TouchableOpacity
-                                        onPress={() => {
-                                            if (activeSection === 'LOST') {
-                                                setLostQuery('');
-                                                fetchFeed({ lostQ: '' });
-                                            } else {
-                                                setFoundQuery('');
-                                                fetchFeed({ foundQ: '' });
-                                            }
-                                        }}
-                                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                                    >
-                                        <X size={16} color={colors.textSecondary} />
-                                    </TouchableOpacity>
-                                )}
-                            </View>
-
-                            <TouchableOpacity
-                                onPress={() => setShowFilters((v) => !v)}
-                                style={[
-                                    styles.squareIconBtn,
-                                    {
-                                        borderWidth: 1,
-                                        borderColor: showFilters || hasCustomFilter ? activeAccent : colors.border,
-                                        backgroundColor: showFilters || hasCustomFilter ? activeAccent + '18' : colors.background,
-                                    },
-                                ]}
-                                activeOpacity={0.85}
-                            >
-                                <SlidersHorizontal size={18} color={showFilters || hasCustomFilter ? activeAccent : colors.text} />
-                                {hasCustomFilter && (
-                                    <View style={[styles.filterActiveDot, { backgroundColor: activeAccent }]} />
-                                )}
-                            </TouchableOpacity>
-
-                            <TouchableOpacity
-                                onPress={() => navigateOnce(activeSection === 'LOST' ? '/victim/search' : '/founder/report')}
-                                style={[styles.newBtn, { backgroundColor: activeAccent }]}
-                                activeOpacity={0.85}
-                            >
-                                <Plus size={16} color="#FFF" />
-                                <Text style={styles.newBtnText}>New</Text>
-                            </TouchableOpacity>
-                        </View>
-
-                        {/* Compact Active Filter Strip (only shown when custom filters are applied) */}
-                        {hasCustomFilter && (
-                            <View style={styles.statusStrip}>
-                                <View style={[styles.filterPill, { backgroundColor: activeAccent + '14', borderColor: activeAccent + '45' }]}>
-                                    <Text style={{ color: activeAccent, fontSize: 11, fontWeight: '700' }}>
-                                        {activeFilterSummary()}
-                                    </Text>
-                                </View>
-                                <TouchableOpacity
-                                    onPress={() => {
-                                        setFilterType('RADIUS');
-                                        setFilterRadius('All');
-                                        setSelectedCategory('All');
-                                        setSelectedCommunity(null);
-                                        setSelectedOrg(null);
-                                        fetchFeed({ type: 'RADIUS', radius: 'All', category: 'All', community: null, org: null });
-                                    }}
-                                >
-                                    <Text style={{ color: colors.textSecondary, fontSize: 11, fontWeight: '600' }}>Reset filters</Text>
-                                </TouchableOpacity>
-                            </View>
-                        )}
-
-                        {locationHint && filterType === 'RADIUS' && (
-                            <View style={[styles.locationBanner, { backgroundColor: '#F59E0B18', borderColor: '#F59E0B60' }]}>
-                                <Navigation size={15} color="#D97706" />
-                                <Text style={[styles.locationBannerText, { color: colors.text }]}>{locationHint}</Text>
-                                <TouchableOpacity
-                                    style={[styles.turnOnBtn, { backgroundColor: activeAccent }]}
-                                    onPress={() => requestTurnOnLocation(locationIssue || 'services_disabled')}
-                                >
-                                    <Text style={styles.turnOnBtnText}>Turn On</Text>
-                                </TouchableOpacity>
-                            </View>
-                        )}
-
-                        {/* Expandable Filter Panel (Scope + Distance + Category) */}
-                        {showFilters && (
-                            <View style={[styles.filterPanel, { backgroundColor: colors.background, borderColor: colors.border }]}>
-                                <Text style={[styles.filterLabel, { color: colors.text }]}>Category</Text>
-                                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipScroll}>
-                                    {CATEGORIES.map((cat) => {
-                                        const active = selectedCategory === cat;
-                                        return (
-                                            <TouchableOpacity
-                                                key={cat}
-                                                style={[
-                                                    styles.chip,
-                                                    {
-                                                        borderColor: active ? activeAccent : colors.border,
-                                                        backgroundColor: active ? activeAccent : colors.surface,
-                                                    },
-                                                ]}
-                                                onPress={() => setSelectedCategory(cat)}
-                                            >
-                                                <Text style={{ color: active ? '#FFF' : colors.text, fontSize: 12, fontWeight: '600' }}>
-                                                    {cat}
-                                                </Text>
-                                            </TouchableOpacity>
-                                        );
-                                    })}
-                                </ScrollView>
-
-                                <Text style={[styles.filterLabel, { color: colors.text, marginTop: 10 }]}>Search Scope</Text>
-                                <View style={styles.scopeRow}>
-                                    <TouchableOpacity
-                                        style={[styles.scopeBtn, { borderColor: filterType === 'RADIUS' ? activeAccent : colors.border, backgroundColor: filterType === 'RADIUS' ? activeAccent + '15' : colors.surface }]}
-                                        onPress={() => setFilterType('RADIUS')}
-                                    >
-                                        <Text style={{ color: filterType === 'RADIUS' ? activeAccent : colors.text, fontSize: 12, fontWeight: '700' }}>📍 Distance</Text>
-                                    </TouchableOpacity>
-                                    {comms.length > 0 && (
-                                        <TouchableOpacity
-                                            style={[styles.scopeBtn, { borderColor: filterType === 'COMMUNITY' ? activeAccent : colors.border, backgroundColor: filterType === 'COMMUNITY' ? activeAccent + '15' : colors.surface }]}
-                                            onPress={() => setFilterType('COMMUNITY')}
-                                        >
-                                            <Text style={{ color: filterType === 'COMMUNITY' ? activeAccent : colors.text, fontSize: 12, fontWeight: '700' }}>👥 Community</Text>
-                                        </TouchableOpacity>
-                                    )}
-                                    {orgs.length > 0 && (
-                                        <TouchableOpacity
-                                            style={[styles.scopeBtn, { borderColor: filterType === 'ORGANIZATION' ? activeAccent : colors.border, backgroundColor: filterType === 'ORGANIZATION' ? activeAccent + '15' : colors.surface }]}
-                                            onPress={() => setFilterType('ORGANIZATION')}
-                                        >
-                                            <Text style={{ color: filterType === 'ORGANIZATION' ? activeAccent : colors.text, fontSize: 12, fontWeight: '700' }}>🏢 Org</Text>
-                                        </TouchableOpacity>
-                                    )}
-                                </View>
-
-                                {filterType === 'RADIUS' && (
-                                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.chipScroll, { marginTop: 8 }]}>
-                                        {RADIUS_OPTIONS.map((r) => {
-                                            const active = filterRadius === r;
-                                            return (
-                                                <TouchableOpacity
-                                                    key={r}
-                                                    style={[
-                                                        styles.chip,
-                                                        {
-                                                            borderColor: active ? activeAccent : colors.border,
-                                                            backgroundColor: active ? activeAccent : colors.surface,
-                                                        },
-                                                    ]}
-                                                    onPress={() => setFilterRadius(r)}
-                                                >
-                                                    <Text style={{ color: active ? '#FFF' : colors.text, fontSize: 12, fontWeight: '600' }}>
-                                                        {r === 'All' ? 'All Locations' : `${r} km`}
-                                                    </Text>
-                                                </TouchableOpacity>
-                                            );
-                                        })}
-                                    </ScrollView>
-                                )}
-
-                                {filterType === 'COMMUNITY' && (
-                                    <View style={{ marginTop: 8, gap: 6 }}>
-                                        {comms.map((c) => (
-                                            <TouchableOpacity
-                                                key={c.id}
-                                                style={[
-                                                    styles.selectRow,
-                                                    {
-                                                        borderColor: selectedCommunity?.id === c.id ? activeAccent : colors.border,
-                                                        backgroundColor: selectedCommunity?.id === c.id ? activeAccent + '15' : colors.surface,
-                                                    },
-                                                ]}
-                                                onPress={() => setSelectedCommunity(c)}
-                                            >
-                                                <Text style={{ color: selectedCommunity?.id === c.id ? activeAccent : colors.text, fontWeight: '600', fontSize: 13 }}>
-                                                    {c.name}
-                                                </Text>
-                                            </TouchableOpacity>
-                                        ))}
-                                    </View>
-                                )}
-
-                                {filterType === 'ORGANIZATION' && (
-                                    <View style={{ marginTop: 8, gap: 6 }}>
-                                        {orgs.map((o) => (
-                                            <TouchableOpacity
-                                                key={o.id}
-                                                style={[
-                                                    styles.selectRow,
-                                                    {
-                                                        borderColor: selectedOrg?.id === o.id ? activeAccent : colors.border,
-                                                        backgroundColor: selectedOrg?.id === o.id ? activeAccent + '15' : colors.surface,
-                                                    },
-                                                ]}
-                                                onPress={() => setSelectedOrg(o)}
-                                            >
-                                                <Text style={{ color: selectedOrg?.id === o.id ? activeAccent : colors.text, fontWeight: '600', fontSize: 13 }}>
-                                                    {o.name}
-                                                </Text>
-                                            </TouchableOpacity>
-                                        ))}
-                                    </View>
-                                )}
-
-                                <TouchableOpacity
-                                    style={[styles.applyBtn, { backgroundColor: activeAccent }]}
-                                    onPress={() => {
-                                        setShowFilters(false);
-                                        fetchFeed({ promptLocation: filterType === 'RADIUS' && filterRadius !== 'All' });
-                                    }}
-                                >
-                                    <Text style={{ color: '#FFF', fontWeight: '700', fontSize: 13 }}>Apply Filter & Search</Text>
-                                </TouchableOpacity>
-                            </View>
-                        )}
-                    </View>
-                </View>
-
-                {/* Two Solid Flush Partition Options just below Search (Full mobile width, maxWidth 800 on PC/Web) */}
-                <View style={[styles.partitionWrapper, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
-                    <View style={styles.partitionBar}>
-                        <TouchableOpacity
-                            activeOpacity={0.9}
-                            onPress={() => setActiveSection('LOST')}
-                            style={[
-                                styles.partitionTab,
-                                {
-                                    borderRightWidth: 1,
-                                    borderRightColor: 'rgba(255,255,255,0.28)',
-                                    backgroundColor: '#3B82F6',
-                                    borderBottomWidth: 4,
-                                    borderBottomColor: activeSection === 'LOST' ? '#FFFFFF' : 'transparent',
-                                },
-                            ]}
-                        >
-                            <View style={{ alignItems: 'center', opacity: activeSection === 'LOST' ? 1 : 0.78 }}>
-                                <View style={styles.partitionTitleRow}>
-                                    <Search size={17} color="#FFFFFF" />
-                                    <Text style={[styles.partitionLabel, { color: '#FFFFFF' }]}>
-                                        I Lost
-                                    </Text>
-                                    <View style={[styles.countPill, { backgroundColor: activeSection === 'LOST' ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.16)' }]}>
-                                        <Text style={{ fontSize: 11, fontWeight: '700', color: '#FFFFFF' }}>
-                                            {reportedItems.length}
-                                        </Text>
-                                    </View>
-                                </View>
-                                <Text style={[styles.partitionSub, { color: 'rgba(255,255,255,0.9)' }]} numberOfLines={1}>
-                                    Claim found items
-                                </Text>
-                            </View>
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                            activeOpacity={0.9}
-                            onPress={() => setActiveSection('FOUND')}
-                            style={[
-                                styles.partitionTab,
-                                {
-                                    backgroundColor: '#10B981',
-                                    borderBottomWidth: 4,
-                                    borderBottomColor: activeSection === 'FOUND' ? '#FFFFFF' : 'transparent',
-                                },
-                            ]}
-                        >
-                            <View style={{ alignItems: 'center', opacity: activeSection === 'FOUND' ? 1 : 0.78 }}>
-                                <View style={styles.partitionTitleRow}>
-                                    <MapPin size={17} color="#FFFFFF" />
-                                    <Text style={[styles.partitionLabel, { color: '#FFFFFF' }]}>
-                                        I Found
-                                    </Text>
-                                    <View style={[styles.countPill, { backgroundColor: activeSection === 'FOUND' ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.16)' }]}>
-                                        <Text style={{ fontSize: 11, fontWeight: '700', color: '#FFFFFF' }}>
-                                            {complaints.length}
-                                        </Text>
-                                    </View>
-                                </View>
-                                <Text style={[styles.partitionSub, { color: 'rgba(255,255,255,0.9)' }]} numberOfLines={1}>
-                                    Match lost complaints
-                                </Text>
-                            </View>
-                        </TouchableOpacity>
-                    </View>
-                </View>
-
-                {/* Active Section Feed */}
-                {loading ? (
-                    <View style={styles.loadingWrap}>
-                        <ActivityIndicator size="large" color={activeAccent} />
-                    </View>
-                ) : activeSection === 'LOST' ? (
-                    <View style={styles.feedWrap}>
-                        <FlatList
-                            data={reportedItems}
-                            keyExtractor={(item) => item.id}
-                            renderItem={renderReportedItemCard}
-                            key={`lost-${numColumns}`}
-                            numColumns={numColumns}
-                            contentContainerStyle={styles.listContent}
-                            columnWrapperStyle={numColumns > 1 ? styles.columnWrapper : undefined}
-                            keyboardShouldPersistTaps="handled"
-                            refreshControl={
-                                <RefreshControl
-                                    refreshing={refreshing}
-                                    onRefresh={() => {
-                                        setRefreshing(true);
-                                        fetchFeed({ silent: true });
-                                    }}
-                                    tintColor="#3B82F6"
-                                />
-                            }
-                            ListEmptyComponent={
-                                <View style={styles.emptyWrap}>
-                                    <Text style={[styles.emptyTitle, { color: colors.text }]}>
-                                        {lostQuery.trim() || hasCustomFilter ? 'No matching found items' : 'No reported found items yet'}
-                                    </Text>
-                                    <Text style={[styles.emptyDesc, { color: colors.textSecondary }]}>
-                                        File a new lost-item complaint so you get notified as soon as someone reports finding it.
-                                    </Text>
-                                    <TouchableOpacity
-                                        style={[styles.emptyCtaBtn, { backgroundColor: '#3B82F6' }]}
-                                        onPress={() => navigateOnce('/victim/search')}
-                                    >
-                                        <Plus size={16} color="#FFF" />
-                                        <Text style={{ color: '#FFF', fontWeight: '700', fontSize: 14 }}>File New Lost Complaint</Text>
-                                    </TouchableOpacity>
-                                </View>
-                            }
-                        />
-                    </View>
+                ) : item.imageUri ? (
+                    <Image source={{ uri: item.imageUri }} style={[styles.thumbBox, { backgroundColor: colors.surfaceLow }]} resizeMode="cover" />
                 ) : (
-                    <View style={styles.feedWrap}>
-                        <FlatList
-                            data={complaints}
-                            keyExtractor={(item) => item.id}
-                            renderItem={renderComplaintCard}
-                            key={`found-${numColumns}`}
-                            numColumns={numColumns}
-                            contentContainerStyle={styles.listContent}
-                            columnWrapperStyle={numColumns > 1 ? styles.columnWrapper : undefined}
-                            keyboardShouldPersistTaps="handled"
-                            refreshControl={
-                                <RefreshControl
-                                    refreshing={refreshing}
-                                    onRefresh={() => {
-                                        setRefreshing(true);
-                                        fetchFeed({ silent: true });
-                                    }}
-                                    tintColor="#10B981"
-                                />
-                            }
-                            ListEmptyComponent={
-                                <View style={styles.emptyWrap}>
-                                    <Text style={[styles.emptyTitle, { color: colors.text }]}>
-                                        {foundQuery.trim() || hasCustomFilter ? 'No matching complaints' : 'No open lost complaints yet'}
-                                    </Text>
-                                    <Text style={[styles.emptyDesc, { color: colors.textSecondary }]}>
-                                        If you found an item that is not listed here, report it directly so the owner can verify and claim it.
-                                    </Text>
-                                    <TouchableOpacity
-                                        style={[styles.emptyCtaBtn, { backgroundColor: '#10B981' }]}
-                                        onPress={() => navigateOnce('/founder/report')}
-                                    >
-                                        <Plus size={16} color="#FFF" />
-                                        <Text style={{ color: '#FFF', fontWeight: '700', fontSize: 14 }}>Report New Found Item</Text>
-                                    </TouchableOpacity>
-                                </View>
-                            }
-                        />
+                    <View style={[styles.thumbBox, styles.hiddenPhotoBox, { backgroundColor: colors.surfaceContainer }]}>
+                        <Search size={18} color={colors.textSecondary} />
+                        <Text style={[styles.hiddenPhotoText, { color: colors.textSecondary }]}>No Photo</Text>
                     </View>
                 )}
 
-            </KeyboardAvoidingView>
+                <View style={styles.mobileCardBody}>
+                    <View style={styles.cardMetaTop}>
+                        {renderBadge(item)}
+                        {!!item.date && (
+                            <Text style={[styles.timeText, { color: colors.textSecondary }]} numberOfLines={1}>
+                                {item.date}
+                            </Text>
+                        )}
+                    </View>
 
-                {/* Bottom Navigation Bar (Account, Notifications, Messages, Community, More) */}
-                <View style={[styles.bottomNavOuter, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
-                    <View style={styles.bottomNavInner}>
+                    <Text style={[styles.cardTitle, { color: colors.text }]} numberOfLines={1}>
+                        {item.title}
+                    </Text>
+
+                    <View style={styles.locationRow}>
+                        <MapPin size={14} color={colors.primary} />
+                        <Text style={[styles.locationMeta, { color: colors.textSecondary }]} numberOfLines={1}>
+                            {item.location}
+                            {typeof item.distanceKm === 'number'
+                                ? ` • ${item.distanceKm < 1 ? `${Math.round(item.distanceKm * 1000)} m` : `${item.distanceKm.toFixed(1)} km`}`
+                                : ''}
+                        </Text>
+                    </View>
+                </View>
+            </View>
+
+            <View style={styles.mobileCardFooter}>
+                <View style={styles.footerTrustRow}>
+                    <ShieldCheck size={14} color={colors.secondary} />
+                    <Text style={[styles.footerTrustText, { color: item.kind === 'FOUND' ? colors.secondary : colors.textSecondary }]} numberOfLines={1}>
+                        {item.kind === 'FOUND'
+                            ? 'Answer check to claim'
+                            : isLoggedIn
+                                ? 'In-app verified chat & call'
+                                : 'Login to message or call'}
+                    </Text>
+                </View>
+
+                <View
+                    style={[
+                        styles.cardActionPill,
+                        {
+                            backgroundColor: item.kind === 'FOUND' || item.cashPrize ? colors.primary : colors.surfaceVariant,
+                        },
+                    ]}
+                >
+                    <Text
+                        style={[
+                            styles.cardActionText,
+                            { color: item.kind === 'FOUND' || item.cashPrize ? '#FFFFFF' : colors.primary },
+                        ]}
+                    >
+                        {item.kind === 'FOUND' ? 'Claim Item' : 'Send Tip'}
+                    </Text>
+                </View>
+            </View>
+        </TouchableOpacity>
+    );
+
+    const renderDesktopCard = ({ item }: { item: UnifiedListing }) => (
+        <TouchableOpacity
+            activeOpacity={0.92}
+            onPress={() => openListing(item)}
+            style={[styles.desktopCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
+        >
+            <View style={[styles.desktopCardImageWrap, { backgroundColor: colors.surfaceContainer }]}>
+                {item.kind === 'FOUND' ? (
+                    <View style={styles.desktopHiddenBanner}>
+                        <Lock size={24} color={colors.textSecondary} />
+                        <Text style={[styles.hiddenPhotoText, { color: colors.textSecondary, marginTop: 4 }]}>
+                            Photo hidden until verified
+                        </Text>
+                    </View>
+                ) : item.imageUri ? (
+                    <Image source={{ uri: item.imageUri }} style={styles.desktopCardImage} resizeMode="cover" />
+                ) : (
+                    <View style={styles.desktopHiddenBanner}>
+                        <Search size={24} color={colors.textSecondary} />
+                        <Text style={[styles.hiddenPhotoText, { color: colors.textSecondary, marginTop: 4 }]}>No Image Provided</Text>
+                    </View>
+                )}
+                <View style={styles.floatingBadgeWrap}>{renderBadge(item)}</View>
+            </View>
+
+            <View style={styles.desktopCardBody}>
+                <Text style={[styles.cardTitle, { color: colors.text }]} numberOfLines={1}>
+                    {item.title}
+                </Text>
+                <Text style={[styles.desktopDesc, { color: colors.textSecondary }]} numberOfLines={2}>
+                    {item.location} · {item.description}
+                </Text>
+
+                <View style={styles.desktopCardFooter}>
+                    <Text style={[styles.monoCase, { color: colors.textSecondary }]}>
+                        {item.category || (item.kind === 'FOUND' ? 'Found Report' : 'Lost Alert')}
+                    </Text>
+                    <View
+                        style={[
+                            styles.desktopOpenPill,
+                            { backgroundColor: item.kind === 'FOUND' ? colors.primary : colors.surfaceVariant },
+                        ]}
+                    >
+                        <Text style={[styles.desktopOpenText, { color: item.kind === 'FOUND' ? '#FFFFFF' : colors.primary }]}>
+                            {item.kind === 'FOUND' ? 'Claim item →' : 'View details →'}
+                        </Text>
+                    </View>
+                </View>
+            </View>
+        </TouchableOpacity>
+    );
+
+    const FilterDrawer = showFilters ? (
+        <View style={[styles.filterPanel, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={[styles.filterLabel, { color: colors.text }]}>Category</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipScroll}>
+                {CATEGORIES.map((cat) => {
+                    const active = selectedCategory === cat;
+                    return (
                         <TouchableOpacity
-                            style={styles.bottomNavItem}
-                            activeOpacity={0.7}
-                            onPress={() => handleProtectedNav('/account')}
+                            key={cat}
+                            style={[
+                                styles.chip,
+                                {
+                                    borderColor: active ? colors.primary : colors.border,
+                                    backgroundColor: active ? colors.primary : colors.surfaceLow,
+                                },
+                            ]}
+                            onPress={() => setSelectedCategory(cat)}
                         >
-                            <User size={21} color={colors.text} />
-                            <Text style={[styles.bottomNavLabel, { color: colors.text }]} numberOfLines={1} adjustsFontSizeToFit>
-                                Account
+                            <Text style={{ color: active ? '#FFFFFF' : colors.text, fontSize: 12, fontWeight: '600' }}>{cat}</Text>
+                        </TouchableOpacity>
+                    );
+                })}
+            </ScrollView>
+
+            <Text style={[styles.filterLabel, { color: colors.text, marginTop: 12 }]}>Search Scope</Text>
+            <View style={styles.scopeRow}>
+                <TouchableOpacity
+                    style={[styles.scopeBtn, { borderColor: filterType === 'RADIUS' ? colors.primary : colors.border, backgroundColor: filterType === 'RADIUS' ? colors.surfaceVariant : colors.surfaceLow }]}
+                    onPress={() => setFilterType('RADIUS')}
+                >
+                    <Text style={{ color: filterType === 'RADIUS' ? colors.primary : colors.text, fontSize: 12, fontWeight: '700' }}>Distance</Text>
+                </TouchableOpacity>
+                {comms.length > 0 && (
+                    <TouchableOpacity
+                        style={[styles.scopeBtn, { borderColor: filterType === 'COMMUNITY' ? colors.primary : colors.border, backgroundColor: filterType === 'COMMUNITY' ? colors.surfaceVariant : colors.surfaceLow }]}
+                        onPress={() => setFilterType('COMMUNITY')}
+                    >
+                        <Text style={{ color: filterType === 'COMMUNITY' ? colors.primary : colors.text, fontSize: 12, fontWeight: '700' }}>Community</Text>
+                    </TouchableOpacity>
+                )}
+                {orgs.length > 0 && (
+                    <TouchableOpacity
+                        style={[styles.scopeBtn, { borderColor: filterType === 'ORGANIZATION' ? colors.primary : colors.border, backgroundColor: filterType === 'ORGANIZATION' ? colors.surfaceVariant : colors.surfaceLow }]}
+                        onPress={() => setFilterType('ORGANIZATION')}
+                    >
+                        <Text style={{ color: filterType === 'ORGANIZATION' ? colors.primary : colors.text, fontSize: 12, fontWeight: '700' }}>Organization</Text>
+                    </TouchableOpacity>
+                )}
+            </View>
+
+            {filterType === 'RADIUS' && (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.chipScroll, { marginTop: 8 }]}>
+                    {RADIUS_OPTIONS.map((r) => {
+                        const active = filterRadius === r;
+                        return (
+                            <TouchableOpacity
+                                key={r}
+                                style={[
+                                    styles.chip,
+                                    {
+                                        borderColor: active ? colors.primary : colors.border,
+                                        backgroundColor: active ? colors.primary : colors.surfaceLow,
+                                    },
+                                ]}
+                                onPress={() => setFilterRadius(r)}
+                            >
+                                <Text style={{ color: active ? '#FFFFFF' : colors.text, fontSize: 12, fontWeight: '600' }}>
+                                    {r === 'All' ? 'All Locations' : `${r} km`}
+                                </Text>
+                            </TouchableOpacity>
+                        );
+                    })}
+                </ScrollView>
+            )}
+
+            {filterType === 'COMMUNITY' && (
+                <View style={{ marginTop: 8, gap: 6 }}>
+                    {comms.map((c) => (
+                        <TouchableOpacity
+                            key={c.id}
+                            style={[
+                                styles.selectRow,
+                                {
+                                    borderColor: selectedCommunity?.id === c.id ? colors.primary : colors.border,
+                                    backgroundColor: selectedCommunity?.id === c.id ? colors.surfaceVariant : colors.surfaceLow,
+                                },
+                            ]}
+                            onPress={() => setSelectedCommunity(c)}
+                        >
+                            <Text style={{ color: selectedCommunity?.id === c.id ? colors.primary : colors.text, fontWeight: '600', fontSize: 13 }}>
+                                {c.name}
                             </Text>
                         </TouchableOpacity>
+                    ))}
+                </View>
+            )}
 
+            {filterType === 'ORGANIZATION' && (
+                <View style={{ marginTop: 8, gap: 6 }}>
+                    {orgs.map((o) => (
                         <TouchableOpacity
-                            style={styles.bottomNavItem}
-                            activeOpacity={0.7}
-                            onPress={() => {
-                                if (!isLoggedIn) {
-                                    handleProtectedNav('/notifications', 'Sign in to view your notifications');
-                                    return;
-                                }
-                                setUnreadNotifications(0);
-                                navigateOnce('/notifications');
-                            }}
+                            key={o.id}
+                            style={[
+                                styles.selectRow,
+                                {
+                                    borderColor: selectedOrg?.id === o.id ? colors.primary : colors.border,
+                                    backgroundColor: selectedOrg?.id === o.id ? colors.surfaceVariant : colors.surfaceLow,
+                                },
+                            ]}
+                            onPress={() => setSelectedOrg(o)}
                         >
-                            <View style={styles.bottomIconWrap}>
-                                <Bell size={21} color={colors.text} />
-                                {unreadNotifications > 0 && (
-                                    <View style={styles.navBadge}>
-                                        <Text style={styles.navBadgeText}>
-                                            {unreadNotifications > 99 ? '99+' : unreadNotifications}
-                                        </Text>
+                            <Text style={{ color: selectedOrg?.id === o.id ? colors.primary : colors.text, fontWeight: '600', fontSize: 13 }}>
+                                {o.name}
+                            </Text>
+                        </TouchableOpacity>
+                    ))}
+                </View>
+            )}
+
+            <View style={styles.filterActionsRow}>
+                {hasCustomFilter && (
+                    <TouchableOpacity
+                        style={[styles.resetBtn, { borderColor: colors.border }]}
+                        onPress={() => {
+                            setFilterType('RADIUS');
+                            setFilterRadius('All');
+                            setSelectedCategory('All');
+                            setSelectedCommunity(null);
+                            setSelectedOrg(null);
+                            setShowFilters(false);
+                            fetchFeed({ type: 'RADIUS', radius: 'All', category: 'All', community: null, org: null });
+                        }}
+                    >
+                        <Text style={{ color: colors.textSecondary, fontWeight: '600', fontSize: 13 }}>Reset</Text>
+                    </TouchableOpacity>
+                )}
+                <TouchableOpacity
+                    style={[styles.applyBtn, { backgroundColor: colors.primary, flex: 1 }]}
+                    onPress={() => {
+                        setShowFilters(false);
+                        fetchFeed({ promptLocation: filterType === 'RADIUS' && filterRadius !== 'All' });
+                    }}
+                >
+                    <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 13 }}>Apply Filters</Text>
+                </TouchableOpacity>
+            </View>
+        </View>
+    ) : null;
+
+    if (isDesktopWeb) {
+        return (
+            <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['bottom']}>
+                <DesktopNavbar
+                    activeRoute="home"
+                    locationLabel={activeFilterSummary()}
+                    searchQuery={searchQuery}
+                    onSearchChange={setSearchQuery}
+                    onSearchSubmit={() => fetchFeed()}
+                    hasCustomFilter={hasCustomFilter}
+                    onFilterPress={() => setShowFilters((v) => !v)}
+                    onPostPress={() => navigateOnce('/victim/search')}
+                    unreadNotifications={unreadNotifications}
+                />
+
+                <ScrollView
+                    style={{ flex: 1 }}
+                    contentContainerStyle={styles.desktopScrollContent}
+                    showsVerticalScrollIndicator={false}
+                >
+                    <View style={styles.desktopGrid}>
+                        {/* Left 7 Columns: Feed & Filter Tiles */}
+                        <View style={styles.desktopLeftCol}>
+                            <View style={styles.desktopHeroRow}>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={[styles.desktopTitle, { color: colors.text }]}>Active Nearby Reports</Text>
+                                    <Text style={[styles.desktopSubtitle, { color: colors.textSecondary }]}>
+                                        Browse lost complaints or claim found belongings safely with in-app verification.
+                                    </Text>
+                                </View>
+                                <View style={[styles.activeBadge, { backgroundColor: colors.secondaryContainer }]}>
+                                    <Text style={[styles.activeBadgeText, { color: colors.secondaryText }]}>
+                                        {complaints.length + reportedItems.length} active
+                                    </Text>
+                                </View>
+                            </View>
+
+                            {FilterDrawer}
+
+                            {locationHint && filterType === 'RADIUS' && (
+                                <View style={[styles.locationBanner, { backgroundColor: colors.bountyContainer, borderColor: colors.bounty + '40' }]}>
+                                    <Navigation size={15} color={colors.bounty} />
+                                    <Text style={[styles.locationBannerText, { color: colors.text }]}>{locationHint}</Text>
+                                    <TouchableOpacity
+                                        style={[styles.turnOnBtn, { backgroundColor: colors.primary }]}
+                                        onPress={() => requestTurnOnLocation(locationIssue || 'services_disabled')}
+                                    >
+                                        <Text style={styles.turnOnBtnText}>Turn On</Text>
+                                    </TouchableOpacity>
+                                </View>
+                            )}
+
+                            {/* 4 Category Filter Tiles */}
+                            <View style={styles.desktopTileRow}>
+                                <TouchableOpacity
+                                    style={[
+                                        styles.desktopTile,
+                                        {
+                                            backgroundColor: activeFilter === 'ALL' ? colors.primary : colors.surface,
+                                            borderColor: activeFilter === 'ALL' ? colors.primary : colors.border,
+                                        },
+                                    ]}
+                                    onPress={() => setActiveFilter('ALL')}
+                                >
+                                    <Compass size={19} color={activeFilter === 'ALL' ? '#FFFFFF' : colors.primary} />
+                                    <Text style={[styles.tileTitle, { color: activeFilter === 'ALL' ? '#FFFFFF' : colors.text }]}>
+                                        All Active
+                                    </Text>
+                                    <Text style={[styles.tileSub, { color: activeFilter === 'ALL' ? 'rgba(255,255,255,0.88)' : colors.textSecondary }]}>
+                                        {complaints.length + reportedItems.length} cases
+                                    </Text>
+                                </TouchableOpacity>
+
+                                <TouchableOpacity
+                                    style={[
+                                        styles.desktopTile,
+                                        {
+                                            backgroundColor: activeFilter === 'LOST' ? colors.primary : colors.surface,
+                                            borderColor: activeFilter === 'LOST' ? colors.primary : colors.border,
+                                        },
+                                    ]}
+                                    onPress={() => setActiveFilter('LOST')}
+                                >
+                                    <AlertCircle size={19} color={activeFilter === 'LOST' ? '#FFFFFF' : colors.error} />
+                                    <Text style={[styles.tileTitle, { color: activeFilter === 'LOST' ? '#FFFFFF' : colors.text }]}>
+                                        Lost Items
+                                    </Text>
+                                    <Text style={[styles.tileSub, { color: activeFilter === 'LOST' ? 'rgba(255,255,255,0.88)' : colors.secondary }]}>
+                                        Free · {complaints.length}
+                                    </Text>
+                                </TouchableOpacity>
+
+                                <TouchableOpacity
+                                    style={[
+                                        styles.desktopTile,
+                                        {
+                                            backgroundColor: activeFilter === 'BOUNTY' ? colors.primary : colors.surface,
+                                            borderColor: activeFilter === 'BOUNTY' ? colors.primary : colors.border,
+                                        },
+                                    ]}
+                                    onPress={() => setActiveFilter('BOUNTY')}
+                                >
+                                    <Award size={19} color={activeFilter === 'BOUNTY' ? '#FFFFFF' : colors.bounty} />
+                                    <Text style={[styles.tileTitle, { color: activeFilter === 'BOUNTY' ? '#FFFFFF' : colors.text }]}>
+                                        Rewards
+                                    </Text>
+                                    <Text style={[styles.tileSub, { color: activeFilter === 'BOUNTY' ? 'rgba(255,255,255,0.88)' : colors.bounty }]}>
+                                        {bountyCount} active
+                                    </Text>
+                                </TouchableOpacity>
+
+                                <TouchableOpacity
+                                    style={[
+                                        styles.desktopTile,
+                                        {
+                                            backgroundColor: activeFilter === 'FOUND' ? colors.primary : colors.surface,
+                                            borderColor: activeFilter === 'FOUND' ? colors.primary : colors.border,
+                                        },
+                                    ]}
+                                    onPress={() => setActiveFilter('FOUND')}
+                                >
+                                    <HandHeart size={19} color={activeFilter === 'FOUND' ? '#FFFFFF' : colors.secondary} />
+                                    <Text style={[styles.tileTitle, { color: activeFilter === 'FOUND' ? '#FFFFFF' : colors.text }]}>
+                                        Found
+                                    </Text>
+                                    <Text style={[styles.tileSub, { color: activeFilter === 'FOUND' ? 'rgba(255,255,255,0.88)' : colors.textSecondary }]}>
+                                        {reportedItems.length} to claim
+                                    </Text>
+                                </TouchableOpacity>
+                            </View>
+
+                            {/* 2-Column Listings Grid */}
+                            {loading ? (
+                                <View style={styles.loadingWrap}>
+                                    <ActivityIndicator size="large" color={colors.primary} />
+                                </View>
+                            ) : unifiedFeed.length === 0 ? (
+                                <View style={[styles.emptyCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                                    <Text style={[styles.emptyTitle, { color: colors.text }]}>No matching listings found</Text>
+                                    <Text style={[styles.emptyDesc, { color: colors.textSecondary }]}>
+                                        File a lost complaint or report a found item so nearby neighbors can help.
+                                    </Text>
+                                    <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
+                                        <TouchableOpacity
+                                            style={[styles.emptyBtn, { backgroundColor: colors.primary }]}
+                                            onPress={() => navigateOnce('/victim/search')}
+                                        >
+                                            <Plus size={16} color="#FFFFFF" />
+                                            <Text style={styles.emptyBtnText}>Post Lost</Text>
+                                        </TouchableOpacity>
+                                        <TouchableOpacity
+                                            style={[styles.emptyBtn, { backgroundColor: colors.secondary }]}
+                                            onPress={() => navigateOnce('/founder/report')}
+                                        >
+                                            <Plus size={16} color="#FFFFFF" />
+                                            <Text style={styles.emptyBtnText}>Report Found</Text>
+                                        </TouchableOpacity>
+                                    </View>
+                                </View>
+                            ) : (
+                                <View style={styles.desktopCardsGrid}>
+                                    {unifiedFeed.map((item) => (
+                                        <View key={item.key} style={styles.desktopCardCell}>
+                                            {renderDesktopCard({ item })}
+                                        </View>
+                                    ))}
+                                </View>
+                            )}
+                        </View>
+
+                        {/* Right 5 Columns: Live Google Map + Floating Preview */}
+                        <View style={styles.desktopRightCol}>
+                            <View style={styles.mapShell}>
+                                <LiveMapCanvas
+                                    pins={mapPins}
+                                    selectedId={selectedPin?.id || null}
+                                    onSelectPin={(pin) => setSelectedPinId(pin.id)}
+                                    userCoords={userCoords}
+                                    height={580}
+                                    radiusLabel={`Live Map · ${mapPins.length} pins`}
+                                    onRecenter={() => fetchFeed({ promptLocation: true })}
+                                />
+
+                                {selectedPin && (
+                                    <View style={[styles.mapPreviewCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                                        {selectedPin.kind === 'FOUND' ? (
+                                            <View style={[styles.mapPreviewThumb, { backgroundColor: colors.surfaceContainer, alignItems: 'center', justifyContent: 'center' }]}>
+                                                <Lock size={18} color={colors.textSecondary} />
+                                            </View>
+                                        ) : selectedPin.imageUri ? (
+                                            <Image source={{ uri: selectedPin.imageUri }} style={styles.mapPreviewThumb} resizeMode="cover" />
+                                        ) : (
+                                            <View style={[styles.mapPreviewThumb, { backgroundColor: colors.surfaceContainer, alignItems: 'center', justifyContent: 'center' }]}>
+                                                <MapPin size={18} color={colors.primary} />
+                                            </View>
+                                        )}
+
+                                        <View style={{ flex: 1, minWidth: 0 }}>
+                                            <View style={[styles.miniPill, { backgroundColor: selectedPin.cashPrize ? colors.bountyContainer : colors.surfaceVariant }]}>
+                                                <Text style={[styles.miniPillText, { color: selectedPin.cashPrize ? colors.bountyText : colors.primary }]}>
+                                                    {selectedPin.cashPrize ? `${selectedPin.cashPrize} Reward` : selectedPin.kind === 'FOUND' ? 'Found Item' : 'Lost Alert'}
+                                                </Text>
+                                            </View>
+                                            <Text style={[styles.mapPreviewTitle, { color: colors.text }]} numberOfLines={1}>
+                                                {selectedPin.title}
+                                            </Text>
+                                            <Text style={[styles.mapPreviewSub, { color: colors.textSecondary }]} numberOfLines={1}>
+                                                {selectedPin.location}
+                                            </Text>
+                                        </View>
+
+                                        <TouchableOpacity
+                                            style={[styles.mapPreviewOpenBtn, { backgroundColor: colors.primary }]}
+                                            onPress={() =>
+                                                selectedPin.kind === 'FOUND'
+                                                    ? navigateOnce(`/victim/claim/${selectedPin.id}`)
+                                                    : navigateOnce({ pathname: '/founder/complaint-detail', params: { id: selectedPin.id } })
+                                            }
+                                        >
+                                            <Text style={styles.mapPreviewOpenText}>Open</Text>
+                                        </TouchableOpacity>
                                     </View>
                                 )}
                             </View>
-                            <Text style={[styles.bottomNavLabel, { color: colors.text }]} numberOfLines={1} adjustsFontSizeToFit>
-                                Notifications
-                            </Text>
-                        </TouchableOpacity>
+                        </View>
+                    </View>
+                </ScrollView>
+            </SafeAreaView>
+        );
+    }
 
-                        <TouchableOpacity
-                            style={styles.bottomNavItem}
-                            activeOpacity={0.7}
-                            onPress={() => handleProtectedNav('/chat')}
-                        >
-                            <View style={styles.bottomIconWrap}>
-                                <MessageCircle size={21} color={colors.text} />
-                                {unreadMessages > 0 && (
-                                    <View style={styles.navBadge}>
-                                        <Text style={styles.navBadgeText}>
-                                            {unreadMessages > 99 ? '99+' : unreadMessages}
-                                        </Text>
-                                    </View>
-                                )}
+    // Mobile Stitch Home Feed Layout
+    const MobileHeaderBlock = (
+        <View style={styles.mobileHeaderSection}>
+            {/* Borderless Pill Search Input + Filter */}
+            <View style={[styles.mobileSearchPill, { backgroundColor: colors.surface, borderColor: hasCustomFilter ? colors.primary : colors.border }]}>
+                <Search size={19} color={colors.primary} />
+                <AppTextInput
+                    style={[styles.mobileSearchInput, { color: colors.text }]}
+                    placeholder="Search lost item, complaint, or location..."
+                    value={searchQuery}
+                    onChangeText={setSearchQuery}
+                    returnKeyType="search"
+                    onSubmitEditing={() => fetchFeed()}
+                />
+                {!!searchQuery && (
+                    <TouchableOpacity onPress={() => setSearchQuery('')}>
+                        <X size={17} color={colors.textSecondary} />
+                    </TouchableOpacity>
+                )}
+                <TouchableOpacity
+                    onPress={() => setShowFilters((v) => !v)}
+                    style={[styles.filterPillIcon, { backgroundColor: showFilters || hasCustomFilter ? colors.surfaceVariant : colors.surfaceLow }]}
+                >
+                    <SlidersHorizontal size={17} color={showFilters || hasCustomFilter ? colors.primary : colors.textSecondary} />
+                    {hasCustomFilter && <View style={[styles.filterDot, { backgroundColor: colors.primary }]} />}
+                </TouchableOpacity>
+            </View>
+
+            {FilterDrawer}
+
+            {locationHint && filterType === 'RADIUS' && (
+                <View style={[styles.locationBanner, { backgroundColor: colors.bountyContainer, borderColor: colors.bounty + '40' }]}>
+                    <Navigation size={15} color={colors.bounty} />
+                    <Text style={[styles.locationBannerText, { color: colors.text }]}>{locationHint}</Text>
+                    <TouchableOpacity
+                        style={[styles.turnOnBtn, { backgroundColor: colors.primary }]}
+                        onPress={() => requestTurnOnLocation(locationIssue || 'services_disabled')}
+                    >
+                        <Text style={styles.turnOnBtnText}>Turn On</Text>
+                    </TouchableOpacity>
+                </View>
+            )}
+
+            {/* 3 Modern Quick Bento Tiles */}
+            <View style={styles.bentoRow}>
+                <TouchableOpacity
+                    activeOpacity={0.88}
+                    onPress={() => setActiveFilter(activeFilter === 'LOST' ? 'ALL' : 'LOST')}
+                    style={[
+                        styles.bentoTile,
+                        {
+                            backgroundColor: colors.surface,
+                            borderColor: activeFilter === 'LOST' ? colors.primary : colors.border,
+                            borderWidth: activeFilter === 'LOST' ? 2 : 1,
+                        },
+                    ]}
+                >
+                    <View style={[styles.bentoIconCircle, { backgroundColor: colors.errorContainer }]}>
+                        <AlertCircle size={18} color={colors.errorText} />
+                    </View>
+                    <Text style={[styles.bentoTitle, { color: colors.text }]}>Lost</Text>
+                    <Text style={[styles.bentoSub, { color: colors.secondary }]}>{complaints.length} active</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                    activeOpacity={0.88}
+                    onPress={() => setActiveFilter(activeFilter === 'FOUND' ? 'ALL' : 'FOUND')}
+                    style={[
+                        styles.bentoTile,
+                        {
+                            backgroundColor: colors.surface,
+                            borderColor: activeFilter === 'FOUND' ? colors.primary : colors.border,
+                            borderWidth: activeFilter === 'FOUND' ? 2 : 1,
+                        },
+                    ]}
+                >
+                    <View style={[styles.bentoIconCircle, { backgroundColor: colors.secondaryContainer }]}>
+                        <PackageCheck size={18} color={colors.secondaryText} />
+                    </View>
+                    <Text style={[styles.bentoTitle, { color: colors.text }]}>Found</Text>
+                    <Text style={[styles.bentoSub, { color: colors.secondary }]}>{reportedItems.length} items</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                    activeOpacity={0.88}
+                    onPress={() => setActiveFilter(activeFilter === 'BOUNTY' ? 'ALL' : 'BOUNTY')}
+                    style={[
+                        styles.bentoTile,
+                        {
+                            backgroundColor: colors.surface,
+                            borderColor: activeFilter === 'BOUNTY' ? colors.primary : colors.border,
+                            borderWidth: activeFilter === 'BOUNTY' ? 2 : 1,
+                        },
+                    ]}
+                >
+                    <View style={[styles.bentoIconCircle, { backgroundColor: colors.bountyContainer }]}>
+                        <Award size={18} color={colors.bountyText} />
+                    </View>
+                    <Text style={[styles.bentoTitle, { color: colors.text }]}>Rewards</Text>
+                    <Text style={[styles.bentoSub, styles.monoText, { color: colors.bounty }]}>{bountyCount} active</Text>
+                </TouchableOpacity>
+            </View>
+
+            {/* Quick Found-Something Banner */}
+            <TouchableOpacity
+                activeOpacity={0.9}
+                onPress={() => navigateOnce('/founder/report')}
+                style={[styles.foundBanner, { backgroundColor: colors.surfaceVariant }]}
+            >
+                <View style={[styles.foundBannerIcon, { backgroundColor: colors.surface }]}>
+                    <HandHeart size={19} color={colors.primary} />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={[styles.foundBannerTitle, { color: colors.text }]} numberOfLines={1}>
+                        Found something nearby?
+                    </Text>
+                    <Text style={[styles.foundBannerSub, { color: colors.textSecondary }]} numberOfLines={1}>
+                        List it free with an ownership check
+                    </Text>
+                </View>
+                <View style={[styles.foundBannerCta, { backgroundColor: colors.primary }]}>
+                    <Text style={styles.foundBannerCtaText}>List Found</Text>
+                    <ArrowRight size={14} color="#FFFFFF" />
+                </View>
+            </TouchableOpacity>
+
+            {/* Section Header + Filter Pills */}
+            <View style={styles.sectionHeaderRow}>
+                <Text style={[styles.sectionHeaderTitle, { color: colors.text }]} numberOfLines={1}>
+                    Nearby Listings
+                </Text>
+                <View style={styles.filterPillsRow}>
+                    <TouchableOpacity
+                        style={[styles.smallPill, { backgroundColor: activeFilter === 'ALL' ? colors.primary : colors.surface }]}
+                        onPress={() => setActiveFilter('ALL')}
+                    >
+                        <Text style={[styles.smallPillText, { color: activeFilter === 'ALL' ? '#FFFFFF' : colors.text }]}>All</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={[styles.smallPill, { backgroundColor: activeFilter === 'FOUND' ? colors.primary : colors.surface }]}
+                        onPress={() => setActiveFilter('FOUND')}
+                    >
+                        <Text style={[styles.smallPillText, { color: activeFilter === 'FOUND' ? '#FFFFFF' : colors.text }]}>Found</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={[styles.smallPill, { backgroundColor: colors.surface, flexDirection: 'row', alignItems: 'center', gap: 4 }]}
+                        onPress={() => navigateOnce('/map')}
+                    >
+                        <MapIcon size={13} color={colors.primary} />
+                        <Text style={[styles.smallPillText, { color: colors.primary }]}>Map</Text>
+                    </TouchableOpacity>
+                </View>
+            </View>
+        </View>
+    );
+
+    return (
+        <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top']}>
+            {/* Clean Airy Top Bar (Stitch Mobile) */}
+            <View style={[styles.airyHeader, { backgroundColor: colors.background }]}>
+                <View style={styles.airyBrandRow}>
+                    <View style={[styles.airyBrandCircle, { backgroundColor: colors.primary }]}>
+                        <Compass size={21} color="#FFFFFF" />
+                    </View>
+                    <View style={{ minWidth: 0 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                            <Text style={[styles.airyTitle, { color: colors.text }]}>FindMyThing</Text>
+                            <View style={[styles.regionTag, { backgroundColor: colors.surfaceVariant }]}>
+                                <Text style={[styles.regionTagText, { color: colors.primary }]}>Safe Network</Text>
                             </View>
-                            <Text style={[styles.bottomNavLabel, { color: colors.text }]} numberOfLines={1} adjustsFontSizeToFit>
-                                Messages
-                            </Text>
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                            style={styles.bottomNavItem}
-                            activeOpacity={0.7}
-                            onPress={() => handleProtectedNav('/account/communities')}
-                        >
-                            <Users size={21} color={colors.text} />
-                            <Text style={[styles.bottomNavLabel, { color: colors.text }]} numberOfLines={1} adjustsFontSizeToFit>
-                                Community
-                            </Text>
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                            style={styles.bottomNavItem}
-                            activeOpacity={0.7}
-                            onPress={() => setMoreMenuVisible(true)}
-                        >
-                            <Menu size={21} color={moreMenuVisible ? activeAccent : colors.text} />
-                            <Text style={[styles.bottomNavLabel, { color: moreMenuVisible ? activeAccent : colors.text }]} numberOfLines={1} adjustsFontSizeToFit>
-                                More
+                        </View>
+                        <TouchableOpacity onPress={() => setShowFilters((v) => !v)} style={styles.airyLocRow}>
+                            <MapPin size={13} color={colors.primary} />
+                            <Text style={[styles.airyLocText, { color: colors.textSecondary }]} numberOfLines={1}>
+                                {activeFilterSummary()}
                             </Text>
                         </TouchableOpacity>
                     </View>
                 </View>
 
-                {/* Bottom "More" Menu Modal */}
-                <Modal
-                    visible={moreMenuVisible}
-                    transparent
-                    animationType="fade"
-                    onRequestClose={() => setMoreMenuVisible(false)}
+                <TouchableOpacity
+                    style={[styles.airyBellBtn, { backgroundColor: colors.surface }]}
+                    onPress={() => {
+                        if (!isLoggedIn) {
+                            navigateOnce({ pathname: '/auth/login', params: { redirect: '/notifications', hint: 'Sign in to view your notifications' } });
+                            return;
+                        }
+                        setUnreadNotifications(0);
+                        navigateOnce('/notifications');
+                    }}
                 >
-                    <TouchableOpacity
-                        style={[
-                            styles.moreModalOverlay,
-                            width > 800 ? { paddingRight: (width - 800) / 2 + 16 } : undefined,
-                        ]}
-                        activeOpacity={1}
-                        onPress={() => setMoreMenuVisible(false)}
-                    >
-                        <View style={[styles.moreMenuContainer, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                            {moreMenuItems.map((item, idx) => (
-                                <TouchableOpacity
-                                    key={item.route}
-                                    style={[
-                                        styles.moreMenuItem,
-                                        { borderBottomColor: colors.border },
-                                        idx === moreMenuItems.length - 1 && { borderBottomWidth: 0 },
-                                    ]}
-                                    activeOpacity={0.7}
-                                    onPress={() => {
-                                        setMoreMenuVisible(false);
-                                        if (item.authRequired) {
-                                            handleProtectedNav(item.route);
-                                        } else {
-                                            navigateOnce(item.route);
-                                        }
-                                    }}
-                                >
-                                    <View style={styles.moreMenuIcon}>{item.icon}</View>
-                                    <Text style={[styles.moreMenuText, { color: colors.text }]}>{item.label}</Text>
-                                </TouchableOpacity>
-                            ))}
+                    <Bell size={19} color={colors.text} />
+                    {unreadNotifications > 0 && <View style={[styles.airyBellDot, { backgroundColor: colors.error }]} />}
+                </TouchableOpacity>
+            </View>
+
+            {loading ? (
+                <View style={styles.loadingWrap}>
+                    <ActivityIndicator size="large" color={colors.primary} />
+                </View>
+            ) : (
+                <FlatList
+                    data={unifiedFeed}
+                    keyExtractor={(item) => item.key}
+                    renderItem={renderMobileCard}
+                    ListHeaderComponent={MobileHeaderBlock}
+                    contentContainerStyle={styles.mobileListContent}
+                    keyboardShouldPersistTaps="handled"
+                    showsVerticalScrollIndicator={false}
+                    refreshControl={
+                        <RefreshControl
+                            refreshing={refreshing}
+                            onRefresh={() => {
+                                setRefreshing(true);
+                                fetchFeed({ silent: true });
+                            }}
+                            tintColor={colors.primary}
+                        />
+                    }
+                    ListEmptyComponent={
+                        <View style={[styles.emptyCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                            <Text style={[styles.emptyTitle, { color: colors.text }]}>No matching listings yet</Text>
+                            <Text style={[styles.emptyDesc, { color: colors.textSecondary }]}>
+                                Tap Post below to file a lost complaint or report an item you found.
+                            </Text>
                         </View>
-                    </TouchableOpacity>
-                </Modal>
+                    }
+                />
+            )}
+
+            <FloatingDock activeTab="home" onPostPress={() => navigateOnce('/victim/search')} />
         </SafeAreaView>
     );
 }
 
 const styles = StyleSheet.create({
     container: { flex: 1 },
-    partitionWrapper: {
-        width: '100%',
-        borderBottomWidth: 1,
-        alignItems: 'center',
-    },
-    partitionBar: {
-        width: '100%',
-        maxWidth: 800,
-        flexDirection: 'row',
-    },
-    partitionTab: {
-        flex: 1,
+    airyHeader: {
+        paddingHorizontal: 16,
         paddingVertical: 10,
-        paddingHorizontal: 10,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 10,
+    },
+    airyBrandRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        flex: 1,
+        minWidth: 0,
+    },
+    airyBrandCircle: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
         alignItems: 'center',
         justifyContent: 'center',
-        borderRadius: 0,
+        shadowColor: '#2563EB',
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.18,
+        shadowRadius: 8,
+        elevation: 3,
     },
-    partitionTitleRow: {
+    airyTitle: {
+        fontSize: 20,
+        fontWeight: '700',
+        letterSpacing: -0.3,
+    },
+    regionTag: {
+        borderRadius: 9999,
+        paddingHorizontal: 8,
+        paddingVertical: 2,
+    },
+    regionTagText: {
+        fontSize: 11,
+        fontWeight: '600',
+    },
+    airyLocRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 6,
-    },
-    partitionLabel: {
-        fontSize: 16,
-        fontWeight: '800',
-    },
-    partitionSub: {
-        fontSize: 11,
+        gap: 4,
         marginTop: 2,
     },
-    countPill: {
-        paddingHorizontal: 7,
-        paddingVertical: 2,
-        borderRadius: 10,
+    airyLocText: {
+        fontSize: 12.5,
+        fontWeight: '500',
     },
-    toolbarOuter: {
-        width: '100%',
-        borderBottomWidth: 1,
+    airyBellBtn: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
         alignItems: 'center',
+        justifyContent: 'center',
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.06,
+        shadowRadius: 10,
+        elevation: 2,
+        position: 'relative',
     },
-    toolbarInner: {
-        width: '100%',
-        maxWidth: 800,
-        paddingHorizontal: 14,
-        paddingVertical: 10,
-        gap: 8,
+    airyBellDot: {
+        position: 'absolute',
+        top: 9,
+        right: 10,
+        width: 8,
+        height: 8,
+        borderRadius: 4,
     },
-    searchRow: {
+    mobileListContent: {
+        paddingHorizontal: 16,
+        paddingTop: 4,
+        paddingBottom: 110,
+        gap: 12,
+    },
+    mobileHeaderSection: {
+        gap: 14,
+        marginBottom: 4,
+    },
+    mobileSearchPill: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 8,
-    },
-    searchBox: {
-        flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
+        borderRadius: 9999,
         borderWidth: 1,
-        borderRadius: 10,
-        paddingHorizontal: 10,
-        height: 42,
+        paddingLeft: 14,
+        paddingRight: 8,
+        height: 48,
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.06,
+        shadowRadius: 20,
+        elevation: 3,
     },
-    searchInput: {
+    mobileSearchInput: {
         flex: 1,
         fontSize: 14,
         height: '100%',
     },
-    squareIconBtn: {
-        width: 42,
-        height: 42,
-        borderRadius: 10,
+    filterPillIcon: {
+        width: 34,
+        height: 34,
+        borderRadius: 17,
+        alignItems: 'center',
+        justifyContent: 'center',
+        position: 'relative',
+    },
+    filterDot: {
+        position: 'absolute',
+        top: 5,
+        right: 5,
+        width: 7,
+        height: 7,
+        borderRadius: 4,
+    },
+    bentoRow: {
+        flexDirection: 'row',
+        gap: 10,
+    },
+    bentoTile: {
+        flex: 1,
+        borderRadius: 20,
+        padding: 12,
+        gap: 4,
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.05,
+        shadowRadius: 16,
+        elevation: 2,
+    },
+    bentoIconCircle: {
+        width: 34,
+        height: 34,
+        borderRadius: 17,
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 2,
+    },
+    bentoTitle: {
+        fontSize: 14,
+        fontWeight: '700',
+    },
+    bentoSub: {
+        fontSize: 12,
+        fontWeight: '600',
+    },
+    foundBanner: {
+        borderRadius: 20,
+        padding: 12,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+    },
+    foundBannerIcon: {
+        width: 38,
+        height: 38,
+        borderRadius: 19,
         alignItems: 'center',
         justifyContent: 'center',
     },
-    newBtn: {
-        height: 42,
+    foundBannerTitle: {
+        fontSize: 14,
+        fontWeight: '700',
+    },
+    foundBannerSub: {
+        fontSize: 12.5,
+    },
+    foundBannerCta: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        borderRadius: 9999,
         paddingHorizontal: 12,
-        borderRadius: 10,
+        paddingVertical: 8,
+    },
+    foundBannerCtaText: {
+        color: '#FFFFFF',
+        fontSize: 12,
+        fontWeight: '700',
+    },
+    sectionHeaderRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 8,
+    },
+    sectionHeaderTitle: {
+        fontSize: 19,
+        fontWeight: '700',
+        letterSpacing: -0.2,
+    },
+    filterPillsRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
+    smallPill: {
+        borderRadius: 9999,
+        paddingHorizontal: 11,
+        paddingVertical: 6,
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.05,
+        shadowRadius: 6,
+        elevation: 1,
+    },
+    smallPillText: {
+        fontSize: 12,
+        fontWeight: '600',
+    },
+    mobileCard: {
+        borderRadius: 20,
+        padding: 14,
+        borderWidth: 1,
+        gap: 12,
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.06,
+        shadowRadius: 20,
+        elevation: 2,
+    },
+    mobileCardTop: {
+        flexDirection: 'row',
+        gap: 12,
+        alignItems: 'flex-start',
+    },
+    thumbBox: {
+        width: 88,
+        height: 88,
+        borderRadius: 16,
+    },
+    hiddenPhotoBox: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 3,
+    },
+    hiddenPhotoText: {
+        fontSize: 11,
+        fontWeight: '600',
+    },
+    mobileCardBody: {
+        flex: 1,
+        minWidth: 0,
+        gap: 4,
+    },
+    cardMetaTop: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 6,
+        flexWrap: 'wrap',
+    },
+    badgePill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        borderRadius: 9999,
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+    },
+    badgeText: {
+        fontSize: 11.5,
+        fontWeight: '600',
+    },
+    monoText: {
+        fontFamily: Platform.OS === 'web' ? '"IBM Plex Mono", monospace' : 'monospace',
+        fontWeight: '600',
+    },
+    timeText: {
+        fontSize: 12,
+    },
+    cardTitle: {
+        fontSize: 16,
+        fontWeight: '700',
+    },
+    locationRow: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 4,
     },
-    newBtnText: {
-        color: '#FFF',
+    locationMeta: {
         fontSize: 13,
+        flex: 1,
+    },
+    mobileCardFooter: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 8,
+    },
+    footerTrustRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+        flex: 1,
+        minWidth: 0,
+    },
+    footerTrustText: {
+        fontSize: 12.5,
+        fontWeight: '500',
+    },
+    cardActionPill: {
+        borderRadius: 9999,
+        paddingHorizontal: 14,
+        paddingVertical: 7,
+    },
+    cardActionText: {
+        fontSize: 12.5,
         fontWeight: '700',
     },
-    statusStrip: {
+    desktopScrollContent: {
+        paddingBottom: 40,
+    },
+    desktopGrid: {
+        width: '100%',
+        maxWidth: 1280,
+        alignSelf: 'center',
+        paddingHorizontal: 24,
+        paddingTop: 24,
         flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        flexWrap: 'wrap',
+        alignItems: 'flex-start',
+        gap: 24,
     },
-    filterPill: {
-        paddingHorizontal: 8,
-        paddingVertical: 3,
-        borderRadius: 8,
-        borderWidth: 1,
+    desktopLeftCol: {
+        flex: 7,
+        minWidth: 0,
+        gap: 18,
     },
-    locationBanner: {
+    desktopRightCol: {
+        flex: 5,
+        ...(Platform.OS === 'web' ? ({ position: 'sticky', top: 88 } as any) : {}),
+    },
+    desktopHeroRow: {
         flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        paddingHorizontal: 10,
-        paddingVertical: 8,
-        borderRadius: 10,
-        borderWidth: 1,
+        alignItems: 'flex-end',
+        justifyContent: 'space-between',
+        gap: 12,
     },
-    locationBannerText: {
-        flex: 1,
-        fontSize: 12,
+    desktopTitle: {
+        fontSize: 24,
+        fontWeight: '700',
+        letterSpacing: -0.3,
     },
-    turnOnBtn: {
-        paddingHorizontal: 10,
+    desktopSubtitle: {
+        fontSize: 14,
+        marginTop: 2,
+    },
+    activeBadge: {
+        borderRadius: 9999,
+        paddingHorizontal: 12,
         paddingVertical: 5,
-        borderRadius: 7,
     },
-    turnOnBtnText: {
-        color: '#FFF',
+    activeBadgeText: {
+        fontSize: 12,
+        fontWeight: '700',
+    },
+    desktopTileRow: {
+        flexDirection: 'row',
+        gap: 12,
+    },
+    desktopTile: {
+        flex: 1,
+        borderRadius: 20,
+        padding: 14,
+        borderWidth: 1,
+        gap: 4,
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.05,
+        shadowRadius: 16,
+    },
+    tileTitle: {
+        fontSize: 14,
+        fontWeight: '700',
+        marginTop: 4,
+    },
+    tileSub: {
+        fontSize: 12,
+        fontWeight: '600',
+    },
+    desktopCardsGrid: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 16,
+    },
+    desktopCardCell: {
+        width: '48.6%',
+    },
+    desktopCard: {
+        borderRadius: 20,
+        borderWidth: 1,
+        overflow: 'hidden',
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.06,
+        shadowRadius: 20,
+        height: '100%',
+    },
+    desktopCardImageWrap: {
+        height: 168,
+        position: 'relative',
+    },
+    desktopCardImage: {
+        width: '100%',
+        height: '100%',
+    },
+    desktopHiddenBanner: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    floatingBadgeWrap: {
+        position: 'absolute',
+        top: 12,
+        left: 12,
+    },
+    desktopCardBody: {
+        padding: 16,
+        gap: 6,
+        flex: 1,
+    },
+    desktopDesc: {
+        fontSize: 13,
+        lineHeight: 18,
+    },
+    desktopCardFooter: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginTop: 'auto',
+        paddingTop: 10,
+    },
+    monoCase: {
+        fontSize: 12,
+        fontWeight: '600',
+    },
+    desktopOpenPill: {
+        borderRadius: 9999,
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+    },
+    desktopOpenText: {
+        fontSize: 12,
+        fontWeight: '700',
+    },
+    mapShell: {
+        position: 'relative',
+        borderRadius: 24,
+        overflow: 'hidden',
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 8 },
+        shadowOpacity: 0.1,
+        shadowRadius: 28,
+    },
+    mapPreviewCard: {
+        position: 'absolute',
+        bottom: 14,
+        left: 14,
+        right: 14,
+        borderRadius: 20,
+        borderWidth: 1,
+        padding: 12,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 10 },
+        shadowOpacity: 0.16,
+        shadowRadius: 24,
+    },
+    mapPreviewThumb: {
+        width: 58,
+        height: 58,
+        borderRadius: 12,
+    },
+    miniPill: {
+        alignSelf: 'flex-start',
+        borderRadius: 9999,
+        paddingHorizontal: 8,
+        paddingVertical: 2,
+    },
+    miniPillText: {
         fontSize: 11,
         fontWeight: '700',
     },
+    mapPreviewTitle: {
+        fontSize: 15,
+        fontWeight: '700',
+        marginTop: 2,
+    },
+    mapPreviewSub: {
+        fontSize: 12.5,
+    },
+    mapPreviewOpenBtn: {
+        borderRadius: 9999,
+        paddingHorizontal: 14,
+        paddingVertical: 8,
+    },
+    mapPreviewOpenText: {
+        color: '#FFFFFF',
+        fontSize: 12.5,
+        fontWeight: '700',
+    },
     filterPanel: {
-        padding: 12,
-        borderRadius: 12,
+        borderRadius: 20,
         borderWidth: 1,
+        padding: 14,
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.06,
+        shadowRadius: 16,
+        elevation: 2,
     },
     filterLabel: {
         fontSize: 12,
@@ -1218,9 +1724,9 @@ const styles = StyleSheet.create({
         paddingRight: 8,
     },
     chip: {
-        paddingHorizontal: 11,
+        paddingHorizontal: 12,
         paddingVertical: 6,
-        borderRadius: 16,
+        borderRadius: 9999,
         borderWidth: 1,
     },
     scopeRow: {
@@ -1230,240 +1736,90 @@ const styles = StyleSheet.create({
     scopeBtn: {
         flex: 1,
         paddingVertical: 8,
-        borderRadius: 8,
+        borderRadius: 12,
         borderWidth: 1,
         alignItems: 'center',
     },
     selectRow: {
         paddingHorizontal: 12,
         paddingVertical: 8,
-        borderRadius: 8,
+        borderRadius: 12,
+        borderWidth: 1,
+    },
+    filterActionsRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        marginTop: 14,
+    },
+    resetBtn: {
+        paddingHorizontal: 16,
+        paddingVertical: 10,
+        borderRadius: 9999,
         borderWidth: 1,
     },
     applyBtn: {
-        marginTop: 12,
-        paddingVertical: 10,
-        borderRadius: 9,
+        paddingVertical: 11,
+        borderRadius: 9999,
         alignItems: 'center',
+    },
+    locationBanner: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        borderRadius: 16,
+        borderWidth: 1,
+    },
+    locationBannerText: {
+        flex: 1,
+        fontSize: 12.5,
+    },
+    turnOnBtn: {
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        borderRadius: 9999,
+    },
+    turnOnBtnText: {
+        color: '#FFFFFF',
+        fontSize: 11.5,
+        fontWeight: '700',
     },
     loadingWrap: {
         flex: 1,
-        justifyContent: 'center',
+        minHeight: 260,
         alignItems: 'center',
+        justifyContent: 'center',
     },
-    feedWrap: {
-        flex: 1,
-        width: '100%',
-        maxWidth: 800,
-        alignSelf: 'center',
-        minHeight: 0,
-    },
-    listContent: {
-        padding: 14,
-        paddingBottom: 40,
-        gap: 14,
-    },
-    columnWrapper: {
-        gap: 14,
-        justifyContent: 'space-between',
-    },
-    cardWrapper: {
-        flex: 1,
-    },
-    card: {
-        padding: 14,
-    },
-    itemImage: {
-        width: '100%',
-        aspectRatio: 4 / 3,
-        borderRadius: 10,
-        marginBottom: 10,
-    },
-    noImagePlaceholder: {
+    emptyCard: {
+        borderRadius: 20,
         borderWidth: 1,
+        padding: 28,
         alignItems: 'center',
-        justifyContent: 'center',
-    },
-    noImageText: {
-        fontSize: 12,
-        fontWeight: '500',
-    },
-    itemHeader: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
         gap: 8,
-        marginBottom: 4,
-    },
-    itemName: {
-        fontSize: 17,
-        fontWeight: '700',
-        flex: 1,
-    },
-    badge: {
-        paddingHorizontal: 8,
-        paddingVertical: 3,
-        borderRadius: 8,
-    },
-    badgeText: {
-        fontSize: 11,
-        fontWeight: '700',
-    },
-    categoryChip: {
-        fontSize: 12,
-        fontWeight: '600',
-        marginBottom: 4,
-    },
-    metaRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-        marginTop: 3,
-    },
-    itemMeta: {
-        fontSize: 13,
-    },
-    distanceBadge: {
-        paddingHorizontal: 7,
-        paddingVertical: 2,
-        borderRadius: 6,
-    },
-    distanceBadgeText: {
-        fontSize: 11,
-        fontWeight: '700',
-    },
-    description: {
-        fontSize: 13,
-        lineHeight: 19,
-        marginTop: 8,
-    },
-    footer: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        borderTopWidth: 1,
-        marginTop: 10,
-        paddingTop: 10,
-    },
-    emptyWrap: {
-        alignItems: 'center',
-        paddingTop: 56,
-        paddingHorizontal: 28,
-        gap: 10,
     },
     emptyTitle: {
-        fontSize: 18,
+        fontSize: 17,
         fontWeight: '700',
         textAlign: 'center',
     },
     emptyDesc: {
-        fontSize: 14,
+        fontSize: 13.5,
         textAlign: 'center',
         lineHeight: 20,
     },
-    emptyCtaBtn: {
+    emptyBtn: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 6,
-        paddingHorizontal: 18,
-        paddingVertical: 11,
-        borderRadius: 10,
-        marginTop: 6,
-    },
-    filterActiveDot: {
-        position: 'absolute',
-        top: 6,
-        right: 6,
-        width: 7,
-        height: 7,
-        borderRadius: 4,
-    },
-    bottomNavOuter: {
-        width: '100%',
-        borderTopWidth: 1,
-        alignItems: 'center',
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: -2 },
-        shadowOpacity: 0.06,
-        shadowRadius: 4,
-        elevation: 6,
-    },
-    bottomNavInner: {
-        width: '100%',
-        maxWidth: 800,
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingVertical: 8,
-        paddingHorizontal: 4,
-    },
-    bottomNavItem: {
-        flex: 1,
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 3,
-        paddingVertical: 2,
-    },
-    bottomIconWrap: {
-        position: 'relative',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    bottomNavLabel: {
-        fontSize: 10.5,
-        fontWeight: '600',
-        textAlign: 'center',
-    },
-    navBadge: {
-        position: 'absolute',
-        top: -5,
-        right: -10,
-        backgroundColor: '#EF4444',
-        borderRadius: 9,
-        minWidth: 17,
-        height: 17,
-        paddingHorizontal: 4,
-        alignItems: 'center',
-        justifyContent: 'center',
-        borderWidth: 1.5,
-        borderColor: '#FFFFFF',
-    },
-    navBadgeText: {
-        color: '#FFFFFF',
-        fontSize: 9.5,
-        fontWeight: '700',
-    },
-    moreModalOverlay: {
-        flex: 1,
-        backgroundColor: 'rgba(0, 0, 0, 0.45)',
-        justifyContent: 'flex-end',
-        alignItems: 'flex-end',
-        paddingBottom: 68,
-        paddingRight: 16,
-        paddingLeft: 16,
-    },
-    moreMenuContainer: {
-        borderRadius: 12,
-        borderWidth: 1,
-        minWidth: 210,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: -4 },
-        shadowOpacity: 0.15,
-        shadowRadius: 8,
-        elevation: 8,
-        overflow: 'hidden',
-    },
-    moreMenuItem: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingVertical: 15,
+        gap: 5,
+        borderRadius: 9999,
         paddingHorizontal: 16,
-        borderBottomWidth: 1,
+        paddingVertical: 10,
     },
-    moreMenuIcon: {
-        marginRight: 12,
-    },
-    moreMenuText: {
-        fontSize: 15,
-        fontWeight: '600',
+    emptyBtnText: {
+        color: '#FFFFFF',
+        fontSize: 13,
+        fontWeight: '700',
     },
 });

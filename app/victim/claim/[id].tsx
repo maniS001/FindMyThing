@@ -1,12 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { AlertCircle, Calendar, MapPin } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
-import { Image, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { AlertCircle, ArrowLeft, Calendar, Lock, PackageCheck, ShieldCheck } from 'lucide-react-native';
+import { useEffect, useRef, useState } from 'react';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Button from '../../../components/Button';
 import CaptchaWidget, { CaptchaRef } from '../../../components/CaptchaWidget';
-import Card from '../../../components/Card';
+import DesktopNavbar from '../../../components/DesktopNavbar';
+import FloatingDock from '../../../components/FloatingDock';
 import CustomImagePicker from '../../../components/ImagePicker';
 import Input from '../../../components/Input';
 import PaymentModal from '../../../components/PaymentModal';
@@ -16,7 +17,6 @@ import { useAuth } from '../../../contexts/AuthContext';
 import { useTheme } from '../../../contexts/ThemeContext';
 import { getItemById, Item } from '../../../store';
 import { showAlert } from '../../../utils/alert';
-import { useRef } from 'react';
 
 export default function ClaimItem() {
     const { id, fromSearch } = useLocalSearchParams<{ id: string; fromSearch?: string }>();
@@ -277,89 +277,148 @@ export default function ClaimItem() {
         images = [item.imageUri];
     }
 
+    const isDesktopWeb = Platform.OS === 'web' && width >= 960;
+    const itemCaseCode = `FOUND #${String(item.id || '').slice(-6).toUpperCase()}`;
+
     // View 1: Item Details (Before Claiming)
     if (!isClaiming) {
         return (
-            <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['bottom']}>
-                <ScrollView contentContainerStyle={styles.content}>
-                    <Card>
+            <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={isDesktopWeb ? ['bottom'] : ['top']}>
+                {isDesktopWeb ? (
+                    <DesktopNavbar activeRoute="home" />
+                ) : (
+                    <View style={[styles.topHeader, { backgroundColor: colors.background }]}>
+                        <TouchableOpacity
+                            style={[styles.circleBtn, { backgroundColor: colors.surface }]}
+                            onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+                        >
+                            <ArrowLeft size={20} color={colors.text} />
+                        </TouchableOpacity>
+                        <Text style={[styles.caseCodeText, { color: colors.textSecondary }]}>{itemCaseCode}</Text>
+                        <View style={{ width: 40 }} />
+                    </View>
+                )}
+
+                <ScrollView
+                    contentContainerStyle={[
+                        styles.content,
+                        isDesktopWeb && styles.desktopContent,
+                        !isDesktopWeb && { paddingBottom: 112 },
+                    ]}
+                    showsVerticalScrollIndicator={false}
+                >
+                    <View style={[styles.heroCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
                         {images.length > 0 && (
-                            <View style={[styles.imageContainer, { justifyContent: 'center', alignItems: 'center', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 12 }]}>
-                                <Text style={{ fontSize: 40, marginBottom: 12 }}>🔒</Text>
-                                <Text style={[{ color: colors.text, fontSize: 16, fontWeight: 'bold', marginBottom: 4 }]}>
-                                    Secure Item
+                            <View style={[styles.secureBanner, { backgroundColor: colors.surfaceContainer }]}>
+                                <View style={[styles.secureCircle, { backgroundColor: colors.surface }]}>
+                                    <Lock size={22} color={colors.primary} />
+                                </View>
+                                <Text style={[styles.secureTitle, { color: colors.text }]}>
+                                    Photo Protected Until Verified
                                 </Text>
-                                <Text style={[{ color: colors.textSecondary, textAlign: 'center', paddingHorizontal: 32 }]}>
-                                    You must successfully answer the security questions to reveal this item's details.
+                                <Text style={[styles.secureSub, { color: colors.textSecondary }]}>
+                                    Answer the founder's ownership check questions to unlock the full item photo and contact.
                                 </Text>
                             </View>
                         )}
 
-                        <View style={styles.header}>
+                        <View style={styles.heroBody}>
+                            <View style={styles.heroMetaRow}>
+                                <View style={[styles.badgePill, { backgroundColor: colors.surfaceVariant }]}>
+                                    <PackageCheck size={14} color={colors.primary} />
+                                    <Text style={[styles.badgePillText, { color: colors.primary }]}>Found • Verify Owner</Text>
+                                </View>
+                                {!!item.date && (
+                                    <Text style={[styles.postedMeta, { color: colors.textSecondary }]}>Found {item.date}</Text>
+                                )}
+                            </View>
+
                             <Text style={[styles.itemName, { color: colors.text }]}>{item.name}</Text>
-                            <View style={styles.badge}>
-                                <Text style={styles.badgeText}>Found Item</Text>
-                            </View>
+                            {!!item.description && (
+                                <Text style={[styles.description, { color: colors.textSecondary }]}>{item.description}</Text>
+                            )}
+                        </View>
+                    </View>
+
+                    {/* Key Attributes 2-Column Grid */}
+                    <View style={styles.attrGrid}>
+                        <View style={[styles.attrCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                            <Text style={[styles.attrLabel, { color: colors.textSecondary }]}>Found location</Text>
+                            <Text style={[styles.attrValue, { color: colors.text }]} numberOfLines={2}>
+                                {item.location}
+                            </Text>
+                            <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '600', marginTop: 2 }}>
+                                Exact location hidden until verified
+                            </Text>
                         </View>
 
-                        {item.category && (
-                            <View style={styles.categoryContainer}>
-                                <Text style={[styles.categoryLabel, { color: colors.textSecondary }]}>Category:</Text>
-                                <Text style={[styles.categoryValue, { color: colors.text }]}>{item.category}</Text>
-                            </View>
-                        )}
-
-                        <View style={styles.section}>
-                            <View style={styles.infoRow}>
-                                <MapPin size={20} color={colors.primary} />
-                                <View style={styles.infoContent}>
-                                    <Text style={[styles.infoLabel, { color: colors.textSecondary }]}>Location</Text>
-                                    <Text style={[styles.infoValue, { color: colors.text }]}>{item.location}</Text>
-                                </View>
-                            </View>
-
-                            <View style={styles.infoRow}>
-                                <Calendar size={20} color={colors.primary} />
-                                <View style={styles.infoContent}>
-                                    <Text style={[styles.infoLabel, { color: colors.textSecondary }]}>Date Found</Text>
-                                    <Text style={[styles.infoValue, { color: colors.text }]}>{item.date}</Text>
-                                </View>
-                            </View>
-                        </View>
-
-                        {item.description && (
-                            <View style={styles.section}>
-                                <Text style={[styles.sectionTitle, { color: colors.text }]}>Description</Text>
-                                <Text style={[styles.description, { color: colors.textSecondary }]}>
-                                    {item.description}
+                        <View style={[styles.attrCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                            <Text style={[styles.attrLabel, { color: colors.textSecondary }]}>Category</Text>
+                            <Text style={[styles.attrValue, { color: colors.text }]} numberOfLines={1}>
+                                {item.category || 'Item'}
+                            </Text>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}>
+                                <Calendar size={13} color={colors.secondary} />
+                                <Text style={{ color: colors.secondary, fontSize: 12, fontWeight: '600' }}>
+                                    {item.date || 'Recently'}
                                 </Text>
                             </View>
-                        )}
-                    </Card>
+                        </View>
+                    </View>
 
-                    <Button
-                        title={token ? 'CLAIM THIS ITEM' : 'LOGIN TO CLAIM THIS ITEM'}
-                        onPress={() => {
-                            if (!token) {
-                                const redirectPath = `/victim/claim/${id}${fromSearch ? `?fromSearch=${fromSearch}` : ''}`;
-                                router.push({
-                                    pathname: '/auth/login',
-                                    params: { redirect: redirectPath, hint: 'Sign in to claim this item.' },
-                                } as never);
-                                return;
-                            }
-                            setIsClaiming(true);
-                        }}
-                        style={{ marginTop: 24 }}
-                    />
+                    {/* Claim CTA Card */}
+                    <View style={[styles.tipCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                        <View style={styles.tipHeader}>
+                            <View style={[styles.tipShieldCircle, { backgroundColor: colors.secondaryContainer }]}>
+                                <ShieldCheck size={20} color={colors.secondaryText} />
+                            </View>
+                            <View style={{ flex: 1 }}>
+                                <Text style={[styles.tipTitle, { color: colors.text }]}>Answer Check to Claim</Text>
+                                <Text style={[styles.tipSub, { color: colors.textSecondary }]}>
+                                    Answer the verification check set by the finder to reveal contact details and start chat.
+                                </Text>
+                            </View>
+                        </View>
+
+                        <Button
+                            title={token ? 'Claim This Item' : 'Log In to Claim This Item'}
+                            onPress={() => {
+                                if (!token) {
+                                    const redirectPath = `/victim/claim/${id}${fromSearch ? `?fromSearch=${fromSearch}` : ''}`;
+                                    router.push({
+                                        pathname: '/auth/login',
+                                        params: { redirect: redirectPath, hint: 'Sign in to claim this item.' },
+                                    } as never);
+                                    return;
+                                }
+                                setIsClaiming(true);
+                            }}
+                        />
+                    </View>
                 </ScrollView>
+
+                <FloatingDock activeTab="home" />
             </SafeAreaView>
         );
     }
 
     // View 2: Claim Verification Flow
     return (
-        <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['bottom']}>
+        <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={isDesktopWeb ? ['bottom'] : ['top']}>
+            {isDesktopWeb ? (
+                <DesktopNavbar activeRoute="home" />
+            ) : (
+                <View style={[styles.topHeader, { backgroundColor: colors.background }]}>
+                    <TouchableOpacity
+                        style={[styles.circleBtn, { backgroundColor: colors.surface }]}
+                        onPress={() => setIsClaiming(false)}
+                    >
+                        <ArrowLeft size={20} color={colors.text} />
+                    </TouchableOpacity>
+                    <Text style={[styles.caseCodeText, { color: colors.textSecondary }]}>CLAIM VERIFICATION</Text>
+                    <View style={{ width: 40 }} />
+                </View>
+            )}
             <PaymentModal
                 visible={showPaymentModal}
                 onClose={() => setShowPaymentModal(false)}
@@ -373,10 +432,10 @@ export default function ClaimItem() {
                 enabled
             >
                 <ScrollView
-                    contentContainerStyle={styles.content}
+                    contentContainerStyle={[styles.content, isDesktopWeb && styles.desktopContent]}
                     keyboardShouldPersistTaps="handled"
                 >
-                    <View style={[styles.headerRow, { marginBottom: 24 }]}>
+                    <View style={[styles.headerRow, { marginBottom: 12 }]}>
                         <Text style={[styles.pageTitle, { color: colors.text }]}>Claim Verification</Text>
                     </View>
 
@@ -472,43 +531,159 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         alignItems: 'center',
     },
+    topHeader: {
+        paddingHorizontal: 16,
+        paddingVertical: 10,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+    },
+    circleBtn: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        alignItems: 'center',
+        justifyContent: 'center',
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.06,
+        shadowRadius: 10,
+        elevation: 2,
+    },
+    caseCodeText: {
+        fontSize: 12.5,
+        fontWeight: '600',
+        fontFamily: Platform.OS === 'web' ? '"IBM Plex Mono", monospace' : 'monospace',
+    },
     content: {
-        padding: 24,
+        paddingHorizontal: 16,
+        paddingTop: 8,
         paddingBottom: 40,
+        gap: 14,
     },
-    imageContainer: {
-        marginBottom: 16,
-        borderRadius: 16,
+    desktopContent: {
+        maxWidth: 820,
+        width: '100%',
+        alignSelf: 'center',
+        paddingHorizontal: 24,
+        paddingTop: 24,
+        paddingBottom: 48,
+    },
+    heroCard: {
+        borderRadius: 22,
+        borderWidth: 1,
         overflow: 'hidden',
-        alignItems: 'center', // Centers the 800px container if the card is wider
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.06,
+        shadowRadius: 20,
+        elevation: 3,
     },
-    imageScrollContent: {
-        gap: 0,
+    secureBanner: {
+        paddingVertical: 28,
+        paddingHorizontal: 24,
+        alignItems: 'center',
+        gap: 6,
     },
-    scrollImage: {
-        aspectRatio: 4 / 3,
-        backgroundColor: '#F1F5F9',
-        borderRadius: 8,
+    secureCircle: {
+        width: 52,
+        height: 52,
+        borderRadius: 26,
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 4,
     },
-    pagination: {
-        position: 'absolute',
-        bottom: 12,
-        right: 12,
-        backgroundColor: 'rgba(0,0,0,0.6)',
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-        borderRadius: 12,
+    secureTitle: {
+        fontSize: 16,
+        fontWeight: '700',
+        textAlign: 'center',
     },
-    paginationText: {
-        color: '#FFFFFF',
+    secureSub: {
+        fontSize: 13,
+        textAlign: 'center',
+        lineHeight: 19,
+    },
+    heroBody: {
+        padding: 18,
+        gap: 8,
+    },
+    heroMetaRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        flexWrap: 'wrap',
+        gap: 8,
+    },
+    badgePill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+        borderRadius: 9999,
+        paddingHorizontal: 11,
+        paddingVertical: 4,
+    },
+    badgePillText: {
+        fontSize: 12,
+        fontWeight: '700',
+    },
+    postedMeta: {
+        fontSize: 12.5,
+    },
+    attrGrid: {
+        flexDirection: 'row',
+        gap: 12,
+    },
+    attrCard: {
+        flex: 1,
+        borderRadius: 20,
+        borderWidth: 1,
+        padding: 14,
+        gap: 4,
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.05,
+        shadowRadius: 16,
+        elevation: 2,
+    },
+    attrLabel: {
         fontSize: 12,
         fontWeight: '600',
     },
-    header: {
+    attrValue: {
+        fontSize: 15,
+        fontWeight: '700',
+    },
+    tipCard: {
+        borderRadius: 22,
+        borderWidth: 1,
+        padding: 18,
+        gap: 14,
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.06,
+        shadowRadius: 20,
+        elevation: 3,
+    },
+    tipHeader: {
         flexDirection: 'row',
-        justifyContent: 'space-between',
+        alignItems: 'flex-start',
+        gap: 10,
+    },
+    tipShieldCircle: {
+        width: 38,
+        height: 38,
+        borderRadius: 19,
         alignItems: 'center',
-        marginBottom: 16,
+        justifyContent: 'center',
+    },
+    tipTitle: {
+        fontSize: 16,
+        fontWeight: '700',
+    },
+    tipSub: {
+        fontSize: 13,
+        lineHeight: 18,
+        marginTop: 2,
     },
     headerRow: {
         flexDirection: 'row',
@@ -520,62 +695,13 @@ const styles = StyleSheet.create({
         fontWeight: '700',
     },
     itemName: {
-        fontSize: 28,
+        fontSize: 24,
         fontWeight: '700',
-        flex: 1,
-    },
-    badge: {
-        backgroundColor: '#10B981',
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-        borderRadius: 16,
-    },
-    badgeText: {
-        color: '#FFFFFF',
-        fontSize: 12,
-        fontWeight: '600',
-    },
-    categoryContainer: {
-        flexDirection: 'row',
-        gap: 8,
-        marginBottom: 24,
-    },
-    categoryLabel: {
-        fontSize: 14,
-        fontWeight: '500',
-    },
-    categoryValue: {
-        fontSize: 14,
-        fontWeight: '700',
-    },
-    section: {
-        marginBottom: 24,
-    },
-    sectionTitle: {
-        fontSize: 18,
-        fontWeight: '700',
-        marginBottom: 12,
-    },
-    infoRow: {
-        flexDirection: 'row',
-        gap: 12,
-        marginBottom: 16,
-    },
-    infoContent: {
-        flex: 1,
-    },
-    infoLabel: {
-        fontSize: 12,
-        fontWeight: '500',
-        marginBottom: 4,
-    },
-    infoValue: {
-        fontSize: 16,
-        fontWeight: '600',
+        letterSpacing: -0.3,
     },
     description: {
-        fontSize: 16,
-        lineHeight: 24,
+        fontSize: 14.5,
+        lineHeight: 21,
     },
     verificationSection: {
         gap: 8,
@@ -586,7 +712,7 @@ const styles = StyleSheet.create({
         borderRadius: 16,
         flexDirection: 'row',
         gap: 12,
-        marginBottom: 24,
+        marginBottom: 16,
         borderWidth: 1,
         borderColor: '#FEF3C7',
     },

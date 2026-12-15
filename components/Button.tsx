@@ -1,32 +1,38 @@
 import { ActivityIndicator, StyleProp, StyleSheet, Text, TouchableOpacity, ViewStyle } from 'react-native';
+import { useTheme } from '../contexts/ThemeContext';
 
 interface ButtonProps {
     title: string;
     onPress: () => void;
-    variant?: 'primary' | 'secondary' | 'outline' | 'danger';
+    variant?: 'primary' | 'secondary' | 'outline' | 'danger' | 'soft';
     loading?: boolean;
     disabled?: boolean;
     style?: StyleProp<ViewStyle>;
 }
 
 export default function Button({ title, onPress, variant = 'primary', loading = false, disabled = false, style }: ButtonProps) {
+    const { colors } = useTheme();
+
     const getBackgroundColor = () => {
-        if (disabled) return '#CBD5E1';
+        if (disabled) return colors.surfaceContainerHigh;
         switch (variant) {
-            case 'primary': return '#3B82F6';
-            case 'secondary': return '#10B981';
-            case 'danger': return '#EF4444';
+            case 'primary': return colors.primary;
+            case 'secondary': return colors.secondary;
+            case 'danger': return colors.error;
+            case 'soft': return colors.surfaceVariant;
             case 'outline': return 'transparent';
-            default: return '#3B82F6';
+            default: return colors.primary;
         }
     };
 
     const getTextColor = () => {
-        if (disabled) return '#94A3B8';
+        if (disabled) return colors.placeholder;
         switch (variant) {
-            case 'outline': return '#3B82F6';
-            case 'danger': return '#FFFFFF';
-            default: return '#FFFFFF';
+            case 'outline':
+            case 'soft':
+                return colors.primary;
+            default:
+                return '#FFFFFF';
         }
     };
 
@@ -35,12 +41,12 @@ export default function Button({ title, onPress, variant = 'primary', loading = 
             style={[
                 styles.button,
                 { backgroundColor: getBackgroundColor() },
-                variant === 'outline' && styles.outlineButton,
+                variant === 'outline' && [styles.outlineButton, { borderColor: colors.primary }],
                 style,
             ]}
             onPress={onPress}
             disabled={disabled || loading}
-            activeOpacity={0.8}
+            activeOpacity={0.85}
         >
             {loading ? (
                 <ActivityIndicator color={getTextColor()} />
@@ -53,19 +59,25 @@ export default function Button({ title, onPress, variant = 'primary', loading = 
 
 const styles = StyleSheet.create({
     button: {
-        height: 56,
-        borderRadius: 16,
+        height: 52,
+        borderRadius: 9999,
         justifyContent: 'center',
         alignItems: 'center',
         paddingHorizontal: 24,
         width: '100%',
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.08,
+        shadowRadius: 12,
+        elevation: 2,
     },
     outlineButton: {
-        borderWidth: 2,
-        borderColor: '#3B82F6',
+        borderWidth: 1.5,
+        shadowOpacity: 0,
+        elevation: 0,
     },
     text: {
-        fontSize: 16,
+        fontSize: 15,
         fontWeight: '600',
     },
 });

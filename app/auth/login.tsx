@@ -2,9 +2,9 @@ import auth, { FirebaseAuthTypes } from '@react-native-firebase/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View, Modal, TouchableOpacity, FlatList } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View, Modal, TouchableOpacity, FlatList, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ArrowLeft, ChevronDown } from 'lucide-react-native';
+import { ArrowLeft, ChevronDown, Compass, Handshake, ShieldCheck } from 'lucide-react-native';
 import AppTextInput from '../../components/AppTextInput';
 import Button from '../../components/Button';
 import Input from '../../components/Input';
@@ -15,9 +15,11 @@ import { useKeyboardVisible } from '../../hooks/useKeyboardVisible';
 import { authWeb } from '../../utils/firebaseWeb';
 import { RecaptchaVerifier, signInWithPhoneNumber as signInWithPhoneNumberWeb } from 'firebase/auth';
 export default function Login() {
-    const { theme, colors } = useTheme();
+    const { colors } = useTheme();
     const { login } = useAuth();
     const router = useRouter();
+    const { width } = useWindowDimensions();
+    const isDesktopWeb = Platform.OS === 'web' && width >= 960;
     const { redirect, hint } = useLocalSearchParams<{ redirect?: string; hint?: string }>();
     const isKeyboardVisible = useKeyboardVisible();
 
@@ -255,132 +257,246 @@ export default function Login() {
         return `${mins}:${secs.toString().padStart(2, '0')}`;
     };
 
+    const LoginFormCard = (
+        <View style={[styles.formCard, !isDesktopWeb && { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            {!!error && (
+                <View style={[styles.errorBox, { backgroundColor: colors.errorContainer, borderColor: colors.error }]}>
+                    <Text style={[styles.errorText, { color: colors.errorText }]}>{error}</Text>
+                </View>
+            )}
+            {!!message && (
+                <View style={[styles.messageBox, { backgroundColor: colors.secondaryContainer, borderColor: colors.secondary }]}>
+                    <Text style={[styles.messageText, { color: colors.secondaryText }]}>{message}</Text>
+                </View>
+            )}
+            {Platform.OS === 'web' && <View nativeID="recaptcha-container" />}
+
+            {step === 'phone' ? (
+                <>
+                    <View style={styles.phoneInputContainer}>
+                        <Text style={[styles.inputLabel, { color: colors.text }]}>Mobile number</Text>
+                        <View
+                            style={[
+                                styles.phoneRow,
+                                {
+                                    backgroundColor: colors.surfaceLow,
+                                    borderColor: error ? colors.error : (isPhoneFocused ? colors.primary : colors.border),
+                                    borderWidth: isPhoneFocused ? 2 : 1,
+                                },
+                            ]}
+                        >
+                            <TouchableOpacity
+                                style={styles.countryPickerButton}
+                                onPress={() => setShowCountryPicker(true)}
+                            >
+                                <Text style={[styles.countryCodeText, { color: colors.text }]}>
+                                    {selectedCountry.flag} {selectedCountry.code}
+                                </Text>
+                                <ChevronDown size={15} color={colors.textSecondary} style={{ marginLeft: 4 }} />
+                            </TouchableOpacity>
+
+                            <View style={[styles.divider, { backgroundColor: colors.border }]} />
+
+                            <AppTextInput
+                                style={[styles.phoneInput, { color: colors.text }]}
+                                value={phone}
+                                onChangeText={(v) => { setPhone(v); setError(''); }}
+                                placeholder="Phone number"
+                                keyboardType="phone-pad"
+                                onFocus={() => setIsPhoneFocused(true)}
+                                onBlur={() => setIsPhoneFocused(false)}
+                            />
+                        </View>
+                    </View>
+                    <Button
+                        title="Send Verification Code"
+                        onPress={handleSendOtp}
+                        loading={loading}
+                        style={styles.button}
+                    />
+                </>
+            ) : (
+                <>
+                    <Text style={[styles.infoText, { color: colors.textSecondary }]}>
+                        Enter the 6-digit code sent to {selectedCountry.code} {phone}. Check Spam / Blocked in Messages if needed.
+                    </Text>
+                    <Input
+                        label="6-Digit OTP"
+                        value={otp}
+                        onChangeText={(v) => { setOtp(v.replace(/[^0-9]/g, '')); setError(''); }}
+                        placeholder="Enter 6-digit OTP"
+                        keyboardType="number-pad"
+                        maxLength={6}
+                    />
+                    <Button
+                        title="Verify & Log In"
+                        onPress={handleVerifyOtp}
+                        loading={loading}
+                        style={styles.button}
+                    />
+                    <View style={styles.resendContainer}>
+                        <Text style={{ color: colors.textSecondary, fontSize: 13.5 }}>
+                            Didn't receive code?{' '}
+                        </Text>
+                        <Text
+                            style={[
+                                styles.resendText,
+                                { color: timer > 0 ? colors.textSecondary : colors.primary },
+                            ]}
+                            onPress={timer === 0 && !loading ? handleSendOtp : undefined}
+                        >
+                            {timer > 0 ? `Resend in ${formatTime(timer)}` : 'Resend OTP'}
+                        </Text>
+                    </View>
+                </>
+            )}
+        </View>
+    );
+
     return (
         <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 8 }}>
-                <TouchableOpacity
-                    onPress={() => {
-                        if (router.canGoBack()) router.back();
-                        else router.replace('/');
-                    }}
-                    style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 8, paddingRight: 12 }}
-                >
-                    <ArrowLeft size={20} color={colors.text} />
-                    <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>Back</Text>
-                </TouchableOpacity>
-            </View>
             <KeyboardAvoidingView
                 behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
                 style={{ flex: 1 }}
                 keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
             >
                 <ScrollView
-                    contentContainerStyle={styles.scrollContent}
+                    contentContainerStyle={[styles.scrollContent, isDesktopWeb && styles.desktopScroll]}
                     keyboardShouldPersistTaps="handled"
                     showsVerticalScrollIndicator={false}
                 >
-                    {!isKeyboardVisible && (
-                        <View style={styles.header}>
-                            <Text style={[styles.title, { color: colors.primary }]}>FindMyThing</Text>
-                            <Text style={[styles.subtitle, { color: colors.textSecondary, textAlign: 'center' }]}>
-                                {hint
-                                    ? String(hint)
-                                    : step === 'phone' ? 'Login with your phone number' : 'Verify your phone'}
-                            </Text>
-                        </View>
-                    )}
-
-                    <View style={[styles.form, !isKeyboardVisible && { marginTop: 0 }]}>
-                        {!!error && (
-                            <View style={[styles.errorBox, { backgroundColor: '#ff4d4f20', borderColor: '#ff4d4f' }]}>
-                                <Text style={styles.errorText}>{error}</Text>
-                            </View>
-                        )}
-                        {!!message && (
-                            <View style={[styles.messageBox, { backgroundColor: '#4caf5020', borderColor: '#4caf50' }]}>
-                                <Text style={styles.messageText}>{message}</Text>
-                            </View>
-                        )}
-                        {Platform.OS === 'web' && <View nativeID="recaptcha-container" />}
-
-                        {step === 'phone' ? (
+                    {/* Minimal Header */}
+                    <View style={[styles.topHeader, isDesktopWeb && styles.desktopTopHeader]}>
+                        {isDesktopWeb ? (
                             <>
-                                <View style={styles.phoneInputContainer}>
-                                    <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Phone Number</Text>
-                                    <View style={[
-                                        styles.phoneRow,
-                                        { 
-                                            backgroundColor: colors.surface,
-                                            borderColor: error ? colors.error : (isPhoneFocused ? colors.primary : colors.border),
-                                            borderWidth: isPhoneFocused ? 2 : 1,
-                                        }
-                                    ]}>
-                                        <TouchableOpacity 
-                                            style={styles.countryPickerButton}
-                                            onPress={() => setShowCountryPicker(true)}
-                                        >
-                                            <Text style={[styles.countryCodeText, { color: colors.text }]}>
-                                                {selectedCountry.flag} {selectedCountry.country} ({selectedCountry.code})
-                                            </Text>
-                                            <ChevronDown size={16} color={colors.textSecondary} style={{ marginLeft: 6 }} />
-                                        </TouchableOpacity>
-                                        
-                                        <View style={[styles.divider, { backgroundColor: colors.border }]} />
-                                        
-                                        <AppTextInput
-                                            style={[styles.phoneInput, { color: colors.text }]}
-                                            value={phone}
-                                            onChangeText={(v) => { setPhone(v); setError(''); }}
-                                            placeholder="Phone number"
-                                            keyboardType="phone-pad"
-                                            onFocus={() => setIsPhoneFocused(true)}
-                                            onBlur={() => setIsPhoneFocused(false)}
-                                        />
+                                <TouchableOpacity style={styles.brandRow} onPress={() => router.replace('/')}>
+                                    <View style={[styles.brandCircle, { backgroundColor: colors.primary }]}>
+                                        <Compass size={20} color="#FFFFFF" />
                                     </View>
-                                </View>
-                                <Button
-                                    title="Send OTP"
-                                    onPress={handleSendOtp}
-                                    loading={loading}
-                                    style={styles.button}
-                                />
+                                    <Text style={[styles.brandText, { color: colors.text }]}>FindMyThing</Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                    style={[styles.backToFeedPill, { backgroundColor: colors.surface, borderColor: colors.border }]}
+                                    onPress={() => router.replace('/')}
+                                >
+                                    <Text style={[styles.backToFeedText, { color: colors.text }]}>Back to Feed</Text>
+                                </TouchableOpacity>
                             </>
                         ) : (
                             <>
-                                <Text style={[styles.infoText, { color: colors.textSecondary }]}>
-                                    Enter the 6-digit code sent to {phone}. If no alert appears, search &quot;Firebase&quot; or check Spam &amp; blocked / Archived in your Messages app.
-                                </Text>
-                                <Input
-                                    label="OTP"
-                                    value={otp}
-                                    onChangeText={(v) => { setOtp(v.replace(/[^0-9]/g, '')); setError(''); }}
-                                    placeholder="Enter 6-digit OTP"
-                                    keyboardType="number-pad"
-                                    maxLength={6}
-                                />
-                                <Button
-                                    title="Verify & Login"
-                                    onPress={handleVerifyOtp}
-                                    loading={loading}
-                                    style={styles.button}
-                                />
-                                <View style={styles.resendContainer}>
-                                    <Text style={{ color: colors.textSecondary }}>
-                                        Didn't receive code?{' '}
-                                    </Text>
-                                    <Text
-                                        style={[
-                                            styles.resendText,
-                                            { color: timer > 0 ? colors.textSecondary : colors.primary },
-                                        ]}
-                                        onPress={timer === 0 && !loading ? handleSendOtp : undefined}
-                                    >
-                                        {timer > 0 ? `Resend in ${formatTime(timer)}` : 'Resend OTP'}
-                                    </Text>
+                                <TouchableOpacity
+                                    style={[styles.circleBackBtn, { backgroundColor: colors.surface }]}
+                                    onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+                                >
+                                    <ArrowLeft size={20} color={colors.text} />
+                                </TouchableOpacity>
+                                <View style={styles.brandRow}>
+                                    <View style={[styles.brandCircleSm, { backgroundColor: colors.primary }]}>
+                                        <Compass size={17} color="#FFFFFF" />
+                                    </View>
+                                    <Text style={[styles.brandText, { color: colors.text }]}>FindMyThing</Text>
                                 </View>
+                                <View style={{ width: 40 }} />
                             </>
                         )}
                     </View>
+
+                    {isDesktopWeb ? (
+                        <View style={styles.desktopCenter}>
+                            <View style={[styles.splitCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                                {/* Left 5 Cols: Community Value & Trust */}
+                                <View style={[styles.splitLeft, { backgroundColor: colors.surfaceVariant }]}>
+                                    <View style={{ gap: 12 }}>
+                                        <View style={[styles.networkPill, { backgroundColor: colors.surface }]}>
+                                            <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '700' }}>
+                                                Verified Neighborhood Network
+                                            </Text>
+                                        </View>
+                                        <Text style={[styles.splitHeading, { color: colors.text }]}>
+                                            Reunite what matters, faster.
+                                        </Text>
+                                        <Text style={[styles.splitSub, { color: colors.textSecondary }]}>
+                                            {hint ? String(hint) : 'Sign in with your phone number to file lost complaints, claim found belongings, and message safely.'}
+                                        </Text>
+                                    </View>
+
+                                    <View style={{ gap: 14 }}>
+                                        <View style={styles.featureRow}>
+                                            <View style={[styles.featureCircle, { backgroundColor: colors.secondaryContainer }]}>
+                                                <ShieldCheck size={17} color={colors.secondaryText} />
+                                            </View>
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={[styles.featureTitle, { color: colors.text }]}>Private In-App Chat & Calls</Text>
+                                                <Text style={[styles.featureDesc, { color: colors.textSecondary }]}>
+                                                    Your phone stays hidden unless you explicitly share it.
+                                                </Text>
+                                            </View>
+                                        </View>
+                                        <View style={styles.featureRow}>
+                                            <View style={[styles.featureCircle, { backgroundColor: colors.bountyContainer }]}>
+                                                <Handshake size={17} color={colors.bountyText} />
+                                            </View>
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={[styles.featureTitle, { color: colors.text }]}>Direct Safe Handoffs</Text>
+                                                <Text style={[styles.featureDesc, { color: colors.textSecondary }]}>
+                                                    Coordinate meetings and rewards directly in person.
+                                                </Text>
+                                            </View>
+                                        </View>
+                                    </View>
+                                </View>
+
+                                {/* Right 7 Cols: Auth Panel */}
+                                <View style={styles.splitRight}>
+                                    <View style={{ gap: 4 }}>
+                                        <Text style={[styles.authCardTitle, { color: colors.text }]}>
+                                            {step === 'phone' ? 'Welcome back' : 'Verify your phone'}
+                                        </Text>
+                                        <Text style={[styles.authCardSub, { color: colors.textSecondary }]}>
+                                            Quick SMS OTP login — creates an account automatically if you're new.
+                                        </Text>
+                                    </View>
+                                    {LoginFormCard}
+                                    <View style={[styles.trustBanner, { backgroundColor: colors.surfaceLow }]}>
+                                        <ShieldCheck size={18} color={colors.secondary} />
+                                        <Text style={[styles.trustBannerText, { color: colors.textSecondary }]}>
+                                            Your phone stays private. Neighbors reach you only through in-app chat & calls.
+                                        </Text>
+                                    </View>
+                                </View>
+                            </View>
+                        </View>
+                    ) : (
+                        <View style={styles.mobileBody}>
+                            {!isKeyboardVisible && (
+                                <View style={styles.mobileWelcome}>
+                                    <Text style={[styles.mobileTitle, { color: colors.text }]}>
+                                        {step === 'phone' ? 'Welcome back' : 'Verify phone'}
+                                    </Text>
+                                    <Text style={[styles.mobileSubtitle, { color: colors.textSecondary }]}>
+                                        {hint
+                                            ? String(hint)
+                                            : step === 'phone'
+                                                ? 'Sign in with your phone number to post reports, message finders, and coordinate safe handoffs.'
+                                                : 'Enter the 6-digit verification code sent via SMS.'}
+                                    </Text>
+                                </View>
+                            )}
+
+                            {LoginFormCard}
+
+                            {!isKeyboardVisible && (
+                                <View style={[styles.mobileTrustNote, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                                    <View style={[styles.featureCircle, { backgroundColor: colors.secondaryContainer }]}>
+                                        <ShieldCheck size={18} color={colors.secondaryText} />
+                                    </View>
+                                    <Text style={[styles.trustBannerText, { color: colors.textSecondary }]}>
+                                        Your phone stays private. Neighbors reach you only through in-app chat.
+                                    </Text>
+                                </View>
+                            )}
+                        </View>
+                    )}
                 </ScrollView>
             </KeyboardAvoidingView>
 
@@ -405,8 +521,8 @@ export default function Login() {
                                 </TouchableOpacity>
                             )}
                         />
-                        <TouchableOpacity 
-                            style={[styles.closeModalButton, { backgroundColor: colors.border }]}
+                        <TouchableOpacity
+                            style={[styles.closeModalButton, { backgroundColor: colors.surfaceContainer }]}
                             onPress={() => setShowCountryPicker(false)}
                         >
                             <Text style={{ color: colors.text, fontWeight: 'bold' }}>Cancel</Text>
@@ -422,114 +538,291 @@ const styles = StyleSheet.create({
     container: { flex: 1 },
     scrollContent: {
         flexGrow: 1,
-        justifyContent: 'center',
+        padding: 16,
+        gap: 20,
+    },
+    desktopScroll: {
         padding: 24,
     },
-    header: {
+    topHeader: {
+        flexDirection: 'row',
         alignItems: 'center',
-        marginBottom: 40,
-    },
-    title: {
-        fontSize: 36,
-        fontWeight: 'bold',
-        marginBottom: 8,
-    },
-    subtitle: {
-        fontSize: 16,
-    },
-    form: {
-        gap: 16,
+        justifyContent: 'space-between',
         width: '100%',
-        maxWidth: 480,
-        alignSelf: 'center',
     },
-    phoneInputContainer: {
+    desktopTopHeader: {
+        maxWidth: 1040,
+        alignSelf: 'center',
+        height: 64,
+    },
+    circleBackBtn: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        alignItems: 'center',
+        justifyContent: 'center',
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.06,
+        shadowRadius: 10,
+        elevation: 2,
+    },
+    brandRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
         gap: 8,
     },
-    inputLabel: {
+    brandCircle: {
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    brandCircleSm: {
+        width: 32,
+        height: 32,
+        borderRadius: 16,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    brandText: {
+        fontSize: 20,
+        fontWeight: '700',
+        letterSpacing: -0.3,
+    },
+    backToFeedPill: {
+        borderRadius: 9999,
+        borderWidth: 1,
+        paddingHorizontal: 18,
+        paddingVertical: 9,
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.05,
+        shadowRadius: 8,
+    },
+    backToFeedText: {
+        fontSize: 13.5,
+        fontWeight: '600',
+    },
+    desktopCenter: {
+        flex: 1,
+        justifyContent: 'center',
+        alignItems: 'center',
+        paddingVertical: 16,
+    },
+    splitCard: {
+        width: '100%',
+        maxWidth: 1040,
+        borderRadius: 24,
+        borderWidth: 1,
+        overflow: 'hidden',
+        flexDirection: 'row',
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 16 },
+        shadowOpacity: 0.08,
+        shadowRadius: 48,
+        elevation: 6,
+    },
+    splitLeft: {
+        flex: 5,
+        padding: 32,
+        justifyContent: 'space-between',
+        gap: 28,
+    },
+    splitRight: {
+        flex: 7,
+        padding: 32,
+        gap: 18,
+        justifyContent: 'center',
+    },
+    networkPill: {
+        alignSelf: 'flex-start',
+        borderRadius: 9999,
+        paddingHorizontal: 12,
+        paddingVertical: 5,
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.05,
+        shadowRadius: 6,
+    },
+    splitHeading: {
+        fontSize: 28,
+        fontWeight: '700',
+        lineHeight: 34,
+        letterSpacing: -0.4,
+    },
+    splitSub: {
+        fontSize: 14.5,
+        lineHeight: 21,
+    },
+    featureRow: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 12,
+    },
+    featureCircle: {
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    featureTitle: {
+        fontSize: 15,
+        fontWeight: '700',
+    },
+    featureDesc: {
+        fontSize: 13,
+        lineHeight: 18,
+        marginTop: 2,
+    },
+    authCardTitle: {
+        fontSize: 22,
+        fontWeight: '700',
+    },
+    authCardSub: {
+        fontSize: 13.5,
+    },
+    mobileBody: {
+        flex: 1,
+        width: '100%',
+        maxWidth: 420,
+        alignSelf: 'center',
+        gap: 18,
+    },
+    mobileWelcome: {
+        gap: 6,
+        paddingTop: 4,
+    },
+    mobileTitle: {
+        fontSize: 28,
+        fontWeight: '700',
+        letterSpacing: -0.4,
+    },
+    mobileSubtitle: {
         fontSize: 14,
-        fontWeight: '500',
-        marginLeft: 4,
+        lineHeight: 20,
+    },
+    formCard: {
+        borderRadius: 24,
+        borderWidth: 1,
+        borderColor: 'transparent',
+        padding: 20,
+        gap: 14,
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 8 },
+        shadowOpacity: 0.07,
+        shadowRadius: 28,
+        elevation: 3,
+    },
+    phoneInputContainer: {
+        gap: 6,
+    },
+    inputLabel: {
+        fontSize: 13,
+        fontWeight: '600',
+        marginLeft: 2,
     },
     phoneRow: {
         flexDirection: 'row',
-        borderWidth: 1,
-        borderRadius: 12,
-        height: 56,
+        borderRadius: 14,
+        height: 52,
         alignItems: 'center',
         overflow: 'hidden',
     },
     countryPickerButton: {
         flexDirection: 'row',
         alignItems: 'center',
-        paddingHorizontal: 16,
+        paddingHorizontal: 14,
         height: '100%',
     },
     countryCodeText: {
-        fontSize: 16,
-        fontWeight: '500',
+        fontSize: 15,
+        fontWeight: '600',
     },
     divider: {
         width: 1,
-        height: 24,
+        height: 22,
     },
     phoneInput: {
         flex: 1,
         height: '100%',
-        paddingHorizontal: 16,
-        fontSize: 16,
+        paddingHorizontal: 14,
+        fontSize: 15,
     },
     errorBox: {
         borderWidth: 1,
-        borderRadius: 10,
+        borderRadius: 12,
         padding: 12,
     },
     errorText: {
-        color: '#ff4d4f',
         fontSize: 13,
         textAlign: 'center',
+        fontWeight: '600',
     },
     messageBox: {
         borderWidth: 1,
-        borderRadius: 10,
+        borderRadius: 12,
         padding: 12,
     },
     messageText: {
-        color: '#4caf50',
         fontSize: 13,
         textAlign: 'center',
+        fontWeight: '600',
     },
-    button: { marginTop: 8 },
+    button: { marginTop: 4 },
     infoText: {
-        fontSize: 14,
-        marginBottom: 8,
+        fontSize: 13.5,
+        lineHeight: 20,
         textAlign: 'center',
     },
     resendContainer: {
         flexDirection: 'row',
         justifyContent: 'center',
-        marginTop: 16,
+        marginTop: 8,
     },
     resendText: {
-        fontWeight: 'bold',
+        fontWeight: '700',
+        fontSize: 13.5,
+    },
+    mobileTrustNote: {
+        borderRadius: 20,
+        borderWidth: 1,
+        padding: 14,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+    },
+    trustBanner: {
+        borderRadius: 14,
+        padding: 12,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+    },
+    trustBannerText: {
+        flex: 1,
+        fontSize: 13,
+        lineHeight: 18,
     },
     modalOverlay: {
         flex: 1,
-        backgroundColor: 'rgba(0, 0, 0, 0.5)',
+        backgroundColor: 'rgba(15, 23, 42, 0.5)',
         justifyContent: 'center',
         alignItems: 'center',
     },
     modalContent: {
         width: '85%',
         maxWidth: 400,
-        borderRadius: 16,
+        borderRadius: 20,
         padding: 24,
         maxHeight: '80%',
         elevation: 5,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.25,
-        shadowRadius: 4,
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 8 },
+        shadowOpacity: 0.2,
+        shadowRadius: 20,
     },
     modalTitle: {
         fontSize: 20,
@@ -538,7 +831,7 @@ const styles = StyleSheet.create({
         textAlign: 'center',
     },
     countryItem: {
-        paddingVertical: 16,
+        paddingVertical: 15,
         borderBottomWidth: StyleSheet.hairlineWidth,
     },
     countryItemText: {
@@ -547,7 +840,7 @@ const styles = StyleSheet.create({
     closeModalButton: {
         marginTop: 16,
         padding: 14,
-        borderRadius: 10,
+        borderRadius: 9999,
         alignItems: 'center',
     },
 });

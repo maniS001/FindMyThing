@@ -123,8 +123,8 @@ export default function Header({ forceShow = false }: { forceShow?: boolean } = 
         }
     };
 
-    const hideHeaderRoutes = ['/', '/auth/login', '/account', '/settings', '/about', '/notifications', '/success', '/founder/complaints', '/manual', '/help', '/privacy', '/terms'];
-    if (hideHeaderRoutes.includes(pathname)) return null;
+    const hideHeaderRoutes = ['/', '/map', '/auth/login', '/onboarding', '/account', '/settings', '/about', '/notifications', '/success', '/founder/complaints', '/founder/complaint-detail', '/founder/report', '/victim/search', '/chat', '/manual', '/help', '/privacy', '/terms'];
+    if (hideHeaderRoutes.includes(pathname) || pathname.startsWith('/victim/claim/')) return null;
 
     const customPageTitle =
         pathname === '/calls'
@@ -136,27 +136,17 @@ export default function Header({ forceShow = false }: { forceShow?: boolean } = 
     return (
         <SafeAreaView edges={['top']} style={{ backgroundColor: colors.headerBackground }}>
 
-            <View style={[styles.header, { backgroundColor: colors.headerBackground, borderBottomColor: colors.headerBackground }]}>
+            <View style={[styles.header, { backgroundColor: colors.headerBackground, borderBottomColor: colors.border }]}>
                 <View style={styles.leftSection}>
-                    {pathname === '/' && (
-                        <TouchableOpacity
-                            onPress={handleAccountPress}
-                            style={[styles.iconButton, { backgroundColor: 'rgba(255, 255, 255, 0.2)' }]}
-                            activeOpacity={0.7}
-                        >
-                            <User size={20} color={colors.headerText} />
-                        </TouchableOpacity>
-                    )}
-
                     {pathname !== '/' && (
                         <>
                             {pathname !== '/' && pathname !== '/account' && pathname !== '/settings' && pathname !== '/about' && pathname !== '/notifications' && (
                                 <TouchableOpacity
                                     onPress={handleBackPress}
-                                    style={[styles.backButton, Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : undefined]}
+                                    style={[styles.iconButton, { backgroundColor: colors.surface, shadowColor: '#0F172A', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2 }, Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : undefined]}
                                     activeOpacity={0.7}
                                 >
-                                    <ArrowLeft size={24} color={colors.headerText} />
+                                    <ArrowLeft size={20} color={colors.headerText} />
                                 </TouchableOpacity>
                             )}
                             {customPageTitle ? (
@@ -177,16 +167,13 @@ export default function Header({ forceShow = false }: { forceShow?: boolean } = 
                 </View>
 
                 <View style={styles.actions}>
-                    {/* User Icon (on right for non-home pages) */}
-                    {pathname !== '/' && (
-                        <TouchableOpacity
-                            onPress={handleAccountPress}
-                            style={[styles.iconButton, { backgroundColor: 'rgba(255, 255, 255, 0.2)' }]}
-                            activeOpacity={0.7}
-                        >
-                            <User size={20} color={colors.headerText} />
-                        </TouchableOpacity>
-                    )}
+                    <TouchableOpacity
+                        onPress={handleAccountPress}
+                        style={[styles.iconButton, { backgroundColor: colors.surface, shadowColor: '#0F172A', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2 }]}
+                        activeOpacity={0.7}
+                    >
+                        <User size={19} color={colors.headerText} />
+                    </TouchableOpacity>
 
                     {/* Notification Button */}
                     <TouchableOpacity
@@ -200,10 +187,10 @@ export default function Header({ forceShow = false }: { forceShow?: boolean } = 
                                 setUnreadCount(0); // Reset count when navigating to notifications
                             }
                         }}
-                        style={[styles.iconButton, { backgroundColor: 'rgba(255, 255, 255, 0.2)' }]}
+                        style={[styles.iconButton, { backgroundColor: colors.surface, shadowColor: '#0F172A', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2 }]}
                         activeOpacity={0.7}
                     >
-                        <Bell size={20} color={colors.headerText} />
+                        <Bell size={19} color={colors.headerText} />
                         {unreadCount > 0 && (
                             <View style={styles.badge}>
                                 <Text style={styles.badgeText}>
@@ -216,10 +203,10 @@ export default function Header({ forceShow = false }: { forceShow?: boolean } = 
                     {/* Menu Button */}
                     <TouchableOpacity
                         onPress={() => setMenuVisible(true)}
-                        style={[styles.iconButton, { backgroundColor: 'rgba(255, 255, 255, 0.2)' }]}
+                        style={[styles.iconButton, { backgroundColor: colors.surface, shadowColor: '#0F172A', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2 }]}
                         activeOpacity={0.7}
                     >
-                        <Menu size={20} color={colors.headerText} />
+                        <Menu size={19} color={colors.headerText} />
                     </TouchableOpacity>
                 </View>
 

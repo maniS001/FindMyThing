@@ -432,10 +432,11 @@ function RootLayoutContent() {
               screenOptions={{
                 headerShown: true,
                 header: () => <Header forceShow />,
-                contentStyle: { backgroundColor: rootBackground, ...(Platform.OS === 'web' ? { maxWidth: 800, alignSelf: 'center', width: '100%' } : {}) }
+                contentStyle: { backgroundColor: rootBackground, width: '100%' }
               }}
             >
               <Stack.Screen name="index" />
+              <Stack.Screen name="map" options={{ headerShown: false }} />
               <Stack.Screen name="auth/login" options={{ headerShown: false }} />
               <Stack.Screen name="onboarding" options={{ headerShown: false }} />
               <Stack.Screen name="victim/search" />

@@ -2,16 +2,18 @@ import { useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useState, useEffect } from 'react';
 import * as Location from 'expo-location';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View, ActivityIndicator, Modal, FlatList, Linking } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View, ActivityIndicator, Modal, FlatList, Linking, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Button from '../../components/Button';
 import CategoryPicker from '../../components/CategoryPicker';
+import DesktopNavbar from '../../components/DesktopNavbar';
+import FloatingDock from '../../components/FloatingDock';
 import LocationPicker from '../../components/LocationPicker';
 import DatePicker from '../../components/DatePicker';
 import CustomImagePicker from '../../components/ImagePicker';
 import Input from '../../components/Input';
 import { API_URL } from '../../constants/api';
-import { X, Phone } from 'lucide-react-native';
+import { ArrowLeft, ShieldCheck, X } from 'lucide-react-native';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { addItem } from '../../store';
@@ -338,246 +340,329 @@ export default function ReportFoundItem() {
         }
     };
 
+    const { width } = useWindowDimensions();
+    const isDesktopWeb = Platform.OS === 'web' && width >= 960;
+
+    const LeftCategoryAndPhoto = (
+        <View style={{ gap: 16 }}>
+            <View style={[styles.stitchCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <CategoryPicker
+                    label="What category did you find?"
+                    value={form.category}
+                    onChange={(category) => setForm({ ...form, category })}
+                />
+            </View>
+
+            <View style={[styles.stitchCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <CustomImagePicker
+                    label="Item Photos"
+                    onImagesSelected={(uris) => setForm({ ...form, imageUris: uris })}
+                    initialImages={form.imageUris}
+                />
+            </View>
+
+            <View style={[styles.trustCard, { backgroundColor: colors.surfaceVariant }]}>
+                <View style={[styles.trustIconCircle, { backgroundColor: colors.surface }]}>
+                    <ShieldCheck size={19} color={colors.primary} />
+                </View>
+                <View style={{ flex: 1 }}>
+                    <Text style={[styles.trustTitle, { color: colors.text }]}>Safe, Verified Handoffs</Text>
+                    <Text style={[styles.trustSub, { color: colors.textSecondary }]}>
+                        Found photos stay hidden until the true owner answers your security check questions.
+                    </Text>
+                </View>
+            </View>
+        </View>
+    );
+
+    const RightDetailsForm = (
+        <View style={[styles.stitchCard, { backgroundColor: colors.surface, borderColor: colors.border, gap: 8 }]}>
+            <Input
+                label="Item Name"
+                placeholder="e.g., Blue Car Keys"
+                value={form.name}
+                onChangeText={(text) => setForm({ ...form, name: text })}
+            />
+
+            <View style={isDesktopWeb ? styles.twoColRow : undefined}>
+                <View style={isDesktopWeb ? { flex: 1 } : undefined}>
+                    <LocationPicker
+                        label="Location Found *"
+                        value={form.location}
+                        onChange={(location, coords) => {
+                            setForm({ ...form, location });
+                            setLocationCoords(coords ? { lat: coords.latitude, lon: coords.longitude } : null);
+                        }}
+                    />
+                </View>
+                <View style={isDesktopWeb ? { flex: 1 } : undefined}>
+                    <DatePicker
+                        label="Date Found"
+                        value={date}
+                        onChange={setDate}
+                    />
+                </View>
+            </View>
+
+            {/* Description with AI generation & validation */}
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 4 }}>
+                <Text style={{ fontSize: 14, fontWeight: '600', color: colors.text, flex: 1 }}>Description (Visible to public)</Text>
+                <TouchableOpacity onPress={handleAutoGenerate} disabled={isGeneratingDesc} style={{ backgroundColor: colors.surfaceVariant, paddingHorizontal: 12, paddingVertical: 5, borderRadius: 9999, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    {isGeneratingDesc ? <ActivityIndicator size="small" color={colors.primary} /> : null}
+                    <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '600' }}>
+                        {isGeneratingDesc ? 'Generating...' : '✨ Auto-Generate'}
+                    </Text>
+                </TouchableOpacity>
+            </View>
+            <Input
+                placeholder="Brief description of the item (no phone numbers)..."
+                multiline
+                numberOfLines={5}
+                style={{ height: 86, textAlignVertical: 'top' }}
+                value={form.description}
+                onChangeText={(text) => {
+                    setForm({ ...form, description: text });
+                    if (descError) setDescError('');
+                }}
+                onBlur={handleDescriptionBlur}
+            />
+            {!!descError && (
+                <View style={styles.descErrorBox}>
+                    <Text style={styles.descErrorText}>{descError}</Text>
+                </View>
+            )}
+
+            <View style={[styles.divider, { backgroundColor: colors.border }]} />
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: 0, flex: 1 }]}>Ownership Verification Check</Text>
+                <TouchableOpacity
+                    onPress={handleSuggestQuestions}
+                    disabled={isSuggestingQuestions}
+                    style={{ backgroundColor: colors.surfaceVariant, paddingHorizontal: 12, paddingVertical: 5, borderRadius: 9999, flexDirection: 'row', alignItems: 'center', gap: 6 }}
+                >
+                    {isSuggestingQuestions ? <ActivityIndicator size="small" color={colors.primary} /> : null}
+                    <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '600' }}>
+                        {isSuggestingQuestions ? 'Suggesting...' : '✨ Suggest Questions'}
+                    </Text>
+                </TouchableOpacity>
+            </View>
+            <Text style={[styles.sectionDesc, { color: colors.textSecondary }]}>
+                Add security questions only the true owner can answer to claim this item.
+            </Text>
+
+            {form.questions.map((q, index) => (
+                <View key={index} style={[styles.subPanel, { backgroundColor: colors.surfaceLow, borderColor: colors.border }]}>
+                    <View style={styles.questionHeader}>
+                        <Text style={[styles.questionLabel, { color: colors.textSecondary }]}>
+                            Question {index + 1}
+                        </Text>
+                        {form.questions.length > 1 && (
+                            <TouchableOpacity onPress={() => handleRemoveQuestion(index)}>
+                                <Text style={{ color: colors.error, fontWeight: '600' }}>Remove</Text>
+                            </TouchableOpacity>
+                        )}
+                    </View>
+
+                    <Input
+                        label="Secret Question"
+                        placeholder="e.g., What sticker or keychain is attached?"
+                        value={q.question}
+                        onChangeText={(text) => handleQuestionChange(text, index, 'question')}
+                    />
+
+                    <Input
+                        label="Secret Answer"
+                        placeholder="The correct answer"
+                        secureTextEntry
+                        value={q.answer}
+                        onChangeText={(text) => handleQuestionChange(text, index, 'answer')}
+                    />
+                </View>
+            ))}
+
+            <Button
+                title="+ Add Another Question"
+                onPress={handleAddQuestion}
+                variant="soft"
+                style={{ marginBottom: 8 }}
+            />
+
+            <View style={[styles.subPanel, { backgroundColor: colors.surfaceLow, borderColor: colors.border }]}>
+                <View style={styles.sectionHeader}>
+                    <Text style={{ fontSize: 18 }}>📢</Text>
+                    <View style={{ marginLeft: 10, flex: 1 }}>
+                        <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: 0 }]}>Who to Notify</Text>
+                        <Text style={[styles.sectionDesc, { color: colors.textSecondary, marginBottom: 0 }]}>
+                            Choose who gets an alert about this found item
+                        </Text>
+                    </View>
+                </View>
+
+                <View style={styles.notifyTypeRow}>
+                    <TouchableOpacity
+                        style={[styles.notifyTypeBtn, { borderColor: notificationType === 'RADIUS' ? colors.primary : colors.border, backgroundColor: notificationType === 'RADIUS' ? colors.surfaceVariant : colors.surface }]}
+                        onPress={() => setNotificationType('RADIUS')}
+                    >
+                        <Text style={{ fontSize: 16 }}>📍</Text>
+                        <Text style={[styles.notifyTypeTxt, { color: notificationType === 'RADIUS' ? colors.primary : colors.text }]}>Nearby</Text>
+                    </TouchableOpacity>
+
+                    {comms.length > 0 && (
+                        <TouchableOpacity
+                            style={[styles.notifyTypeBtn, { borderColor: notificationType === 'COMMUNITY' ? colors.primary : colors.border, backgroundColor: notificationType === 'COMMUNITY' ? colors.surfaceVariant : colors.surface }]}
+                            onPress={() => setNotificationType('COMMUNITY')}
+                        >
+                            <Text style={{ fontSize: 16 }}>👥</Text>
+                            <Text style={[styles.notifyTypeTxt, { color: notificationType === 'COMMUNITY' ? colors.primary : colors.text }]}>Community</Text>
+                        </TouchableOpacity>
+                    )}
+
+                    {orgs.length > 0 && (
+                        <TouchableOpacity
+                            style={[styles.notifyTypeBtn, { borderColor: notificationType === 'ORGANIZATION' ? colors.primary : colors.border, backgroundColor: notificationType === 'ORGANIZATION' ? colors.surfaceVariant : colors.surface }]}
+                            onPress={() => setNotificationType('ORGANIZATION')}
+                        >
+                            <Text style={{ fontSize: 16 }}>🏢</Text>
+                            <Text style={[styles.notifyTypeTxt, { color: notificationType === 'ORGANIZATION' ? colors.primary : colors.text }]}>Organization</Text>
+                        </TouchableOpacity>
+                    )}
+                </View>
+
+                {notificationType === 'RADIUS' && (
+                    <View style={{ marginTop: 4 }}>
+                        <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 8 }}>
+                            Notify people within this radius of the selected location:
+                        </Text>
+                        <Input
+                            placeholder="Radius in km (e.g. 5)"
+                            value={notifyRadius}
+                            onChangeText={setNotifyRadius}
+                            keyboardType="number-pad"
+                        />
+                    </View>
+                )}
+
+                {notificationType === 'COMMUNITY' && (
+                    <View style={{ marginTop: 4 }}>
+                        <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 8 }}>Select community to notify:</Text>
+                        {comms.map(c => (
+                            <TouchableOpacity
+                                key={c.id}
+                                style={[styles.selectItem, { borderColor: targetCommunityId === c.id ? colors.primary : colors.border, backgroundColor: targetCommunityId === c.id ? colors.surfaceVariant : colors.surface }]}
+                                onPress={() => setTargetCommunityId(c.id)}
+                            >
+                                <Text style={[{ flex: 1, fontSize: 14, fontWeight: '500' }, { color: targetCommunityId === c.id ? colors.primary : colors.text }]}>{c.name}</Text>
+                                {targetCommunityId === c.id && <Text style={{ color: colors.primary }}>✓</Text>}
+                            </TouchableOpacity>
+                        ))}
+                    </View>
+                )}
+
+                {notificationType === 'ORGANIZATION' && (
+                    <View style={{ marginTop: 4 }}>
+                        <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 8 }}>Select organization to notify:</Text>
+                        {orgs.map(o => (
+                            <TouchableOpacity
+                                key={o.id}
+                                style={[styles.selectItem, { borderColor: targetOrganizationId === o.id ? colors.primary : colors.border, backgroundColor: targetOrganizationId === o.id ? colors.surfaceVariant : colors.surface }]}
+                                onPress={() => setTargetOrganizationId(o.id)}
+                            >
+                                <Text style={[{ flex: 1, fontSize: 14, fontWeight: '500' }, { color: targetOrganizationId === o.id ? colors.primary : colors.text }]}>{o.name}</Text>
+                                {targetOrganizationId === o.id && <Text style={{ color: colors.primary }}>✓</Text>}
+                            </TouchableOpacity>
+                        ))}
+                    </View>
+                )}
+            </View>
+
+            <View style={[styles.freeNoteBox, { backgroundColor: colors.secondaryContainer }]}>
+                <Text style={{ color: colors.secondaryText, fontSize: 12.5, fontWeight: '600' }}>
+                    Found reports are 100% free. Ownership check questions prevent false claims.
+                </Text>
+            </View>
+
+            <Button
+                title={aiLoading ? 'Verifying with AI...' : 'Publish Found Report'}
+                onPress={handleSubmit}
+                loading={loading || aiLoading}
+                style={{ marginTop: 4 }}
+            />
+        </View>
+    );
+
     return (
-        <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['bottom']}>
+        <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={isDesktopWeb ? ['bottom'] : ['top']}>
+            {isDesktopWeb ? (
+                <DesktopNavbar activeRoute="post" />
+            ) : (
+                <View style={[styles.mobileTopBar, { backgroundColor: colors.background }]}>
+                    <TouchableOpacity
+                        style={[styles.circleBtn, { backgroundColor: colors.surface }]}
+                        onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+                    >
+                        <ArrowLeft size={20} color={colors.text} />
+                    </TouchableOpacity>
+                    <Text style={[styles.mobileHeaderTitle, { color: colors.text }]}>Post Report</Text>
+                    <View style={{ width: 40 }} />
+                </View>
+            )}
+
             <KeyboardAvoidingView
                 behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
                 style={{ flex: 1 }}
                 keyboardVerticalOffset={0}
             >
                 <ScrollView
-                    contentContainerStyle={styles.content}
+                    contentContainerStyle={[
+                        styles.content,
+                        isDesktopWeb && styles.desktopContent,
+                        !isDesktopWeb && { paddingBottom: 112 },
+                    ]}
                     keyboardShouldPersistTaps="handled"
                     showsVerticalScrollIndicator={false}
                 >
-                    <Text style={[styles.heading, { color: colors.text }]}>Report Found Item</Text>
-                    <Text style={[styles.subHeader, { color: colors.textSecondary }]}>Help the owner find their lost belonging.</Text>
-
-                    <View style={styles.form}>
-                        <CustomImagePicker
-                            label="Item Photos"
-                            onImagesSelected={(uris) => setForm({ ...form, imageUris: uris })}
-                            initialImages={form.imageUris}
-                        />
-
-
-
-                        <Input
-                            label="Item Name"
-                            placeholder="e.g. Blue Car Keys"
-                            value={form.name}
-                            onChangeText={(text) => setForm({ ...form, name: text })}
-                        />
-
-                        <CategoryPicker
-                            label="Category"
-                            value={form.category}
-                            onChange={(category) => setForm({ ...form, category })}
-                        />
-
-                        <LocationPicker
-                            label="Location Found *"
-                            value={form.location}
-                            onChange={(location, coords) => {
-                                setForm({ ...form, location });
-                                setLocationCoords(coords ? { lat: coords.latitude, lon: coords.longitude } : null);
-                            }}
-                        />
-
-                        <DatePicker
-                            label="Date Found"
-                            value={date}
-                            onChange={setDate}
-                        />
-
-                        {/* Description with AI generation & validation */}
-                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 4 }}>
-                            <Text style={{ fontSize: 14, fontWeight: '600', color: colors.text, flex: 1 }}>Description (Visible to public)</Text>
-                            <TouchableOpacity onPress={handleAutoGenerate} disabled={isGeneratingDesc} style={{ backgroundColor: colors.primary + '20', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                                {isGeneratingDesc ? <ActivityIndicator size="small" color={colors.primary} /> : null}
-                                <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '600' }}>
-                                    {isGeneratingDesc ? 'Generating...' : '✨ Auto-Generate'}
-                                </Text>
-                            </TouchableOpacity>
+                    <View style={isDesktopWeb ? styles.desktopHeaderRow : styles.mobileHeaderBlock}>
+                        <View style={isDesktopWeb ? { flex: 1 } : undefined}>
+                            <Text style={[styles.heading, { color: colors.text }]}>Report Found Item</Text>
+                            <Text style={[styles.subHeader, { color: colors.textSecondary }]}>
+                                Help the owner reclaim their belonging safely through verified checks.
+                            </Text>
                         </View>
-                        <Input
-                            placeholder="Brief description of the item (no phone numbers)..."
-                            multiline
-                            numberOfLines={5}
-                            style={{ height: 80, textAlignVertical: 'top' }}
-                            value={form.description}
-                            onChangeText={(text) => {
-                                setForm({ ...form, description: text });
-                                if (descError) setDescError('');
-                            }}
-                            onBlur={handleDescriptionBlur}
-                        />
-                        {!!descError && (
-                            <View style={styles.descErrorBox}>
-                                <Text style={styles.descErrorText}>{descError}</Text>
-                            </View>
-                        )}
 
-                        <View style={[styles.divider, { backgroundColor: colors.border }]} />
-                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                            <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: 0, flex: 1 }]}>Verification Details</Text>
+                        <View style={[styles.modeTogglePill, { backgroundColor: colors.surfaceContainer }]}>
                             <TouchableOpacity
-                                onPress={handleSuggestQuestions}
-                                disabled={isSuggestingQuestions}
-                                style={{ backgroundColor: colors.primary + '20', paddingHorizontal: 12, paddingVertical: 5, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 6 }}
+                                style={styles.modeToggleBtn}
+                                activeOpacity={0.85}
+                                onPress={() => router.replace('/victim/search' as never)}
                             >
-                                {isSuggestingQuestions ? <ActivityIndicator size="small" color={colors.primary} /> : null}
-                                <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '600' }}>
-                                    {isSuggestingQuestions ? 'Suggesting...' : '✨ Suggest Strong Questions'}
-                                </Text>
+                                <Text style={[styles.modeToggleText, { color: colors.textSecondary }]}>I Lost Something</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={[styles.modeToggleBtn, { backgroundColor: colors.surface }]}
+                                activeOpacity={0.9}
+                            >
+                                <Text style={[styles.modeToggleText, { color: colors.text }]}>I Found Something</Text>
                             </TouchableOpacity>
                         </View>
-                        <Text style={[styles.sectionDesc, { color: colors.textSecondary }]}>
-                            Add one or more security questions. The owner must answer ALL of them correctly to claim the item.
-                        </Text>
-
-                        {form.questions.map((q, index) => (
-                            <View key={index} style={styles.questionContainer}>
-                                <View style={styles.questionHeader}>
-                                    <Text style={[styles.questionLabel, { color: colors.textSecondary }]}>
-                                        Question {index + 1}
-                                    </Text>
-                                    {form.questions.length > 1 && (
-                                        <TouchableOpacity onPress={() => handleRemoveQuestion(index)}>
-                                            <Text style={{ color: colors.error, fontWeight: '600' }}>Remove</Text>
-                                        </TouchableOpacity>
-                                    )}
-                                </View>
-
-                                <Input
-                                    label="Secret Question"
-                                    placeholder="e.g. What is the keychain character?"
-                                    value={q.question}
-                                    onChangeText={(text) => handleQuestionChange(text, index, 'question')}
-                                />
-
-                                <Input
-                                    label="Secret Answer"
-                                    placeholder="The correct answer"
-                                    secureTextEntry
-                                    value={q.answer}
-                                    onChangeText={(text) => handleQuestionChange(text, index, 'answer')}
-                                />
-                            </View>
-                        ))}
-
-                        <Button
-                            title="+ Add Another Question"
-                            onPress={handleAddQuestion}
-                            variant="secondary"
-                            style={{ marginBottom: 24 }}
-                        />
-
-                        <View style={{ marginBottom: 24, padding: 16, backgroundColor: colors.surface, borderRadius: 16, borderWidth: 1, borderColor: colors.border }}>
-                            <View style={styles.sectionHeader}>
-                                <Text style={{ fontSize: 18 }}>📢</Text>
-                                <View style={{ marginLeft: 10, flex: 1 }}>
-                                    <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: 0 }]}>Who to Notify</Text>
-                                    <Text style={[styles.sectionDesc, { color: colors.textSecondary, marginBottom: 0 }]}>
-                                        Choose who gets an alert about this item
-                                    </Text>
-                                </View>
-                            </View>
-
-                            {/* Type Selector */}
-                            <View style={styles.notifyTypeRow}>
-                                <TouchableOpacity
-                                    style={[styles.notifyTypeBtn, { borderColor: notificationType === 'RADIUS' ? colors.primary : colors.border, backgroundColor: notificationType === 'RADIUS' ? colors.primary + '15' : 'transparent' }]}
-                                    onPress={() => setNotificationType('RADIUS')}
-                                >
-                                    <Text style={{ fontSize: 18 }}>📍</Text>
-                                    <Text style={[styles.notifyTypeTxt, { color: notificationType === 'RADIUS' ? colors.primary : colors.text }]}>Nearby</Text>
-                                </TouchableOpacity>
-
-                                {comms.length > 0 && (
-                                    <TouchableOpacity
-                                        style={[styles.notifyTypeBtn, { borderColor: notificationType === 'COMMUNITY' ? colors.primary : colors.border, backgroundColor: notificationType === 'COMMUNITY' ? colors.primary + '15' : 'transparent' }]}
-                                        onPress={() => setNotificationType('COMMUNITY')}
-                                    >
-                                        <Text style={{ fontSize: 18 }}>👥</Text>
-                                        <Text style={[styles.notifyTypeTxt, { color: notificationType === 'COMMUNITY' ? colors.primary : colors.text }]}>Community</Text>
-                                    </TouchableOpacity>
-                                )}
-
-                                {orgs.length > 0 && (
-                                    <TouchableOpacity
-                                        style={[styles.notifyTypeBtn, { borderColor: notificationType === 'ORGANIZATION' ? colors.primary : colors.border, backgroundColor: notificationType === 'ORGANIZATION' ? colors.primary + '15' : 'transparent' }]}
-                                        onPress={() => setNotificationType('ORGANIZATION')}
-                                    >
-                                        <Text style={{ fontSize: 18 }}>🏢</Text>
-                                        <Text style={[styles.notifyTypeTxt, { color: notificationType === 'ORGANIZATION' ? colors.primary : colors.text }]}>Organization</Text>
-                                    </TouchableOpacity>
-                                )}
-                            </View>
-
-                            {/* Radius Selector */}
-                            {notificationType === 'RADIUS' && (
-                                <View style={{ marginTop: 8 }}>
-                                    <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 8 }}>
-                                        Notify people within this radius of the selected location:
-                                    </Text>
-                                    <Input
-                                        placeholder="Radius in km (e.g. 5)"
-                                        value={notifyRadius}
-                                        onChangeText={setNotifyRadius}
-                                        keyboardType="number-pad"
-                                    />
-                                </View>
-                            )}
-
-                            {/* Community Selector */}
-                            {notificationType === 'COMMUNITY' && (
-                                <View style={{ marginTop: 8 }}>
-                                    <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 8 }}>Select community to notify:</Text>
-                                    {comms.map(c => (
-                                        <TouchableOpacity
-                                            key={c.id}
-                                            style={[styles.selectItem, { borderColor: targetCommunityId === c.id ? colors.primary : colors.border, backgroundColor: targetCommunityId === c.id ? colors.primary + '15' : colors.surface }]}
-                                            onPress={() => setTargetCommunityId(c.id)}
-                                        >
-                                            <Text style={[{ flex: 1, fontSize: 14, fontWeight: '500' }, { color: targetCommunityId === c.id ? colors.primary : colors.text }]}>{c.name}</Text>
-                                            {targetCommunityId === c.id && <Text style={{ color: colors.primary }}>✓</Text>}
-                                        </TouchableOpacity>
-                                    ))}
-                                </View>
-                            )}
-
-                            {/* Org Selector */}
-                            {notificationType === 'ORGANIZATION' && (
-                                <View style={{ marginTop: 8 }}>
-                                    <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 8 }}>Select organization to notify:</Text>
-                                    {orgs.map(o => (
-                                        <TouchableOpacity
-                                            key={o.id}
-                                            style={[styles.selectItem, { borderColor: targetOrganizationId === o.id ? colors.primary : colors.border, backgroundColor: targetOrganizationId === o.id ? colors.primary + '15' : colors.surface }]}
-                                            onPress={() => setTargetOrganizationId(o.id)}
-                                        >
-                                            <Text style={[{ flex: 1, fontSize: 14, fontWeight: '500' }, { color: targetOrganizationId === o.id ? colors.primary : colors.text }]}>{o.name}</Text>
-                                            {targetOrganizationId === o.id && <Text style={{ color: colors.primary }}>✓</Text>}
-                                        </TouchableOpacity>
-                                    ))}
-                                </View>
-                            )}
-                        </View>
-
-                        <Button
-                            title={aiLoading ? 'Verifying with AI...' : 'Report Item'}
-                            onPress={handleSubmit}
-                            loading={loading || aiLoading}
-                            style={{ marginTop: 8 }}
-                        />
                     </View>
+
+                    {isDesktopWeb ? (
+                        <View style={styles.desktopSplit}>
+                            <View style={{ flex: 5 }}>{LeftCategoryAndPhoto}</View>
+                            <View style={{ flex: 7 }}>{RightDetailsForm}</View>
+                        </View>
+                    ) : (
+                        <View style={styles.form}>
+                            {LeftCategoryAndPhoto}
+                            {RightDetailsForm}
+                        </View>
+                    )}
                 </ScrollView>
             </KeyboardAvoidingView>
 
             {/* Match Modal */}
             <Modal visible={matchModalVisible} transparent animationType="slide">
-                <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' }}>
+                <View style={{ flex: 1, backgroundColor: 'rgba(15,23,42,0.5)', justifyContent: 'flex-end' }}>
                     <View style={{ backgroundColor: colors.surface, padding: 20, borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: '80%', width: '100%', maxWidth: 600, alignSelf: 'center' }}>
                         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
                             <Text style={{ color: colors.text, fontSize: 20, fontWeight: 'bold' }}>Potential Matches Found!</Text>
@@ -588,15 +673,15 @@ export default function ReportFoundItem() {
                         <Text style={{ color: colors.textSecondary, marginBottom: 16 }}>
                             We found similar items reported as lost. You can contact them directly or notify all of them and submit your report.
                         </Text>
-                        
+
                         <FlatList
                             data={matchedComplaints}
                             keyExtractor={(item) => item.complaintId}
                             renderItem={({ item }) => {
                                 const c = item.complaint;
                                 return (
-                                    <TouchableOpacity 
-                                        style={{ backgroundColor: colors.background, padding: 16, borderRadius: 12, marginBottom: 12, borderWidth: 1, borderColor: colors.border }}
+                                    <TouchableOpacity
+                                        style={{ backgroundColor: colors.background, padding: 16, borderRadius: 14, marginBottom: 12, borderWidth: 1, borderColor: colors.border }}
                                         activeOpacity={0.7}
                                         onPress={() => {
                                             setMatchModalVisible(false);
@@ -619,9 +704,9 @@ export default function ReportFoundItem() {
                             style={{ maxHeight: 300 }}
                         />
 
-                        <TouchableOpacity 
-                            style={{ padding: 16, borderRadius: 12, alignItems: 'center', backgroundColor: colors.primary, marginTop: 16 }} 
-                            onPress={() => submitFinalItem(false)} 
+                        <TouchableOpacity
+                            style={{ padding: 16, borderRadius: 9999, alignItems: 'center', backgroundColor: colors.primary, marginTop: 16 }}
+                            onPress={() => submitFinalItem(false)}
                             disabled={submitFinalLoading}
                         >
                             <Text style={{ color: 'white', fontSize: 16, fontWeight: '600' }}>{submitFinalLoading ? 'Submitting...' : 'Notify All & Submit Report'}</Text>
@@ -629,8 +714,9 @@ export default function ReportFoundItem() {
                     </View>
                 </View>
             </Modal>
-        </SafeAreaView>
 
+            <FloatingDock activeTab="post" />
+        </SafeAreaView>
     );
 }
 
@@ -638,53 +724,171 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
     },
+    mobileTopBar: {
+        paddingHorizontal: 16,
+        paddingVertical: 10,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+    },
+    circleBtn: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        alignItems: 'center',
+        justifyContent: 'center',
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.06,
+        shadowRadius: 10,
+        elevation: 2,
+    },
+    mobileHeaderTitle: {
+        fontSize: 18,
+        fontWeight: '700',
+    },
     content: {
-        padding: 24,
-        paddingBottom: 100,
+        paddingHorizontal: 16,
+        paddingTop: 6,
+        gap: 16,
+    },
+    desktopContent: {
+        maxWidth: 1040,
+        width: '100%',
+        alignSelf: 'center',
+        paddingHorizontal: 24,
+        paddingTop: 24,
+        paddingBottom: 48,
+    },
+    desktopHeaderRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 20,
+    },
+    mobileHeaderBlock: {
+        gap: 12,
     },
     heading: {
-        fontSize: 28,
+        fontSize: 24,
         fontWeight: '700',
-        marginBottom: 8,
+        letterSpacing: -0.3,
     },
     subHeader: {
-        fontSize: 16,
-        marginBottom: 12,
+        fontSize: 14,
+        marginTop: 2,
+        lineHeight: 20,
+    },
+    modeTogglePill: {
+        borderRadius: 9999,
+        padding: 4,
+        flexDirection: 'row',
+        gap: 4,
+    },
+    modeToggleBtn: {
+        flex: 1,
+        borderRadius: 9999,
+        paddingVertical: 9,
+        paddingHorizontal: 14,
+        alignItems: 'center',
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.05,
+        shadowRadius: 6,
+    },
+    modeToggleText: {
+        fontSize: 13.5,
+        fontWeight: '700',
+    },
+    desktopSplit: {
+        flexDirection: 'row',
+        gap: 24,
+        alignItems: 'flex-start',
     },
     form: {
+        gap: 16,
+    },
+    stitchCard: {
+        borderRadius: 20,
+        borderWidth: 1,
+        padding: 18,
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.06,
+        shadowRadius: 20,
+        elevation: 2,
+    },
+    trustCard: {
+        borderRadius: 20,
+        padding: 16,
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 12,
+    },
+    trustIconCircle: {
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+        alignItems: 'center',
+        justifyContent: 'center',
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.05,
+        shadowRadius: 6,
+    },
+    trustTitle: {
+        fontSize: 14.5,
+        fontWeight: '700',
+    },
+    trustSub: {
+        fontSize: 12.5,
+        lineHeight: 18,
+        marginTop: 2,
+    },
+    twoColRow: {
+        flexDirection: 'row',
+        gap: 12,
+    },
+    subPanel: {
+        padding: 14,
+        borderRadius: 16,
+        borderWidth: 1,
+        marginBottom: 8,
         gap: 8,
+    },
+    freeNoteBox: {
+        borderRadius: 14,
+        paddingHorizontal: 14,
+        paddingVertical: 10,
     },
     divider: {
         height: 1,
-        marginVertical: 24,
+        marginVertical: 14,
     },
     sectionTitle: {
-        fontSize: 18,
-        fontWeight: '600',
+        fontSize: 15,
+        fontWeight: '700',
         marginBottom: 4,
     },
     sectionDesc: {
-        fontSize: 14,
-        marginBottom: 24,
-    },
-    questionContainer: {
-        marginBottom: 16,
+        fontSize: 13,
+        marginBottom: 10,
     },
     questionHeader: {
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        marginBottom: 8,
+        marginBottom: 4,
     },
     questionLabel: {
-        fontSize: 14,
+        fontSize: 13,
         fontWeight: '600',
     },
     descErrorBox: {
         backgroundColor: '#FEE2E2',
         borderColor: '#FCA5A5',
         borderWidth: 1,
-        borderRadius: 10,
+        borderRadius: 12,
         padding: 12,
         marginTop: 4,
     },
@@ -693,26 +897,20 @@ const styles = StyleSheet.create({
         fontSize: 13,
         lineHeight: 20,
     },
-    sectionCard: {
-        padding: 16,
-        borderRadius: 16,
-        borderWidth: 1,
-        marginBottom: 8,
-    },
     sectionHeader: {
         flexDirection: 'row',
         alignItems: 'center',
-        marginBottom: 16,
+        marginBottom: 8,
     },
     notifyTypeRow: {
         flexDirection: 'row',
         gap: 8,
-        marginBottom: 16,
+        marginBottom: 8,
     },
     notifyTypeBtn: {
         flex: 1,
         alignItems: 'center',
-        padding: 12,
+        padding: 10,
         borderRadius: 12,
         borderWidth: 1.5,
         gap: 4,
@@ -725,7 +923,7 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         padding: 12,
-        borderRadius: 10,
+        borderRadius: 12,
         borderWidth: 1.5,
         marginBottom: 6,
         gap: 10,

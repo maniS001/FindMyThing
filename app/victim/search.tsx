@@ -1,11 +1,14 @@
 import { useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { ArrowLeft, ShieldCheck } from 'lucide-react-native';
 import { useState, useEffect, useCallback } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View, TouchableOpacity, ActivityIndicator, Alert, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Button from '../../components/Button';
 import CategoryPicker from '../../components/CategoryPicker';
 import DatePicker from '../../components/DatePicker';
+import DesktopNavbar from '../../components/DesktopNavbar';
+import FloatingDock from '../../components/FloatingDock';
 import TimePicker from '../../components/TimePicker';
 import CustomImagePicker from '../../components/ImagePicker';
 import ContactPhoneCard from '../../components/ContactPhoneCard';
@@ -298,275 +301,376 @@ export default function SearchLostItem() {
         }
     }, [autoFiling, cashPrize, date, form, locationCoords, lostTime, notificationType, notifyRadius, router, selectedCommunity, selectedOrg, user?.id]);
 
+    const { width } = useWindowDimensions();
+    const isDesktopWeb = Platform.OS === 'web' && width >= 960;
+
+    const BOUNTY_PRESETS = ['₹500', '₹1,000', '₹2,500', '₹5,000'];
+
+    const LeftCategoryAndPhoto = (
+        <View style={{ gap: 16 }}>
+            <View style={[styles.stitchCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <CategoryPicker
+                    label="What category did you lose?"
+                    value={form.category}
+                    onChange={(category) => setForm({ ...form, category })}
+                />
+            </View>
+
+            <View style={[styles.stitchCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <CustomImagePicker
+                    label="Upload Photos (Optional)"
+                    onImagesSelected={(uris) => setForm({ ...form, imageUris: uris })}
+                    initialImages={form.imageUris}
+                />
+            </View>
+
+            <View style={[styles.trustCard, { backgroundColor: colors.surfaceVariant }]}>
+                <View style={[styles.trustIconCircle, { backgroundColor: colors.surface }]}>
+                    <ShieldCheck size={19} color={colors.primary} />
+                </View>
+                <View style={{ flex: 1 }}>
+                    <Text style={[styles.trustTitle, { color: colors.text }]}>Safe, Direct Handoffs</Text>
+                    <Text style={[styles.trustSub, { color: colors.textSecondary }]}>
+                        Your phone number stays hidden unless you opt in. Any reward is settled directly in person.
+                    </Text>
+                </View>
+            </View>
+        </View>
+    );
+
+    const RightDetailsForm = (
+        <View style={[styles.stitchCard, { backgroundColor: colors.surface, borderColor: colors.border, gap: 8 }]}>
+            <Input
+                label="What did you lose? *"
+                placeholder="e.g., Keys, Wallet, Phone"
+                value={form.name}
+                onChangeText={(text) => {
+                    setForm({ ...form, name: text });
+                    if (errors.name) setErrors({ ...errors, name: '' });
+                }}
+                error={errors.name}
+            />
+
+            <LocationPicker
+                label="Where did you lose it? *"
+                value={form.location}
+                placeholder="Choose Current Location or Select on Map"
+                onChange={(location, coords) => {
+                    setForm({ ...form, location });
+                    setLocationCoords(coords ? { lat: coords.latitude, lon: coords.longitude } : null);
+                    if (errors.location) setErrors({ ...errors, location: '' });
+                }}
+            />
+
+            <View style={isDesktopWeb ? styles.twoColRow : undefined}>
+                <View style={isDesktopWeb ? { flex: 1 } : undefined}>
+                    <DatePicker
+                        label="When did you lose it?"
+                        value={date}
+                        onChange={setDate}
+                    />
+                </View>
+                <View style={isDesktopWeb ? { flex: 1 } : undefined}>
+                    <TimePicker
+                        label="Time Lost (Optional)"
+                        value={lostTime}
+                        onChange={setLostTime}
+                    />
+                </View>
+            </View>
+
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 4 }}>
+                <Text style={{ fontSize: 14, fontWeight: '600', color: colors.text, flex: 1 }}>Description</Text>
+                <TouchableOpacity
+                    onPress={handleAutoGenerate}
+                    disabled={isGeneratingDesc}
+                    style={{ backgroundColor: colors.surfaceVariant, paddingHorizontal: 12, paddingVertical: 5, borderRadius: 9999, flexDirection: 'row', alignItems: 'center', gap: 6 }}
+                >
+                    {isGeneratingDesc ? <ActivityIndicator size="small" color={colors.primary} /> : null}
+                    <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '600' }}>
+                        {isGeneratingDesc ? 'Generating...' : '✨ Auto-Generate'}
+                    </Text>
+                </TouchableOpacity>
+            </View>
+            <Input
+                placeholder="Additional details..."
+                value={form.description}
+                onChangeText={(text) => setForm({ ...form, description: text })}
+                multiline
+                numberOfLines={5}
+            />
+
+            <ContactPhoneCard
+                phone={form.contactInfo}
+                onChangePhone={(text) => setForm({ ...form, contactInfo: text })}
+                exposePhone={exposePhoneNumber}
+                onToggleExpose={setExposePhoneNumber}
+            />
+
+            {/* Optional Reward Presets + Custom Input */}
+            <View style={[styles.subPanel, { backgroundColor: colors.surfaceLow, borderColor: colors.border }]}>
+                <View style={styles.sectionHeader}>
+                    <Text style={{ fontSize: 18 }}>💰</Text>
+                    <View style={{ marginLeft: 10, flex: 1 }}>
+                        <Text style={[styles.sectionTitle, { color: colors.text }]}>Optional Reward</Text>
+                        <Text style={[styles.sectionDesc, { color: colors.textSecondary }]}>
+                            Announce a reward to encourage finders (paid directly at handoff)
+                        </Text>
+                    </View>
+                </View>
+                <View style={styles.bountyPresetsRow}>
+                    {BOUNTY_PRESETS.map((preset) => {
+                        const active = cashPrize.trim() === preset;
+                        return (
+                            <TouchableOpacity
+                                key={preset}
+                                onPress={() => setCashPrize(active ? '' : preset)}
+                                style={[
+                                    styles.bountyPresetPill,
+                                    {
+                                        backgroundColor: active ? colors.primary : colors.surfaceContainer,
+                                    },
+                                ]}
+                            >
+                                <Text style={{ color: active ? '#FFFFFF' : colors.text, fontSize: 12.5, fontWeight: '700' }}>
+                                    {preset}
+                                </Text>
+                            </TouchableOpacity>
+                        );
+                    })}
+                </View>
+                <Input
+                    placeholder="Or enter custom reward (e.g. ₹1500)..."
+                    value={cashPrize}
+                    onChangeText={setCashPrize}
+                />
+                {cashPrize.trim() !== '' && (
+                    <View style={[styles.previewBadge, { backgroundColor: colors.secondaryContainer, borderColor: colors.secondary }]}>
+                        <Text style={{ color: colors.secondaryText, fontWeight: '700', fontSize: 12.5 }}>
+                            Reward shown on item card: {cashPrize}
+                        </Text>
+                    </View>
+                )}
+            </View>
+
+            {/* Notification Target Section */}
+            <View style={[styles.subPanel, { backgroundColor: colors.surfaceLow, borderColor: colors.border }]}>
+                <View style={styles.sectionHeader}>
+                    <Text style={{ fontSize: 18 }}>📢</Text>
+                    <View style={{ marginLeft: 10, flex: 1 }}>
+                        <Text style={[styles.sectionTitle, { color: colors.text }]}>Who to Notify</Text>
+                        <Text style={[styles.sectionDesc, { color: colors.textSecondary }]}>
+                            Choose who gets alerted about your lost item
+                        </Text>
+                    </View>
+                </View>
+
+                <View style={styles.typeRow}>
+                    <TouchableOpacity
+                        style={[styles.typeBtn, {
+                            borderColor: notificationType === 'RADIUS' ? colors.primary : colors.border,
+                            backgroundColor: notificationType === 'RADIUS' ? colors.surfaceVariant : colors.surface
+                        }]}
+                        onPress={() => setNotificationType('RADIUS')}
+                    >
+                        <Text style={{ fontSize: 16 }}>📍</Text>
+                        <Text style={[styles.typeTxt, { color: notificationType === 'RADIUS' ? colors.primary : colors.text }]}>Nearby</Text>
+                    </TouchableOpacity>
+
+                    {comms.length > 0 && (
+                        <TouchableOpacity
+                            style={[styles.typeBtn, {
+                                borderColor: notificationType === 'COMMUNITY' ? colors.primary : colors.border,
+                                backgroundColor: notificationType === 'COMMUNITY' ? colors.surfaceVariant : colors.surface
+                            }]}
+                            onPress={() => setNotificationType('COMMUNITY')}
+                        >
+                            <Text style={{ fontSize: 16 }}>👥</Text>
+                            <Text style={[styles.typeTxt, { color: notificationType === 'COMMUNITY' ? colors.primary : colors.text }]}>Community</Text>
+                        </TouchableOpacity>
+                    )}
+
+                    {orgs.length > 0 && (
+                        <TouchableOpacity
+                            style={[styles.typeBtn, {
+                                borderColor: notificationType === 'ORGANIZATION' ? colors.primary : colors.border,
+                                backgroundColor: notificationType === 'ORGANIZATION' ? colors.surfaceVariant : colors.surface
+                            }]}
+                            onPress={() => setNotificationType('ORGANIZATION')}
+                        >
+                            <Text style={{ fontSize: 16 }}>🏢</Text>
+                            <Text style={[styles.typeTxt, { color: notificationType === 'ORGANIZATION' ? colors.primary : colors.text }]}>Organization</Text>
+                        </TouchableOpacity>
+                    )}
+                </View>
+
+                {notificationType === 'RADIUS' && (
+                    <View style={{ marginTop: 8 }}>
+                        <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 8 }}>
+                            Notify people within this radius of your GPS location:
+                        </Text>
+                        <View style={styles.radiusRow}>
+                            {['1', '2', '5', '10'].map(r => (
+                                <TouchableOpacity
+                                    key={r}
+                                    style={[styles.radiusChip, {
+                                        borderColor: notifyRadius === r ? colors.primary : colors.border,
+                                        backgroundColor: notifyRadius === r ? colors.primary : colors.surface
+                                    }]}
+                                    onPress={() => setNotifyRadius(r)}
+                                >
+                                    <Text style={{ color: notifyRadius === r ? '#FFFFFF' : colors.text, fontWeight: '600', fontSize: 13 }}>
+                                        {r} km
+                                    </Text>
+                                </TouchableOpacity>
+                            ))}
+                        </View>
+                    </View>
+                )}
+
+                {notificationType === 'COMMUNITY' && (
+                    <View style={{ marginTop: 8 }}>
+                        <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 8 }}>
+                            Select community to notify:
+                        </Text>
+                        {comms.map(c => (
+                            <TouchableOpacity
+                                key={c.id}
+                                style={[styles.selectItem, {
+                                    borderColor: selectedCommunity?.id === c.id ? colors.primary : colors.border,
+                                    backgroundColor: selectedCommunity?.id === c.id ? colors.surfaceVariant : colors.surface
+                                }]}
+                                onPress={() => setSelectedCommunity(c)}
+                            >
+                                <Text style={{ fontSize: 14 }}>👥</Text>
+                                <Text style={[styles.selectItemText, { color: selectedCommunity?.id === c.id ? colors.primary : colors.text }]}>
+                                    {c.name}
+                                </Text>
+                                {selectedCommunity?.id === c.id && <Text style={{ color: colors.primary }}>✓</Text>}
+                            </TouchableOpacity>
+                        ))}
+                    </View>
+                )}
+
+                {notificationType === 'ORGANIZATION' && (
+                    <View style={{ marginTop: 8 }}>
+                        <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 8 }}>
+                            Select organization to notify:
+                        </Text>
+                        {orgs.map(o => (
+                            <TouchableOpacity
+                                key={o.id}
+                                style={[styles.selectItem, {
+                                    borderColor: selectedOrg?.id === o.id ? colors.primary : colors.border,
+                                    backgroundColor: selectedOrg?.id === o.id ? colors.surfaceVariant : colors.surface
+                                }]}
+                                onPress={() => setSelectedOrg(o)}
+                            >
+                                <Text style={{ fontSize: 14 }}>🏢</Text>
+                                <Text style={[styles.selectItemText, { color: selectedOrg?.id === o.id ? colors.primary : colors.text }]}>
+                                    {o.name}
+                                </Text>
+                                {selectedOrg?.id === o.id && <Text style={{ color: colors.primary }}>✓</Text>}
+                            </TouchableOpacity>
+                        ))}
+                    </View>
+                )}
+            </View>
+
+            {aiFeedback && (
+                <View style={styles.aiBanner}>
+                    <Text style={styles.aiBannerTitle}>⚠️ AI Review: Please fix the following</Text>
+                    {aiFeedback.issues.map((issue, i) => (
+                        <Text key={i} style={styles.aiIssue}>• {issue}</Text>
+                    ))}
+                    {aiFeedback.suggestions.length > 0 && (
+                        <>
+                            <Text style={styles.aiSuggestTitle}>💡 Suggestions:</Text>
+                            {aiFeedback.suggestions.map((s, i) => (
+                                <Text key={i} style={styles.aiSuggest}>• {s}</Text>
+                            ))}
+                        </>
+                    )}
+                </View>
+            )}
+
+            <Button
+                title={aiLoading ? 'Searching...' : 'Find Item / Publish Lost Alert'}
+                onPress={handleSearch}
+                loading={aiLoading}
+                style={{ marginTop: 12 }}
+            />
+        </View>
+    );
+
     return (
-        <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['bottom']}>
+        <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={isDesktopWeb ? ['bottom'] : ['top']}>
+            {isDesktopWeb ? (
+                <DesktopNavbar activeRoute="post" />
+            ) : (
+                <View style={[styles.mobileTopBar, { backgroundColor: colors.background }]}>
+                    <TouchableOpacity
+                        style={[styles.circleBtn, { backgroundColor: colors.surface }]}
+                        onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+                    >
+                        <ArrowLeft size={20} color={colors.text} />
+                    </TouchableOpacity>
+                    <Text style={[styles.mobileHeaderTitle, { color: colors.text }]}>Post Report</Text>
+                    <View style={{ width: 40 }} />
+                </View>
+            )}
+
             <KeyboardAvoidingView
                 behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
                 style={{ flex: 1 }}
                 keyboardVerticalOffset={0}
             >
                 <ScrollView
-                    contentContainerStyle={styles.content}
+                    contentContainerStyle={[
+                        styles.content,
+                        isDesktopWeb && styles.desktopContent,
+                        !isDesktopWeb && { paddingBottom: 112 },
+                    ]}
                     keyboardShouldPersistTaps="handled"
                     showsVerticalScrollIndicator={false}
                 >
-                    <Text style={[styles.heading, { color: colors.text }]}>Find Lost Item</Text>
-                    <Text style={[styles.subHeader, { color: colors.textSecondary }]}>Search for items that have been reported found.</Text>
+                    {/* Header + Segmented Lost / Found Mode Toggle */}
+                    <View style={isDesktopWeb ? styles.desktopHeaderRow : styles.mobileHeaderBlock}>
+                        <View style={isDesktopWeb ? { flex: 1 } : undefined}>
+                            <Text style={[styles.heading, { color: colors.text }]}>Create a Lost Report</Text>
+                            <Text style={[styles.subHeader, { color: colors.textSecondary }]}>
+                                We'll check matching found items first or file a nearby alert automatically.
+                            </Text>
+                        </View>
 
-                    <View style={styles.form}>
-                        <Input
-                            label="What did you lose? *"
-                            placeholder="e.g. Keys, Wallet, Phone"
-                            value={form.name}
-                            onChangeText={(text) => {
-                                setForm({ ...form, name: text });
-                                if (errors.name) setErrors({ ...errors, name: '' });
-                            }}
-                            error={errors.name}
-                        />
-
-                        <CategoryPicker
-                            label="Category"
-                            value={form.category}
-                            onChange={(category) => setForm({ ...form, category })}
-                        />
-
-                        <LocationPicker
-                            label="Where did you lose it? *"
-                            value={form.location}
-                            placeholder="Choose Current Location or Select on Map"
-                            onChange={(location, coords) => {
-                                setForm({ ...form, location });
-                                setLocationCoords(coords ? { lat: coords.latitude, lon: coords.longitude } : null);
-                                if (errors.location) setErrors({ ...errors, location: '' });
-                            }}
-                        />
-
-                        <DatePicker
-                            label="When did you lose it?"
-                            value={date}
-                            onChange={setDate}
-                        />
-
-                        <TimePicker
-                            label="Time Lost (Optional)"
-                            value={lostTime}
-                            onChange={setLostTime}
-                        />
-
-                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 4 }}>
-                            <Text style={{ fontSize: 14, fontWeight: '600', color: colors.text, flex: 1 }}>Description</Text>
+                        <View style={[styles.modeTogglePill, { backgroundColor: colors.surfaceContainer }]}>
                             <TouchableOpacity
-                                onPress={handleAutoGenerate}
-                                disabled={isGeneratingDesc}
-                                style={{ backgroundColor: colors.primary + '20', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 6 }}
+                                style={[styles.modeToggleBtn, { backgroundColor: colors.surface }]}
+                                activeOpacity={0.9}
                             >
-                                {isGeneratingDesc ? <ActivityIndicator size="small" color={colors.primary} /> : null}
-                                <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '600' }}>
-                                    {isGeneratingDesc ? 'Generating...' : '✨ Auto-Generate'}
-                                </Text>
+                                <Text style={[styles.modeToggleText, { color: colors.text }]}>I Lost Something</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={styles.modeToggleBtn}
+                                activeOpacity={0.85}
+                                onPress={() => router.replace('/founder/report' as never)}
+                            >
+                                <Text style={[styles.modeToggleText, { color: colors.textSecondary }]}>I Found Something</Text>
                             </TouchableOpacity>
                         </View>
-                        <Input
-                            placeholder="Additional details..."
-                            value={form.description}
-                            onChangeText={(text) => setForm({ ...form, description: text })}
-                            multiline
-                            numberOfLines={5}
-                        />
-
-                        <ContactPhoneCard
-                            phone={form.contactInfo}
-                            onChangePhone={(text) => setForm({ ...form, contactInfo: text })}
-                            exposePhone={exposePhoneNumber}
-                            onToggleExpose={setExposePhoneNumber}
-                        />
-
-                        <CustomImagePicker
-                            label="Upload Photos (Optional)"
-                            onImagesSelected={(uris) => setForm({ ...form, imageUris: uris })}
-                            initialImages={form.imageUris}
-                        />
-
-                        {/* ── Cash Prize Section ── */}
-                        <View style={[styles.sectionCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                            <View style={styles.sectionHeader}>
-                                <Text style={{ fontSize: 20 }}>💰</Text>
-                                <View style={{ marginLeft: 10, flex: 1 }}>
-                                    <Text style={[styles.sectionTitle, { color: colors.text }]}>Cash Prize (Optional)</Text>
-                                    <Text style={[styles.sectionDesc, { color: colors.textSecondary }]}>
-                                        Announce a reward to encourage finders to return your item
-                                    </Text>
-                                </View>
-                            </View>
-                            <Input
-                                placeholder="e.g. ₹500, ₹1000 reward..."
-                                value={cashPrize}
-                                onChangeText={setCashPrize}
-                            />
-                            {cashPrize.trim() !== '' && (
-                                <View style={[styles.previewBadge, { backgroundColor: '#16a34a18', borderColor: '#16a34a' }]}>
-                                    <Text style={{ fontSize: 14 }}>💰</Text>
-                                    <Text style={{ color: '#16a34a', fontWeight: '700', marginLeft: 6, fontSize: 13 }}>
-                                        Reward shown on item card: {cashPrize}
-                                    </Text>
-                                </View>
-                            )}
-                        </View>
-
-                        {/* ── Notification Target Section ── */}
-                        <View style={[styles.sectionCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                            <View style={styles.sectionHeader}>
-                                <Text style={{ fontSize: 20 }}>📢</Text>
-                                <View style={{ marginLeft: 10, flex: 1 }}>
-                                    <Text style={[styles.sectionTitle, { color: colors.text }]}>Who to Notify</Text>
-                                    <Text style={[styles.sectionDesc, { color: colors.textSecondary }]}>
-                                        Choose who gets alerted about your lost item
-                                    </Text>
-                                </View>
-                            </View>
-
-                            {/* Type buttons */}
-                            <View style={styles.typeRow}>
-                                <TouchableOpacity
-                                    style={[styles.typeBtn, {
-                                        borderColor: notificationType === 'RADIUS' ? colors.primary : colors.border,
-                                        backgroundColor: notificationType === 'RADIUS' ? colors.primary + '18' : 'transparent'
-                                    }]}
-                                    onPress={() => setNotificationType('RADIUS')}
-                                >
-                                    <Text style={{ fontSize: 18 }}>📍</Text>
-                                    <Text style={[styles.typeTxt, { color: notificationType === 'RADIUS' ? colors.primary : colors.text }]}>Nearby</Text>
-                                </TouchableOpacity>
-
-                                {comms.length > 0 && (
-                                    <TouchableOpacity
-                                        style={[styles.typeBtn, {
-                                            borderColor: notificationType === 'COMMUNITY' ? colors.primary : colors.border,
-                                            backgroundColor: notificationType === 'COMMUNITY' ? colors.primary + '18' : 'transparent'
-                                        }]}
-                                        onPress={() => setNotificationType('COMMUNITY')}
-                                    >
-                                        <Text style={{ fontSize: 18 }}>👥</Text>
-                                        <Text style={[styles.typeTxt, { color: notificationType === 'COMMUNITY' ? colors.primary : colors.text }]}>Community</Text>
-                                    </TouchableOpacity>
-                                )}
-
-                                {orgs.length > 0 && (
-                                    <TouchableOpacity
-                                        style={[styles.typeBtn, {
-                                            borderColor: notificationType === 'ORGANIZATION' ? colors.primary : colors.border,
-                                            backgroundColor: notificationType === 'ORGANIZATION' ? colors.primary + '18' : 'transparent'
-                                        }]}
-                                        onPress={() => setNotificationType('ORGANIZATION')}
-                                    >
-                                        <Text style={{ fontSize: 18 }}>🏢</Text>
-                                        <Text style={[styles.typeTxt, { color: notificationType === 'ORGANIZATION' ? colors.primary : colors.text }]}>Organization</Text>
-                                    </TouchableOpacity>
-                                )}
-                            </View>
-
-                            {/* Radius chips */}
-                            {notificationType === 'RADIUS' && (
-                                <View style={{ marginTop: 8 }}>
-                                    <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 8 }}>
-                                        Notify people within this radius of your GPS location:
-                                    </Text>
-                                    <View style={styles.radiusRow}>
-                                        {['1', '2', '5', '10'].map(r => (
-                                            <TouchableOpacity
-                                                key={r}
-                                                style={[styles.radiusChip, {
-                                                    borderColor: notifyRadius === r ? colors.primary : colors.border,
-                                                    backgroundColor: notifyRadius === r ? colors.primary : 'transparent'
-                                                }]}
-                                                onPress={() => setNotifyRadius(r)}
-                                            >
-                                                <Text style={{ color: notifyRadius === r ? 'white' : colors.text, fontWeight: '600', fontSize: 13 }}>
-                                                    {r} km
-                                                </Text>
-                                            </TouchableOpacity>
-                                        ))}
-                                    </View>
-                                </View>
-                            )}
-
-                            {/* Community selector */}
-                            {notificationType === 'COMMUNITY' && (
-                                <View style={{ marginTop: 8 }}>
-                                    <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 8 }}>
-                                        Select community to notify:
-                                    </Text>
-                                    {comms.map(c => (
-                                        <TouchableOpacity
-                                            key={c.id}
-                                            style={[styles.selectItem, {
-                                                borderColor: selectedCommunity?.id === c.id ? colors.primary : colors.border,
-                                                backgroundColor: selectedCommunity?.id === c.id ? colors.primary + '15' : colors.background
-                                            }]}
-                                            onPress={() => setSelectedCommunity(c)}
-                                        >
-                                            <Text style={{ fontSize: 14 }}>👥</Text>
-                                            <Text style={[styles.selectItemText, { color: selectedCommunity?.id === c.id ? colors.primary : colors.text }]}>
-                                                {c.name}
-                                            </Text>
-                                            {selectedCommunity?.id === c.id && <Text style={{ color: colors.primary }}>✓</Text>}
-                                        </TouchableOpacity>
-                                    ))}
-                                </View>
-                            )}
-
-                            {/* Organization selector */}
-                            {notificationType === 'ORGANIZATION' && (
-                                <View style={{ marginTop: 8 }}>
-                                    <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 8 }}>
-                                        Select organization to notify:
-                                    </Text>
-                                    {orgs.map(o => (
-                                        <TouchableOpacity
-                                            key={o.id}
-                                            style={[styles.selectItem, {
-                                                borderColor: selectedOrg?.id === o.id ? colors.primary : colors.border,
-                                                backgroundColor: selectedOrg?.id === o.id ? colors.primary + '15' : colors.background
-                                            }]}
-                                            onPress={() => setSelectedOrg(o)}
-                                        >
-                                            <Text style={{ fontSize: 14 }}>🏢</Text>
-                                            <Text style={[styles.selectItemText, { color: selectedOrg?.id === o.id ? colors.primary : colors.text }]}>
-                                                {o.name}
-                                            </Text>
-                                            {selectedOrg?.id === o.id && <Text style={{ color: colors.primary }}>✓</Text>}
-                                        </TouchableOpacity>
-                                    ))}
-                                </View>
-                            )}
-                        </View>
-
-                        {/* AI Feedback Banner */}
-                        {aiFeedback && (
-                            <View style={styles.aiBanner}>
-                                <Text style={styles.aiBannerTitle}>⚠️ AI Review: Please fix the following</Text>
-                                {aiFeedback.issues.map((issue, i) => (
-                                    <Text key={i} style={styles.aiIssue}>• {issue}</Text>
-                                ))}
-                                {aiFeedback.suggestions.length > 0 && (
-                                    <>
-                                        <Text style={styles.aiSuggestTitle}>💡 Suggestions:</Text>
-                                        {aiFeedback.suggestions.map((s, i) => (
-                                            <Text key={i} style={styles.aiSuggest}>• {s}</Text>
-                                        ))}
-                                    </>
-                                )}
-                            </View>
-                        )}
-
-                        <Button
-                            title={aiLoading ? 'Searching...' : 'Find Item'}
-                            onPress={handleSearch}
-                            loading={aiLoading}
-                            style={{ marginTop: 24 }}
-                        />
                     </View>
+
+                    {isDesktopWeb ? (
+                        <View style={styles.desktopSplit}>
+                            <View style={{ flex: 5 }}>{LeftCategoryAndPhoto}</View>
+                            <View style={{ flex: 7 }}>{RightDetailsForm}</View>
+                        </View>
+                    ) : (
+                        <View style={styles.form}>
+                            {LeftCategoryAndPhoto}
+                            {RightDetailsForm}
+                        </View>
+                    )}
                 </ScrollView>
             </KeyboardAvoidingView>
 
@@ -577,78 +681,187 @@ export default function SearchLostItem() {
                 onAdCompleted={completeAutoComplaint}
                 onCancel={() => { if (!autoFiling) setAdModalVisible(false); }}
             />
+
+            <FloatingDock activeTab="post" />
         </SafeAreaView>
     );
 }
 
 const styles = StyleSheet.create({
     container: { flex: 1 },
-    content: { padding: 24, paddingBottom: 100 },
-    heading: { fontSize: 28, fontWeight: '700', marginBottom: 8 },
-    subHeader: { fontSize: 16, marginBottom: 32, lineHeight: 24 },
-    form: { gap: 8 },
-
-    // Section cards
-    sectionCard: {
-        padding: 16,
-        borderRadius: 14,
+    mobileTopBar: {
+        paddingHorizontal: 16,
+        paddingVertical: 10,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+    },
+    circleBtn: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        alignItems: 'center',
+        justifyContent: 'center',
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.06,
+        shadowRadius: 10,
+        elevation: 2,
+    },
+    mobileHeaderTitle: {
+        fontSize: 18,
+        fontWeight: '700',
+    },
+    content: { paddingHorizontal: 16, paddingTop: 6, gap: 16 },
+    desktopContent: {
+        maxWidth: 1040,
+        width: '100%',
+        alignSelf: 'center',
+        paddingHorizontal: 24,
+        paddingTop: 24,
+        paddingBottom: 48,
+    },
+    desktopHeaderRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 20,
+    },
+    mobileHeaderBlock: {
+        gap: 12,
+    },
+    heading: { fontSize: 24, fontWeight: '700', letterSpacing: -0.3 },
+    subHeader: { fontSize: 14, marginTop: 2, lineHeight: 20 },
+    modeTogglePill: {
+        borderRadius: 9999,
+        padding: 4,
+        flexDirection: 'row',
+        gap: 4,
+    },
+    modeToggleBtn: {
+        flex: 1,
+        borderRadius: 9999,
+        paddingVertical: 9,
+        paddingHorizontal: 14,
+        alignItems: 'center',
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.05,
+        shadowRadius: 6,
+    },
+    modeToggleText: {
+        fontSize: 13.5,
+        fontWeight: '700',
+    },
+    desktopSplit: {
+        flexDirection: 'row',
+        gap: 24,
+        alignItems: 'flex-start',
+    },
+    form: { gap: 16 },
+    stitchCard: {
+        borderRadius: 20,
         borderWidth: 1,
-        marginTop: 8,
+        padding: 18,
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.06,
+        shadowRadius: 20,
+        elevation: 2,
+    },
+    trustCard: {
+        borderRadius: 20,
+        padding: 16,
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 12,
+    },
+    trustIconCircle: {
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+        alignItems: 'center',
+        justifyContent: 'center',
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.05,
+        shadowRadius: 6,
+    },
+    trustTitle: {
+        fontSize: 14.5,
+        fontWeight: '700',
+    },
+    trustSub: {
+        fontSize: 12.5,
+        lineHeight: 18,
+        marginTop: 2,
+    },
+    twoColRow: {
+        flexDirection: 'row',
+        gap: 12,
+    },
+    subPanel: {
+        padding: 14,
+        borderRadius: 16,
+        borderWidth: 1,
+        marginTop: 4,
         gap: 10,
     },
+    bountyPresetsRow: {
+        flexDirection: 'row',
+        gap: 8,
+    },
+    bountyPresetPill: {
+        flex: 1,
+        borderRadius: 9999,
+        paddingVertical: 8,
+        alignItems: 'center',
+    },
     sectionHeader: { flexDirection: 'row', alignItems: 'flex-start' },
-    sectionTitle: { fontSize: 15, fontWeight: '700' },
+    sectionTitle: { fontSize: 14.5, fontWeight: '700' },
     sectionDesc: { fontSize: 12, marginTop: 2, lineHeight: 16 },
     previewBadge: {
         flexDirection: 'row',
         alignItems: 'center',
         padding: 10,
-        borderRadius: 8,
+        borderRadius: 12,
         borderWidth: 1,
     },
-
-    // Notification type
     typeRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
     typeBtn: {
         flex: 1,
         minWidth: 80,
         alignItems: 'center',
         padding: 10,
-        borderRadius: 10,
+        borderRadius: 12,
         borderWidth: 1.5,
         gap: 4,
     },
     typeTxt: { fontSize: 12, fontWeight: '600', textAlign: 'center' },
-
-    // Radius
     radiusRow: { flexDirection: 'row', gap: 8 },
     radiusChip: {
-        paddingHorizontal: 16,
+        paddingHorizontal: 14,
         paddingVertical: 8,
-        borderRadius: 20,
+        borderRadius: 9999,
         borderWidth: 1.5,
     },
-
-    // Community / Org selector
     selectItem: {
         flexDirection: 'row',
         alignItems: 'center',
         padding: 12,
-        borderRadius: 10,
+        borderRadius: 12,
         borderWidth: 1.5,
         marginBottom: 8,
         gap: 10,
     },
     selectItemText: { flex: 1, fontSize: 14, fontWeight: '500' },
-
-    // AI banner
     aiBanner: {
         backgroundColor: '#FFF3CD',
         borderColor: '#F59E0B',
         borderWidth: 1,
-        borderRadius: 12,
+        borderRadius: 14,
         padding: 16,
-        marginTop: 16,
+        marginTop: 8,
         gap: 6,
     },
     aiBannerTitle: { fontWeight: '700', color: '#92400E', fontSize: 14, marginBottom: 4 },
