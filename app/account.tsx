@@ -11,6 +11,7 @@ import {
     Handshake,
     HelpCircle,
     LogOut,
+    Menu,
     Package,
     Phone,
     RefreshCw,
@@ -23,6 +24,7 @@ import {
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import AppMenuModal from '../components/AppMenuModal';
 import ConfirmModal from '../components/ConfirmModal';
 import DesktopNavbar from '../components/DesktopNavbar';
 import FeedbackModal from '../components/FeedbackModal';
@@ -48,6 +50,7 @@ export default function AccountScreen() {
     const [loading, setLoading] = useState(true);
     const [activeTab, setActiveTab] = useState<'ACTIVE' | 'CLOSED'>('ACTIVE');
     const [logoutModalVisible, setLogoutModalVisible] = useState(false);
+    const [menuVisible, setMenuVisible] = useState(false);
 
     // Leads Modal State
     const [leadsModalVisible, setLeadsModalVisible] = useState(false);
@@ -264,9 +267,16 @@ export default function AccountScreen() {
                             <ArrowLeft size={20} color={colors.text} />
                         </TouchableOpacity>
                         <Text style={[styles.title, { color: colors.text }]}>Profile</Text>
-                        <View style={{ width: 40 }} />
+                        <TouchableOpacity
+                            onPress={() => setMenuVisible(true)}
+                            style={[styles.circleIconBtn, { backgroundColor: colors.surface }]}
+                            accessibilityLabel="Open menu"
+                        >
+                            <Menu size={19} color={colors.text} />
+                        </TouchableOpacity>
                     </View>
                 )}
+                <AppMenuModal visible={menuVisible} onClose={() => setMenuVisible(false)} />
                 <View style={[styles.loadingContainer, { paddingHorizontal: 28, gap: 12 }]}>
                     <Text style={[styles.userName, { color: colors.text, textAlign: 'center' }]}>Log In to Your Profile</Text>
                     <Text style={[styles.userEmail, { color: colors.textSecondary, textAlign: 'center' }]}>
@@ -452,6 +462,13 @@ export default function AccountScreen() {
                             <Settings size={19} color={colors.text} />
                         </TouchableOpacity>
                         <TouchableOpacity
+                            onPress={() => setMenuVisible(true)}
+                            style={[styles.circleIconBtn, { backgroundColor: colors.surface }]}
+                            accessibilityLabel="Open menu"
+                        >
+                            <Menu size={19} color={colors.text} />
+                        </TouchableOpacity>
+                        <TouchableOpacity
                             onPress={handleLogout}
                             style={[styles.circleIconBtn, { backgroundColor: colors.surface }]}
                         >
@@ -460,6 +477,7 @@ export default function AccountScreen() {
                     </View>
                 </View>
             )}
+            <AppMenuModal visible={menuVisible} onClose={() => setMenuVisible(false)} />
 
             <ScrollView
                 contentContainerStyle={[

@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { usePathname, useRouter } from 'expo-router';
-import { ArrowLeft, Bell, BookOpen, Building2, HelpCircle, Menu, MessageCircle, Phone, Settings, User, Users } from 'lucide-react-native';
+import { ArrowLeft, Bell, BookOpen, Building2, FileText, HelpCircle, Info, Menu, MessageCircle, Phone, Settings, Shield, User, Users } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { Modal, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -78,6 +78,9 @@ export default function Header({ forceShow = false }: { forceShow?: boolean } = 
         { icon: <Building2 size={20} color={colors.text} />, label: 'Organizations', route: '/account/organizations' },
         { icon: <BookOpen size={20} color={colors.text} />, label: 'App Manual', route: '/manual' },
         { icon: <HelpCircle size={20} color={colors.text} />, label: 'Help & Support', route: '/help' },
+        { icon: <Shield size={20} color={colors.text} />, label: 'Privacy Policy', route: '/privacy' },
+        { icon: <FileText size={20} color={colors.text} />, label: 'Terms of Service', route: '/terms' },
+        { icon: <Info size={20} color={colors.text} />, label: 'About Us', route: '/about' },
     ];
 
     const goHome = () => {

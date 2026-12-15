@@ -11,6 +11,7 @@ import {
     FileText,
     HelpCircle,
     Info,
+    Menu,
     Moon,
     Shield,
     Sun,
@@ -20,16 +21,20 @@ import {
 import React, { useEffect, useState } from 'react';
 import {
     ActivityIndicator,
+    Platform,
     ScrollView,
     StyleSheet,
     Switch,
     Text,
     TouchableOpacity,
+    useWindowDimensions,
     View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import AppMenuModal from '../components/AppMenuModal';
 import AppTextInput from '../components/AppTextInput';
 import ConfirmModal from '../components/ConfirmModal';
+import DesktopNavbar from '../components/DesktopNavbar';
 import { API_URL } from '../constants/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -37,10 +42,13 @@ import { showAlert } from '../utils/alert';
 
 export default function SettingsScreen() {
     const router = useRouter();
-    const { theme, toggleTheme, colors } = useTheme();
+    const { theme, toggleTheme, setTheme, colors } = useTheme();
+    const { width } = useWindowDimensions();
+    const isDesktopWeb = Platform.OS === 'web' && width >= 960;
     const { user, token: authToken, updateUser, logout } = useAuth();
     const [deleting, setDeleting] = useState(false);
     const [deleteModalVisible, setDeleteModalVisible] = useState(false);
+    const [menuVisible, setMenuVisible] = useState(false);
 
     // Personalization state
     const [displayName, setDisplayName] = useState(user?.name || '');
@@ -221,16 +229,91 @@ export default function SettingsScreen() {
     };
 
     return (
-        <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top', 'left', 'right']}>
-            <View style={[styles.header, { borderBottomColor: colors.border, backgroundColor: colors.surface }]}>
-                <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-                    <ArrowLeft size={24} color={colors.text} />
-                </TouchableOpacity>
-                <Text style={[styles.title, { color: colors.text }]}>Settings</Text>
-                <View style={{ width: 32 }} />
-            </View>
+        <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={isDesktopWeb ? ['bottom'] : ['top', 'left', 'right']}>
+            {isDesktopWeb ? (
+                <DesktopNavbar activeRoute="profile" />
+            ) : (
+                <View style={[styles.header, { backgroundColor: colors.background }]}>
+                    <TouchableOpacity onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} style={[styles.circleBtn, { backgroundColor: colors.surface }]}>
+                        <ArrowLeft size={20} color={colors.text} />
+                    </TouchableOpacity>
+                    <Text style={[styles.title, { color: colors.text }]}>Settings</Text>
+                    <TouchableOpacity onPress={() => setMenuVisible(true)} style={[styles.circleBtn, { backgroundColor: colors.surface }]} accessibilityLabel="Open menu">
+                        <Menu size={19} color={colors.text} />
+                    </TouchableOpacity>
+                </View>
+            )}
+            <AppMenuModal visible={menuVisible} onClose={() => setMenuVisible(false)} />
 
-            <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+            <ScrollView
+                contentContainerStyle={[styles.content, isDesktopWeb && styles.desktopContent]}
+                keyboardShouldPersistTaps="handled"
+            >
+                {/* Appearance / Theme Switch Section (Top of Settings) */}
+                <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                    <Text style={[styles.cardTitle, { color: colors.text }]}>
+                        App Theme
+                    </Text>
+
+                    <View style={styles.settingRow}>
+                        <View style={styles.settingLeft}>
+                            {theme === 'light' ? (
+                                <Sun size={22} color={colors.bounty} />
+                            ) : (
+                                <Moon size={22} color={colors.primary} />
+                            )}
+                            <View style={styles.settingTextContainer}>
+                                <Text style={[styles.settingLabel, { color: colors.text }]}>
+                                    {theme === 'light' ? 'White Theme' : 'Dark Theme'}
+                                </Text>
+                                <Text style={[styles.settingDescription, { color: colors.textSecondary }]}>
+                                    {theme === 'dark' ? 'Switch on light white theme' : 'Currently using crisp white theme'}
+                                </Text>
+                            </View>
+                        </View>
+                        <Switch
+                            value={theme === 'dark'}
+                            onValueChange={toggleTheme}
+                            trackColor={{ false: colors.border, true: colors.primary }}
+                            thumbColor="#FFFFFF"
+                        />
+                    </View>
+
+                    <View style={styles.themeModeRow}>
+                        <TouchableOpacity
+                            style={[
+                                styles.themeModeBtn,
+                                {
+                                    borderColor: theme === 'light' ? colors.primary : colors.border,
+                                    backgroundColor: theme === 'light' ? colors.surfaceVariant : colors.surfaceLow,
+                                },
+                            ]}
+                            onPress={() => setTheme('light')}
+                        >
+                            <Sun size={16} color={theme === 'light' ? colors.primary : colors.textSecondary} />
+                            <Text style={{ color: theme === 'light' ? colors.primary : colors.text, fontSize: 13, fontWeight: '700' }}>
+                                White Theme
+                            </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                            style={[
+                                styles.themeModeBtn,
+                                {
+                                    borderColor: theme === 'dark' ? colors.primary : colors.border,
+                                    backgroundColor: theme === 'dark' ? colors.surfaceVariant : colors.surfaceLow,
+                                },
+                            ]}
+                            onPress={() => setTheme('dark')}
+                        >
+                            <Moon size={16} color={theme === 'dark' ? colors.primary : colors.textSecondary} />
+                            <Text style={{ color: theme === 'dark' ? colors.primary : colors.text, fontSize: 13, fontWeight: '700' }}>
+                                Dark Theme
+                            </Text>
+                        </TouchableOpacity>
+                    </View>
+                </View>
+
                 {/* Personalization Section */}
                 <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
                     <Text style={[styles.cardTitle, { color: colors.text }]}>
@@ -344,37 +427,6 @@ export default function SettingsScreen() {
                                 </Text>
                             </TouchableOpacity>
                         ))}
-                    </View>
-                </View>
-
-                {/* Appearance Section */}
-                <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                    <Text style={[styles.cardTitle, { color: colors.text }]}>
-                        Appearance
-                    </Text>
-
-                    <View style={styles.settingRow}>
-                        <View style={styles.settingLeft}>
-                            {theme === 'light' ? (
-                                <Moon size={22} color={colors.text} />
-                            ) : (
-                                <Sun size={22} color={colors.text} />
-                            )}
-                            <View style={styles.settingTextContainer}>
-                                <Text style={[styles.settingLabel, { color: colors.text }]}>
-                                    Dark Mode
-                                </Text>
-                                <Text style={[styles.settingDescription, { color: colors.textSecondary }]}>
-                                    {theme === 'dark' ? 'Currently using dark theme' : 'Switch to dark theme'}
-                                </Text>
-                            </View>
-                        </View>
-                        <Switch
-                            value={theme === 'dark'}
-                            onValueChange={toggleTheme}
-                            trackColor={{ false: colors.border, true: colors.primary }}
-                            thumbColor={theme === 'dark' ? '#FFF' : '#F4F3F4'}
-                        />
                     </View>
                 </View>
 
@@ -583,25 +635,63 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'space-between',
         paddingHorizontal: 16,
-        paddingVertical: 12,
-        borderBottomWidth: 1,
+        paddingVertical: 10,
+    },
+    circleBtn: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        alignItems: 'center',
+        justifyContent: 'center',
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.06,
+        shadowRadius: 10,
+        elevation: 2,
     },
     backButton: {
         padding: 6,
     },
     title: {
-        fontSize: 18,
+        fontSize: 20,
         fontWeight: '700',
     },
     content: {
         padding: 16,
-        paddingBottom: 32,
+        paddingBottom: 40,
         gap: 16,
+    },
+    desktopContent: {
+        maxWidth: 840,
+        width: '100%',
+        alignSelf: 'center',
+        padding: 24,
+        paddingBottom: 48,
     },
     card: {
         padding: 20,
-        borderRadius: 14,
+        borderRadius: 20,
         borderWidth: 1,
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.06,
+        shadowRadius: 20,
+        elevation: 2,
+    },
+    themeModeRow: {
+        flexDirection: 'row',
+        gap: 10,
+        marginTop: 14,
+    },
+    themeModeBtn: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 7,
+        paddingVertical: 10,
+        borderRadius: 9999,
+        borderWidth: 1.5,
     },
     cardTitle: {
         fontSize: 16,

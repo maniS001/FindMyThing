@@ -1,11 +1,14 @@
-import React, { createContext, useContext, useState } from 'react';
-import { Platform, useColorScheme } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import React, { createContext, useContext, useEffect, useState } from 'react';
 
 type Theme = 'light' | 'dark';
+
+const THEME_STORAGE_KEY = 'findmything_theme';
 
 interface ThemeContextType {
     theme: Theme;
     toggleTheme: () => void;
+    setTheme: (next: Theme) => void;
     colors: {
         background: string;
         surface: string;
@@ -100,18 +103,36 @@ const darkColors = {
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-    const systemColorScheme = useColorScheme();
-    const defaultTheme = Platform.OS === 'web' ? 'dark' : (systemColorScheme === 'dark' ? 'dark' : 'light');
-    const [theme, setTheme] = useState<Theme>(defaultTheme);
+    // Always default to White / Light theme as designed in Stitch
+    const [theme, setThemeState] = useState<Theme>('light');
+
+    useEffect(() => {
+        AsyncStorage.getItem(THEME_STORAGE_KEY)
+            .then((saved) => {
+                if (saved === 'light' || saved === 'dark') {
+                    setThemeState(saved);
+                }
+            })
+            .catch(() => {});
+    }, []);
+
+    const setTheme = (next: Theme) => {
+        setThemeState(next);
+        AsyncStorage.setItem(THEME_STORAGE_KEY, next).catch(() => {});
+    };
 
     const toggleTheme = () => {
-        setTheme(prev => prev === 'light' ? 'dark' : 'light');
+        setThemeState((prev) => {
+            const next = prev === 'light' ? 'dark' : 'light';
+            AsyncStorage.setItem(THEME_STORAGE_KEY, next).catch(() => {});
+            return next;
+        });
     };
 
     const colors = theme === 'light' ? lightColors : darkColors;
 
     return (
-        <ThemeContext.Provider value={{ theme, toggleTheme, colors }}>
+        <ThemeContext.Provider value={{ theme, toggleTheme, setTheme, colors }}>
             {children}
         </ThemeContext.Provider>
     );

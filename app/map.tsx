@@ -1,6 +1,6 @@
 import * as Location from 'expo-location';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { Bell, BellRing, Compass, Lock, MapPin, Search, X } from 'lucide-react-native';
+import { Bell, BellRing, Compass, Lock, MapPin, Menu, Search, X } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     ActivityIndicator,
@@ -14,6 +14,7 @@ import {
     View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import AppMenuModal from '../components/AppMenuModal';
 import AppTextInput from '../components/AppTextInput';
 import DesktopNavbar from '../components/DesktopNavbar';
 import FloatingDock from '../components/FloatingDock';
@@ -56,6 +57,7 @@ export default function NearbyMapScreen() {
     const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
     const [userCoords, setUserCoords] = useState<{ latitude: number; longitude: number } | null>(null);
     const [unreadNotifications, setUnreadNotifications] = useState(0);
+    const [menuVisible, setMenuVisible] = useState(false);
 
     const loadCoords = useCallback(async () => {
         try {
@@ -198,19 +200,29 @@ export default function NearbyMapScreen() {
                         </View>
                     </View>
 
-                    <TouchableOpacity
-                        style={[styles.bellBtn, { backgroundColor: colors.surface }]}
-                        onPress={() =>
-                            isLoggedIn
-                                ? router.push('/notifications' as never)
-                                : router.push({ pathname: '/auth/login', params: { redirect: '/notifications' } } as never)
-                        }
-                    >
-                        <Bell size={19} color={colors.text} />
-                        {unreadNotifications > 0 && <View style={[styles.bellDot, { backgroundColor: colors.error }]} />}
-                    </TouchableOpacity>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <TouchableOpacity
+                            style={[styles.bellBtn, { backgroundColor: colors.surface }]}
+                            onPress={() =>
+                                isLoggedIn
+                                    ? router.push('/notifications' as never)
+                                    : router.push({ pathname: '/auth/login', params: { redirect: '/notifications' } } as never)
+                            }
+                        >
+                            <Bell size={19} color={colors.text} />
+                            {unreadNotifications > 0 && <View style={[styles.bellDot, { backgroundColor: colors.error }]} />}
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                            style={[styles.bellBtn, { backgroundColor: colors.surface }]}
+                            onPress={() => setMenuVisible(true)}
+                            accessibilityLabel="Open menu"
+                        >
+                            <Menu size={19} color={colors.text} />
+                        </TouchableOpacity>
+                    </View>
                 </View>
             )}
+            <AppMenuModal visible={menuVisible} onClose={() => setMenuVisible(false)} />
 
             <ScrollView
                 style={{ flex: 1 }}

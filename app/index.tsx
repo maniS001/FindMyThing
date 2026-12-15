@@ -10,6 +10,7 @@ import {
     Lock,
     Map as MapIcon,
     MapPin,
+    Menu,
     Navigation,
     PackageCheck,
     Plus,
@@ -34,6 +35,7 @@ import {
     View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import AppMenuModal from '../components/AppMenuModal';
 import AppTextInput from '../components/AppTextInput';
 import DesktopNavbar from '../components/DesktopNavbar';
 import FloatingDock from '../components/FloatingDock';
@@ -128,6 +130,7 @@ export default function LandingScreen() {
     const [locationIssue, setLocationIssue] = useState<'services_disabled' | 'permission_denied' | 'unavailable' | null>(null);
     const [userCoords, setUserCoords] = useState<{ latitude: number; longitude: number } | null>(null);
     const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
+    const [menuVisible, setMenuVisible] = useState(false);
 
     const navLockRef = useRef(false);
     const cachedCoordsRef = useRef<{ lat?: number; lng?: number; fetchedAt: number }>({ fetchedAt: 0 });
@@ -1141,21 +1144,32 @@ export default function LandingScreen() {
                     </View>
                 </View>
 
-                <TouchableOpacity
-                    style={[styles.airyBellBtn, { backgroundColor: colors.surface }]}
-                    onPress={() => {
-                        if (!isLoggedIn) {
-                            navigateOnce({ pathname: '/auth/login', params: { redirect: '/notifications', hint: 'Sign in to view your notifications' } });
-                            return;
-                        }
-                        setUnreadNotifications(0);
-                        navigateOnce('/notifications');
-                    }}
-                >
-                    <Bell size={19} color={colors.text} />
-                    {unreadNotifications > 0 && <View style={[styles.airyBellDot, { backgroundColor: colors.error }]} />}
-                </TouchableOpacity>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <TouchableOpacity
+                        style={[styles.airyBellBtn, { backgroundColor: colors.surface }]}
+                        onPress={() => {
+                            if (!isLoggedIn) {
+                                navigateOnce({ pathname: '/auth/login', params: { redirect: '/notifications', hint: 'Sign in to view your notifications' } });
+                                return;
+                            }
+                            setUnreadNotifications(0);
+                            navigateOnce('/notifications');
+                        }}
+                    >
+                        <Bell size={19} color={colors.text} />
+                        {unreadNotifications > 0 && <View style={[styles.airyBellDot, { backgroundColor: colors.error }]} />}
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={[styles.airyBellBtn, { backgroundColor: colors.surface }]}
+                        onPress={() => setMenuVisible(true)}
+                        accessibilityLabel="Open menu"
+                    >
+                        <Menu size={19} color={colors.text} />
+                    </TouchableOpacity>
+                </View>
             </View>
+
+            <AppMenuModal visible={menuVisible} onClose={() => setMenuVisible(false)} />
 
             {loading ? (
                 <View style={styles.loadingWrap}>

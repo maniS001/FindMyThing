@@ -1,10 +1,11 @@
 import { usePathname, useRouter } from 'expo-router';
-import { Bell, Compass, MapPin, MessageCircle, PlusCircle, Search, SlidersHorizontal, X } from 'lucide-react-native';
+import { Bell, Compass, MapPin, Menu, MessageCircle, PlusCircle, Search, SlidersHorizontal, X } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { Platform, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { API_URL } from '../constants/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
+import AppMenuModal from './AppMenuModal';
 import AppTextInput from './AppTextInput';
 
 interface DesktopNavbarProps {
@@ -41,6 +42,7 @@ export default function DesktopNavbar({
     const { token, user } = useAuth();
     const [fetchedNotifs, setFetchedNotifs] = useState(0);
     const [fetchedMsgs, setFetchedMsgs] = useState(0);
+    const [menuVisible, setMenuVisible] = useState(false);
 
     const isDesktopWeb = Platform.OS === 'web' && width >= 960;
 
@@ -218,8 +220,17 @@ export default function DesktopNavbar({
                             {isLoggedIn ? (user?.name?.split(' ')[0] || 'Profile') : 'Log In'}
                         </Text>
                     </TouchableOpacity>
+
+                    <TouchableOpacity
+                        style={[styles.bellBtn, { backgroundColor: colors.surfaceContainer }]}
+                        onPress={() => setMenuVisible(true)}
+                        accessibilityLabel="Open menu"
+                    >
+                        <Menu size={18} color={colors.text} />
+                    </TouchableOpacity>
                 </View>
             </View>
+            <AppMenuModal visible={menuVisible} onClose={() => setMenuVisible(false)} />
         </View>
     );
 }
