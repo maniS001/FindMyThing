@@ -30,3 +30,6 @@ export const WS_URL = USE_PROD
     : "ws://localhost:3000/ws";
 
 export const APP_WEB_URL = "https://findmything.in";
+
+export const CARTO_VOYAGER_TILE_URL =
+  "https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key=cb1_5run_1_46b2ace59926c13ceedbc4ef";

@@ -5,6 +5,8 @@ import {
     ArrowRight,
     Award,
     Bell,
+    ChevronDown,
+    ChevronUp,
     Compass,
     HandHeart,
     Lock,
@@ -21,9 +23,11 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
+    Animated,
     FlatList,
     Image,
     Linking,
+    PanResponder,
     Platform,
     RefreshControl,
     ScrollView,
@@ -33,7 +37,7 @@ import {
     useWindowDimensions,
     View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppTextInput from '../components/AppTextInput';
 import DesktopNavbar from '../components/DesktopNavbar';
 import FloatingDock from '../components/FloatingDock';
@@ -106,6 +110,7 @@ export default function LandingScreen() {
     const { colors } = useTheme();
     const { token, user } = useAuth();
     const { width, height } = useWindowDimensions();
+    const insets = useSafeAreaInsets();
     const isDesktopWeb = Platform.OS === 'web' && width >= 960;
     const isLoggedIn = Boolean(token && user);
 
@@ -134,6 +139,97 @@ export default function LandingScreen() {
     const navLockRef = useRef(false);
     const cachedCoordsRef = useRef<{ lat?: number; lng?: number; fetchedAt: number }>({ fetchedAt: 0 });
     const searchDidMountRef = useRef(false);
+
+    // Mobile Rapido-style draggable bottom sheet state & snap points
+    const [stageHeight, setStageHeight] = useState(() => Math.max(460, height - 110));
+    const [sheetMode, setSheetMode] = useState<'EXPANDED' | 'SPLIT' | 'FULL_MAP'>('SPLIT');
+    const dockClearance = Math.max(82, insets.bottom + 76);
+    const expandedTop = 10;
+    const splitTop = Math.max(210, Math.min(340, Math.round(stageHeight * 0.42)));
+    const fullMapTop = Math.max(splitTop + 110, stageHeight - dockClearance - 54);
+    const snapBoundsRef = useRef({ expandedTop, splitTop, fullMapTop });
+    snapBoundsRef.current = { expandedTop, splitTop, fullMapTop };
+
+    const sheetTopAnim = useRef(new Animated.Value(splitTop)).current;
+    const currentSheetTopRef = useRef(splitTop);
+    const dragStartTopRef = useRef(splitTop);
+    const sheetModeRef = useRef(sheetMode);
+    sheetModeRef.current = sheetMode;
+
+    useEffect(() => {
+        const listenerId = sheetTopAnim.addListener(({ value }) => {
+            currentSheetTopRef.current = value;
+        });
+        return () => sheetTopAnim.removeListener(listenerId);
+    }, [sheetTopAnim]);
+
+    const snapSheetTo = useCallback((mode: 'EXPANDED' | 'SPLIT' | 'FULL_MAP') => {
+        const { expandedTop: eTop, splitTop: sTop, fullMapTop: fTop } = snapBoundsRef.current;
+        const target = mode === 'FULL_MAP' ? fTop : mode === 'EXPANDED' ? eTop : sTop;
+        setSheetMode(mode);
+        Animated.spring(sheetTopAnim, {
+            toValue: target,
+            useNativeDriver: false,
+            damping: 22,
+            stiffness: 220,
+            mass: 0.9,
+        }).start();
+    }, [sheetTopAnim]);
+
+    useEffect(() => {
+        const target = sheetModeRef.current === 'FULL_MAP'
+            ? fullMapTop
+            : sheetModeRef.current === 'EXPANDED'
+                ? expandedTop
+                : splitTop;
+        sheetTopAnim.setValue(target);
+        currentSheetTopRef.current = target;
+    }, [stageHeight]);
+
+    const sheetPanResponder = useRef(
+        PanResponder.create({
+            onStartShouldSetPanResponder: () => true,
+            onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dy) > 3,
+            onPanResponderGrant: () => {
+                sheetTopAnim.stopAnimation((val) => {
+                    const startVal = typeof val === 'number' ? val : currentSheetTopRef.current;
+                    dragStartTopRef.current = startVal;
+                    currentSheetTopRef.current = startVal;
+                });
+            },
+            onPanResponderMove: (_, gesture) => {
+                const { expandedTop: eTop, fullMapTop: fTop } = snapBoundsRef.current;
+                const clamped = Math.max(eTop, Math.min(fTop, dragStartTopRef.current + gesture.dy));
+                sheetTopAnim.setValue(clamped);
+            },
+            onPanResponderRelease: (_, gesture) => {
+                const { expandedTop: eTop, splitTop: sTop, fullMapTop: fTop } = snapBoundsRef.current;
+                const current = currentSheetTopRef.current;
+                if (Math.abs(gesture.dy) < 6 && Math.abs(gesture.dx) < 6) {
+                    snapSheetTo(sheetModeRef.current === 'FULL_MAP' ? 'SPLIT' : 'FULL_MAP');
+                    return;
+                }
+                if (gesture.vy > 0.35) {
+                    snapSheetTo(current > sTop - 20 ? 'FULL_MAP' : 'SPLIT');
+                    return;
+                }
+                if (gesture.vy < -0.35) {
+                    snapSheetTo(current > sTop + 20 ? 'SPLIT' : 'EXPANDED');
+                    return;
+                }
+                const distToFull = Math.abs(current - fTop);
+                const distToSplit = Math.abs(current - sTop);
+                const distToExpanded = Math.abs(current - eTop);
+                if (distToFull <= distToSplit && distToFull <= distToExpanded) {
+                    snapSheetTo('FULL_MAP');
+                } else if (distToExpanded < distToSplit) {
+                    snapSheetTo('EXPANDED');
+                } else {
+                    snapSheetTo('SPLIT');
+                }
+            },
+        })
+    ).current;
 
     useEffect(() => {
         wakeUpServer();
@@ -1019,237 +1115,219 @@ export default function LandingScreen() {
     }
 
     // Mobile Rapido-Style Home Feed Layout
-    const mobileMapHeight = Math.max(255, Math.min(350, Math.round(height * 0.4)));
+    const mapVisibleBottomInset =
+        sheetMode === 'FULL_MAP'
+            ? dockClearance + 60
+            : Math.max(0, stageHeight - splitTop);
 
-    const MobileHeaderBlock = (
-        <View style={styles.mobileHeaderSection}>
-            {/* Edge-to-edge Live Nearby Map directly below the top bar */}
-            <View style={styles.rapidoMapWrap}>
-                <LiveMapCanvas
-                    pins={mapPins}
-                    selectedId={selectedPin?.id || null}
-                    onSelectPin={(pin) => setSelectedPinId(pin.id)}
-                    onOpenPin={openPinDetail}
-                    userCoords={resolvedUserCoords}
-                    height={mobileMapHeight}
-                    borderRadius={0}
-                    radiusLabel={`Nearby • ${mapPins.length} pins`}
-                    onRecenter={() => fetchFeed({ promptLocation: true })}
-                    showSequentialTooltip
+    const MobileSheetHeader = (
+        <View style={styles.rapidoSheetInner}>
+            {/* Borderless Pill Search Input + Filter */}
+            <View style={[styles.mobileSearchPill, { backgroundColor: colors.surface, borderColor: hasCustomFilter ? colors.primary : colors.border }]}>
+                <Search size={19} color={colors.primary} />
+                <AppTextInput
+                    style={[styles.mobileSearchInput, { color: colors.text }]}
+                    placeholder="Search lost item, complaint, or location..."
+                    value={searchQuery}
+                    onChangeText={setSearchQuery}
+                    returnKeyType="search"
+                    onSubmitEditing={() => fetchFeed()}
                 />
+                {!!searchQuery && (
+                    <TouchableOpacity onPress={() => setSearchQuery('')}>
+                        <X size={17} color={colors.textSecondary} />
+                    </TouchableOpacity>
+                )}
+                <TouchableOpacity
+                    onPress={() => setShowFilters((v) => !v)}
+                    style={[styles.filterPillIcon, { backgroundColor: showFilters || hasCustomFilter ? colors.surfaceVariant : colors.surfaceLow }]}
+                >
+                    <SlidersHorizontal size={17} color={showFilters || hasCustomFilter ? colors.primary : colors.textSecondary} />
+                    {hasCustomFilter && <View style={[styles.filterDot, { backgroundColor: colors.primary }]} />}
+                </TouchableOpacity>
             </View>
 
-            {/* Rapido-Style Rounded Sheet Content below/overlapping the Map */}
-            <View style={[styles.rapidoSheet, { backgroundColor: colors.background, borderTopColor: colors.border }]}>
-                <View style={[styles.rapidoHandle, { backgroundColor: colors.border }]} />
+            {FilterDrawer}
 
-                {/* Borderless Pill Search Input + Filter */}
-                <View style={[styles.mobileSearchPill, { backgroundColor: colors.surface, borderColor: hasCustomFilter ? colors.primary : colors.border }]}>
-                    <Search size={19} color={colors.primary} />
-                    <AppTextInput
-                        style={[styles.mobileSearchInput, { color: colors.text }]}
-                        placeholder="Search lost item, complaint, or location..."
-                        value={searchQuery}
-                        onChangeText={setSearchQuery}
-                        returnKeyType="search"
-                        onSubmitEditing={() => fetchFeed()}
-                    />
-                    {!!searchQuery && (
-                        <TouchableOpacity onPress={() => setSearchQuery('')}>
-                            <X size={17} color={colors.textSecondary} />
-                        </TouchableOpacity>
-                    )}
+            {locationHint && filterType === 'RADIUS' && (
+                <View style={[styles.locationBanner, { backgroundColor: colors.bountyContainer, borderColor: colors.bounty + '40' }]}>
+                    <Navigation size={15} color={colors.bounty} />
+                    <Text style={[styles.locationBannerText, { color: colors.text }]}>{locationHint}</Text>
                     <TouchableOpacity
-                        onPress={() => setShowFilters((v) => !v)}
-                        style={[styles.filterPillIcon, { backgroundColor: showFilters || hasCustomFilter ? colors.surfaceVariant : colors.surfaceLow }]}
+                        style={[styles.turnOnBtn, { backgroundColor: colors.primary }]}
+                        onPress={() => requestTurnOnLocation(locationIssue || 'services_disabled')}
                     >
-                        <SlidersHorizontal size={17} color={showFilters || hasCustomFilter ? colors.primary : colors.textSecondary} />
-                        {hasCustomFilter && <View style={[styles.filterDot, { backgroundColor: colors.primary }]} />}
+                        <Text style={styles.turnOnBtnText}>Turn On</Text>
                     </TouchableOpacity>
                 </View>
+            )}
 
-                {FilterDrawer}
-
-                {locationHint && filterType === 'RADIUS' && (
-                    <View style={[styles.locationBanner, { backgroundColor: colors.bountyContainer, borderColor: colors.bounty + '40' }]}>
-                        <Navigation size={15} color={colors.bounty} />
-                        <Text style={[styles.locationBannerText, { color: colors.text }]}>{locationHint}</Text>
-                        <TouchableOpacity
-                            style={[styles.turnOnBtn, { backgroundColor: colors.primary }]}
-                            onPress={() => requestTurnOnLocation(locationIssue || 'services_disabled')}
-                        >
-                            <Text style={styles.turnOnBtnText}>Turn On</Text>
-                        </TouchableOpacity>
-                    </View>
-                )}
-
-                {/* 3 Modern Quick Bento Tiles */}
-                <View style={styles.bentoRow}>
-                    <TouchableOpacity
-                        activeOpacity={0.88}
-                        onPress={() => setActiveFilter(activeFilter === 'LOST' ? 'ALL' : 'LOST')}
-                        style={[
-                            styles.bentoTile,
-                            {
-                                backgroundColor: colors.surface,
-                                borderColor: activeFilter === 'LOST' ? colors.primary : colors.border,
-                                borderWidth: activeFilter === 'LOST' ? 2 : 1,
-                            },
-                        ]}
-                    >
-                        <View style={[styles.bentoIconCircle, { backgroundColor: colors.errorContainer }]}>
-                            <AlertCircle size={18} color={colors.errorText} />
-                        </View>
-                        <Text style={[styles.bentoTitle, { color: colors.text }]}>Lost</Text>
-                        <Text style={[styles.bentoSub, { color: colors.secondary }]}>{complaints.length} active</Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                        activeOpacity={0.88}
-                        onPress={() => setActiveFilter(activeFilter === 'FOUND' ? 'ALL' : 'FOUND')}
-                        style={[
-                            styles.bentoTile,
-                            {
-                                backgroundColor: colors.surface,
-                                borderColor: activeFilter === 'FOUND' ? colors.primary : colors.border,
-                                borderWidth: activeFilter === 'FOUND' ? 2 : 1,
-                            },
-                        ]}
-                    >
-                        <View style={[styles.bentoIconCircle, { backgroundColor: colors.secondaryContainer }]}>
-                            <PackageCheck size={18} color={colors.secondaryText} />
-                        </View>
-                        <Text style={[styles.bentoTitle, { color: colors.text }]}>Found</Text>
-                        <Text style={[styles.bentoSub, { color: colors.secondary }]}>{reportedItems.length} items</Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                        activeOpacity={0.88}
-                        onPress={() => setActiveFilter(activeFilter === 'BOUNTY' ? 'ALL' : 'BOUNTY')}
-                        style={[
-                            styles.bentoTile,
-                            {
-                                backgroundColor: colors.surface,
-                                borderColor: activeFilter === 'BOUNTY' ? colors.primary : colors.border,
-                                borderWidth: activeFilter === 'BOUNTY' ? 2 : 1,
-                            },
-                        ]}
-                    >
-                        <View style={[styles.bentoIconCircle, { backgroundColor: colors.bountyContainer }]}>
-                            <Award size={18} color={colors.bountyText} />
-                        </View>
-                        <Text style={[styles.bentoTitle, { color: colors.text }]}>Rewards</Text>
-                        <Text style={[styles.bentoSub, styles.monoText, { color: colors.bounty }]}>{bountyCount} active</Text>
-                    </TouchableOpacity>
-                </View>
-
-                {/* Quick Found-Something Banner */}
+            {/* 3 Modern Quick Bento Tiles */}
+            <View style={styles.bentoRow}>
                 <TouchableOpacity
-                    activeOpacity={0.9}
-                    onPress={() => navigateOnce('/founder/report')}
-                    style={[styles.foundBanner, { backgroundColor: colors.surfaceVariant }]}
+                    activeOpacity={0.88}
+                    onPress={() => setActiveFilter(activeFilter === 'LOST' ? 'ALL' : 'LOST')}
+                    style={[
+                        styles.bentoTile,
+                        {
+                            backgroundColor: colors.surface,
+                            borderColor: activeFilter === 'LOST' ? colors.primary : colors.border,
+                            borderWidth: activeFilter === 'LOST' ? 2 : 1,
+                        },
+                    ]}
                 >
-                    <View style={[styles.foundBannerIcon, { backgroundColor: colors.surface }]}>
-                        <HandHeart size={19} color={colors.primary} />
+                    <View style={[styles.bentoIconCircle, { backgroundColor: colors.errorContainer }]}>
+                        <AlertCircle size={18} color={colors.errorText} />
                     </View>
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                        <Text style={[styles.foundBannerTitle, { color: colors.text }]} numberOfLines={1}>
-                            Found something nearby?
-                        </Text>
-                        <Text style={[styles.foundBannerSub, { color: colors.textSecondary }]} numberOfLines={1}>
-                            List it free with an ownership check
-                        </Text>
-                    </View>
-                    <View style={[styles.foundBannerCta, { backgroundColor: colors.primary }]}>
-                        <Text style={styles.foundBannerCtaText}>List Found</Text>
-                        <ArrowRight size={14} color="#FFFFFF" />
-                    </View>
+                    <Text style={[styles.bentoTitle, { color: colors.text }]}>Lost</Text>
+                    <Text style={[styles.bentoSub, { color: colors.secondary }]}>{complaints.length} active</Text>
                 </TouchableOpacity>
 
-                {/* Section Header + Complete Filter Tabs */}
-                <View style={styles.sectionHeaderWrap}>
-                    <View style={styles.sectionHeaderRow}>
-                        <Text style={[styles.sectionHeaderTitle, { color: colors.text }]} numberOfLines={1}>
-                            Nearby Reports
-                        </Text>
-                        <TouchableOpacity
-                            style={[styles.smallPill, { backgroundColor: colors.surface, flexDirection: 'row', alignItems: 'center', gap: 4 }]}
-                            onPress={() => navigateOnce('/map')}
-                        >
-                            <MapIcon size={13} color={colors.primary} />
-                            <Text style={[styles.smallPillText, { color: colors.primary }]}>Full Map</Text>
-                        </TouchableOpacity>
+                <TouchableOpacity
+                    activeOpacity={0.88}
+                    onPress={() => setActiveFilter(activeFilter === 'FOUND' ? 'ALL' : 'FOUND')}
+                    style={[
+                        styles.bentoTile,
+                        {
+                            backgroundColor: colors.surface,
+                            borderColor: activeFilter === 'FOUND' ? colors.primary : colors.border,
+                            borderWidth: activeFilter === 'FOUND' ? 2 : 1,
+                        },
+                    ]}
+                >
+                    <View style={[styles.bentoIconCircle, { backgroundColor: colors.secondaryContainer }]}>
+                        <PackageCheck size={18} color={colors.secondaryText} />
                     </View>
+                    <Text style={[styles.bentoTitle, { color: colors.text }]}>Found</Text>
+                    <Text style={[styles.bentoSub, { color: colors.secondary }]}>{reportedItems.length} items</Text>
+                </TouchableOpacity>
 
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterPillsRow}>
-                        {([
-                            { id: 'ALL', label: `All (${complaints.length + reportedItems.length})` },
-                            { id: 'LOST', label: `Lost (${complaints.length})` },
-                            { id: 'FOUND', label: `Found (${reportedItems.length})` },
-                            { id: 'BOUNTY', label: `Rewards (${bountyCount})` },
-                        ] as { id: HomeFilter; label: string }[]).map((tab) => {
-                            const active = activeFilter === tab.id;
-                            return (
-                                <TouchableOpacity
-                                    key={tab.id}
-                                    style={[styles.smallPill, { backgroundColor: active ? colors.primary : colors.surface, borderWidth: 1, borderColor: active ? colors.primary : colors.border }]}
-                                    onPress={() => setActiveFilter(tab.id)}
-                                >
-                                    <Text style={[styles.smallPillText, { color: active ? '#FFFFFF' : colors.text }]}>{tab.label}</Text>
-                                </TouchableOpacity>
-                            );
-                        })}
-                    </ScrollView>
+                <TouchableOpacity
+                    activeOpacity={0.88}
+                    onPress={() => setActiveFilter(activeFilter === 'BOUNTY' ? 'ALL' : 'BOUNTY')}
+                    style={[
+                        styles.bentoTile,
+                        {
+                            backgroundColor: colors.surface,
+                            borderColor: activeFilter === 'BOUNTY' ? colors.primary : colors.border,
+                            borderWidth: activeFilter === 'BOUNTY' ? 2 : 1,
+                        },
+                    ]}
+                >
+                    <View style={[styles.bentoIconCircle, { backgroundColor: colors.bountyContainer }]}>
+                        <Award size={18} color={colors.bountyText} />
+                    </View>
+                    <Text style={[styles.bentoTitle, { color: colors.text }]}>Rewards</Text>
+                    <Text style={[styles.bentoSub, styles.monoText, { color: colors.bounty }]}>{bountyCount} active</Text>
+                </TouchableOpacity>
+            </View>
 
-                    {/* Always-visible All Categories Strip */}
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.categoryStripScroll}>
-                        {CATEGORIES.map((cat) => {
-                            const active = selectedCategory === cat;
-                            return (
-                                <TouchableOpacity
-                                    key={cat}
-                                    style={[
-                                        styles.chip,
-                                        {
-                                            borderColor: active ? colors.primary : colors.border,
-                                            backgroundColor: active ? colors.primary : colors.surface,
-                                        },
-                                    ]}
-                                    onPress={() => {
-                                        setSelectedCategory(cat);
-                                        fetchFeed({ silent: true, category: cat });
-                                    }}
-                                >
-                                    <Text style={{ color: active ? '#FFFFFF' : colors.textSecondary, fontSize: 12, fontWeight: '600' }}>
-                                        {cat}
-                                    </Text>
-                                </TouchableOpacity>
-                            );
-                        })}
-                    </ScrollView>
+            {/* Quick Found-Something Banner */}
+            <TouchableOpacity
+                activeOpacity={0.9}
+                onPress={() => navigateOnce('/founder/report')}
+                style={[styles.foundBanner, { backgroundColor: colors.surfaceVariant }]}
+            >
+                <View style={[styles.foundBannerIcon, { backgroundColor: colors.surface }]}>
+                    <HandHeart size={19} color={colors.primary} />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={[styles.foundBannerTitle, { color: colors.text }]} numberOfLines={1}>
+                        Found something nearby?
+                    </Text>
+                    <Text style={[styles.foundBannerSub, { color: colors.textSecondary }]} numberOfLines={1}>
+                        List it free with an ownership check
+                    </Text>
+                </View>
+                <View style={[styles.foundBannerCta, { backgroundColor: colors.primary }]}>
+                    <Text style={styles.foundBannerCtaText}>List Found</Text>
+                    <ArrowRight size={14} color="#FFFFFF" />
+                </View>
+            </TouchableOpacity>
+
+            {/* Section Header + Complete Filter Tabs */}
+            <View style={styles.sectionHeaderWrap}>
+                <View style={styles.sectionHeaderRow}>
+                    <Text style={[styles.sectionHeaderTitle, { color: colors.text }]} numberOfLines={1}>
+                        Nearby Reports
+                    </Text>
+                    <TouchableOpacity
+                        style={[styles.smallPill, { backgroundColor: colors.surface, flexDirection: 'row', alignItems: 'center', gap: 4 }]}
+                        onPress={() => navigateOnce('/map')}
+                    >
+                        <MapIcon size={13} color={colors.primary} />
+                        <Text style={[styles.smallPillText, { color: colors.primary }]}>Full Map</Text>
+                    </TouchableOpacity>
                 </View>
 
-                {selectedPinId && selectedPin && (
-                    <TouchableOpacity
-                        activeOpacity={0.9}
-                        onPress={() => openPinDetail(selectedPin)}
-                        style={[styles.mobileMapPreviewBar, { backgroundColor: colors.surface, borderColor: colors.primary + '44', borderWidth: 1, borderRadius: 16 }]}
-                    >
-                        <View style={{ flex: 1, minWidth: 0 }}>
-                            <Text style={[styles.mobileMapPreviewTitle, { color: colors.text }]} numberOfLines={1}>
-                                {selectedPin.title}
-                            </Text>
-                            <Text style={[styles.mobileMapPreviewSub, { color: colors.textSecondary }]} numberOfLines={1}>
-                                {selectedPin.cashPrize ? `${selectedPin.cashPrize} · ` : selectedPin.kind === 'FOUND' ? 'Found Item · ' : 'Lost Alert · '}
-                                {selectedPin.location}
-                            </Text>
-                        </View>
-                        <View style={[styles.mobileMapOpenBtn, { backgroundColor: colors.primary }]}>
-                            <Text style={styles.mobileMapOpenText}>View More</Text>
-                        </View>
-                    </TouchableOpacity>
-                )}
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterPillsRow}>
+                    {([
+                        { id: 'ALL', label: `All (${complaints.length + reportedItems.length})` },
+                        { id: 'LOST', label: `Lost (${complaints.length})` },
+                        { id: 'FOUND', label: `Found (${reportedItems.length})` },
+                        { id: 'BOUNTY', label: `Rewards (${bountyCount})` },
+                    ] as { id: HomeFilter; label: string }[]).map((tab) => {
+                        const active = activeFilter === tab.id;
+                        return (
+                            <TouchableOpacity
+                                key={tab.id}
+                                style={[styles.smallPill, { backgroundColor: active ? colors.primary : colors.surface, borderWidth: 1, borderColor: active ? colors.primary : colors.border }]}
+                                onPress={() => setActiveFilter(tab.id)}
+                            >
+                                <Text style={[styles.smallPillText, { color: active ? '#FFFFFF' : colors.text }]}>{tab.label}</Text>
+                            </TouchableOpacity>
+                        );
+                    })}
+                </ScrollView>
+
+                {/* Always-visible All Categories Strip */}
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.categoryStripScroll}>
+                    {CATEGORIES.map((cat) => {
+                        const active = selectedCategory === cat;
+                        return (
+                            <TouchableOpacity
+                                key={cat}
+                                style={[
+                                    styles.chip,
+                                    {
+                                        borderColor: active ? colors.primary : colors.border,
+                                        backgroundColor: active ? colors.primary : colors.surface,
+                                    },
+                                ]}
+                                onPress={() => {
+                                    setSelectedCategory(cat);
+                                    fetchFeed({ silent: true, category: cat });
+                                }}
+                            >
+                                <Text style={{ color: active ? '#FFFFFF' : colors.textSecondary, fontSize: 12, fontWeight: '600' }}>
+                                    {cat}
+                                </Text>
+                            </TouchableOpacity>
+                        );
+                    })}
+                </ScrollView>
             </View>
+
+            {selectedPinId && selectedPin && (
+                <TouchableOpacity
+                    activeOpacity={0.9}
+                    onPress={() => openPinDetail(selectedPin)}
+                    style={[styles.mobileMapPreviewBar, { backgroundColor: colors.surface, borderColor: colors.primary + '44', borderWidth: 1, borderRadius: 16 }]}
+                >
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={[styles.mobileMapPreviewTitle, { color: colors.text }]} numberOfLines={1}>
+                            {selectedPin.title}
+                        </Text>
+                        <Text style={[styles.mobileMapPreviewSub, { color: colors.textSecondary }]} numberOfLines={1}>
+                            {selectedPin.cashPrize ? `${selectedPin.cashPrize} · ` : selectedPin.kind === 'FOUND' ? 'Found Item · ' : 'Lost Alert · '}
+                            {selectedPin.location}
+                        </Text>
+                    </View>
+                    <View style={[styles.mobileMapOpenBtn, { backgroundColor: colors.primary }]}>
+                        <Text style={styles.mobileMapOpenText}>View More</Text>
+                    </View>
+                </TouchableOpacity>
+            )}
         </View>
     );
 
@@ -1293,39 +1371,102 @@ export default function LandingScreen() {
                 </TouchableOpacity>
             </View>
 
-            <FlatList
-                data={loading ? [] : unifiedFeed}
-                keyExtractor={(item) => item.key}
-                renderItem={renderMobileCard}
-                ListHeaderComponent={MobileHeaderBlock}
-                contentContainerStyle={styles.mobileListContent}
-                keyboardShouldPersistTaps="handled"
-                showsVerticalScrollIndicator={false}
-                refreshControl={
-                    <RefreshControl
-                        refreshing={refreshing}
-                        onRefresh={() => {
-                            setRefreshing(true);
-                            fetchFeed({ silent: true });
-                        }}
-                        tintColor={colors.primary}
-                    />
-                }
-                ListEmptyComponent={
-                    loading ? (
-                        <View style={styles.loadingWrap}>
-                            <ActivityIndicator size="large" color={colors.primary} />
-                        </View>
-                    ) : (
-                        <View style={[styles.emptyCard, { backgroundColor: colors.surface, borderColor: colors.border, marginHorizontal: 16 }]}>
-                            <Text style={[styles.emptyTitle, { color: colors.text }]}>No matching listings yet</Text>
-                            <Text style={[styles.emptyDesc, { color: colors.textSecondary }]}>
-                                Tap Post below to file a lost complaint or report an item you found.
+            <View
+                style={styles.mobileStage}
+                onLayout={(e) => {
+                    const nextH = e.nativeEvent.layout.height;
+                    if (nextH > 200 && Math.abs(nextH - stageHeight) > 4) {
+                        setStageHeight(nextH);
+                    }
+                }}
+            >
+                {/* Full-Screen Background Interactive Map */}
+                <LiveMapCanvas
+                    pins={mapPins}
+                    selectedId={selectedPin?.id || null}
+                    onSelectPin={(pin) => setSelectedPinId(pin.id)}
+                    onOpenPin={openPinDetail}
+                    userCoords={resolvedUserCoords}
+                    height={stageHeight}
+                    borderRadius={0}
+                    bottomInset={mapVisibleBottomInset}
+                    radiusLabel={`Nearby • ${mapPins.length} pins`}
+                    onRecenter={() => fetchFeed({ promptLocation: true })}
+                    showSequentialTooltip
+                />
+
+                {/* Draggable Bottom Sheet (drag bar down to reveal full map) */}
+                <Animated.View
+                    style={[
+                        styles.rapidoSheetOverlay,
+                        {
+                            top: sheetTopAnim,
+                            backgroundColor: colors.background,
+                            borderTopColor: colors.border,
+                        },
+                    ]}
+                >
+                    {/* Draggable Handle Bar right above the Search Bar */}
+                    <View
+                        {...sheetPanResponder.panHandlers}
+                        style={[
+                            styles.rapidoDragBar,
+                            Platform.OS === 'web'
+                                ? ({ touchAction: 'none', cursor: 'grab', userSelect: 'none' } as any)
+                                : undefined,
+                        ]}
+                    >
+                        <View style={[styles.rapidoHandle, { backgroundColor: colors.border }]} />
+                        <View style={styles.rapidoDragHintRow}>
+                            {sheetMode === 'FULL_MAP' ? (
+                                <ChevronUp size={14} color={colors.primary} />
+                            ) : (
+                                <ChevronDown size={14} color={colors.textSecondary} />
+                            )}
+                            <Text style={[styles.rapidoDragHintText, { color: sheetMode === 'FULL_MAP' ? colors.primary : colors.textSecondary }]}>
+                                {sheetMode === 'FULL_MAP'
+                                    ? `Pull up for nearby items (${unifiedFeed.length})`
+                                    : 'Drag down bar for full map'}
                             </Text>
                         </View>
-                    )
-                }
-            />
+                    </View>
+
+                    <FlatList
+                        data={loading ? [] : unifiedFeed}
+                        keyExtractor={(item) => item.key}
+                        renderItem={renderMobileCard}
+                        ListHeaderComponent={MobileSheetHeader}
+                        contentContainerStyle={styles.mobileListContent}
+                        keyboardShouldPersistTaps="handled"
+                        showsVerticalScrollIndicator={false}
+                        scrollEnabled={sheetMode !== 'FULL_MAP'}
+                        refreshControl={
+                            <RefreshControl
+                                refreshing={refreshing}
+                                onRefresh={() => {
+                                    setRefreshing(true);
+                                    fetchFeed({ silent: true });
+                                }}
+                                tintColor={colors.primary}
+                            />
+                        }
+                        ListEmptyComponent={
+                            loading ? (
+                                <View style={styles.loadingWrap}>
+                                    <ActivityIndicator size="large" color={colors.primary} />
+                                </View>
+                            ) : (
+                                <View style={[styles.emptyCard, { backgroundColor: colors.surface, borderColor: colors.border, marginHorizontal: 16 }]}>
+                                    <Text style={[styles.emptyTitle, { color: colors.text }]}>No matching listings yet</Text>
+                                    <Text style={[styles.emptyDesc, { color: colors.textSecondary }]}>
+                                        Tap Post below to file a lost complaint or report an item you found.
+                                    </Text>
+                                </View>
+                            )
+                        }
+                    />
+                </Animated.View>
+            </View>
 
             <FloatingDock activeTab="home" onPostPress={() => navigateOnce('/victim/search')} />
         </SafeAreaView>
@@ -1406,40 +1547,61 @@ const styles = StyleSheet.create({
         height: 8,
         borderRadius: 4,
     },
+    mobileStage: {
+        flex: 1,
+        position: 'relative',
+        overflow: 'hidden',
+    },
+    rapidoSheetOverlay: {
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        bottom: 0,
+        borderTopLeftRadius: 26,
+        borderTopRightRadius: 26,
+        borderTopWidth: 1,
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: -4 },
+        shadowOpacity: 0.1,
+        shadowRadius: 18,
+        elevation: 10,
+        overflow: 'hidden',
+        zIndex: 30,
+    },
+    rapidoDragBar: {
+        paddingTop: 10,
+        paddingBottom: 8,
+        paddingHorizontal: 16,
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 4,
+    },
+    rapidoDragHintRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+    },
+    rapidoDragHintText: {
+        fontSize: 11.5,
+        fontWeight: '600',
+    },
+    rapidoSheetInner: {
+        paddingHorizontal: 16,
+        paddingTop: 4,
+        gap: 14,
+        marginBottom: 4,
+    },
     mobileListContent: {
         paddingHorizontal: 0,
         paddingTop: 0,
         paddingBottom: 110,
         gap: 12,
     },
-    mobileHeaderSection: {
-        gap: 0,
-        marginBottom: 4,
-    },
-    rapidoMapWrap: {
-        width: '100%',
-        overflow: 'hidden',
-    },
-    rapidoSheet: {
-        marginTop: -22,
-        borderTopLeftRadius: 26,
-        borderTopRightRadius: 26,
-        borderTopWidth: 1,
-        paddingTop: 10,
-        paddingHorizontal: 16,
-        gap: 14,
-        shadowColor: '#0F172A',
-        shadowOffset: { width: 0, height: -4 },
-        shadowOpacity: 0.08,
-        shadowRadius: 16,
-        elevation: 6,
-    },
     rapidoHandle: {
-        width: 42,
-        height: 4,
+        width: 44,
+        height: 5,
         borderRadius: 999,
         alignSelf: 'center',
-        marginBottom: 2,
     },
     sectionHeaderWrap: {
         gap: 10,

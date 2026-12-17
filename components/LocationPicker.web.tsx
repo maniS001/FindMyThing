@@ -248,10 +248,19 @@ export default function LocationPicker({
           document.getElementById('search-box').style.display = 'none';
           document.getElementById('map').innerHTML = '';
           var map = L.map('map').setView([initialLat, initialLng], 16);
-          L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          var cartoLayer = L.tileLayer('https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key=cb1_5run_1_46b2ace59926c13ceedbc4ef', {
             maxZoom: 19,
-            attribution: '© OpenStreetMap'
+            attribution: '© CARTO © OpenStreetMap'
           }).addTo(map);
+          var osmFallbackAdded = false;
+          cartoLayer.on('tileerror', function() {
+            if (osmFallbackAdded) return;
+            osmFallbackAdded = true;
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+              maxZoom: 19,
+              attribution: '© OpenStreetMap'
+            }).addTo(map);
+          });
           var marker = L.marker([initialLat, initialLng], { draggable: true }).addTo(map);
           sendPin(initialLat, initialLng);
           marker.on('dragend', function() {
