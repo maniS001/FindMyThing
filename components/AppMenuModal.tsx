@@ -5,7 +5,6 @@ import {
     Building2,
     FileText,
     HelpCircle,
-    Info,
     MessageCircle,
     Moon,
     Phone,
@@ -34,18 +33,17 @@ export default function AppMenuModal({ visible, onClose }: AppMenuModalProps) {
     const isLoggedIn = Boolean(token && user);
 
     const items = [
-        { icon: <User size={19} color={colors.primary} />, label: isLoggedIn ? 'Profile & Account' : 'Log In / Register', route: '/account', authRequired: true },
-        { icon: <Bell size={19} color={colors.bounty} />, label: 'Notifications', route: '/notifications', authRequired: true },
+        { icon: <User size={19} color={colors.primary} />, label: isLoggedIn ? 'Account Details' : 'Log In / Account', route: '/account', authRequired: true },
+        { icon: <Settings size={19} color={colors.text} />, label: 'Settings', route: '/settings', authRequired: false },
         { icon: <MessageCircle size={19} color={colors.primary} />, label: 'Messages', route: '/chat', authRequired: true },
         { icon: <Phone size={19} color={colors.secondary} />, label: 'Call History', route: '/calls', authRequired: true },
+        { icon: <Bell size={19} color={colors.bounty} />, label: 'Notifications', route: '/notifications', authRequired: true },
         { icon: <Users size={19} color={colors.primary} />, label: 'Communities', route: '/account/communities', authRequired: true },
         { icon: <Building2 size={19} color={colors.primary} />, label: 'Organizations', route: '/account/organizations', authRequired: true },
-        { icon: <Settings size={19} color={colors.text} />, label: 'Settings', route: '/settings', authRequired: false },
-        { icon: <HelpCircle size={19} color={colors.primary} />, label: 'Help & Support', route: '/help', authRequired: false },
         { icon: <BookOpen size={19} color={colors.text} />, label: 'App Manual', route: '/manual', authRequired: false },
+        { icon: <HelpCircle size={19} color={colors.primary} />, label: 'Help & Support', route: '/help', authRequired: false },
         { icon: <Shield size={19} color={colors.secondary} />, label: 'Privacy Policy', route: '/privacy', authRequired: false },
         { icon: <FileText size={19} color={colors.textSecondary} />, label: 'Terms of Service', route: '/terms', authRequired: false },
-        { icon: <Info size={19} color={colors.textSecondary} />, label: 'About Us', route: '/about', authRequired: false },
     ];
 
     const handleNavigate = (route: string, authRequired: boolean) => {

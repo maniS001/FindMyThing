@@ -3,19 +3,14 @@ import {
     AlertCircle,
     ArrowLeft,
     Bell,
-    BookOpen,
     Building2,
     CheckCircle,
     Edit2,
     FileText,
-    Handshake,
-    HelpCircle,
     LogOut,
-    Menu,
     Package,
     Phone,
     RefreshCw,
-    Settings,
     ShieldCheck,
     Star,
     Users,
@@ -24,7 +19,6 @@ import {
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import AppMenuModal from '../components/AppMenuModal';
 import ConfirmModal from '../components/ConfirmModal';
 import DesktopNavbar from '../components/DesktopNavbar';
 import FeedbackModal from '../components/FeedbackModal';
@@ -50,7 +44,6 @@ export default function AccountScreen() {
     const [loading, setLoading] = useState(true);
     const [activeTab, setActiveTab] = useState<'ACTIVE' | 'CLOSED'>('ACTIVE');
     const [logoutModalVisible, setLogoutModalVisible] = useState(false);
-    const [menuVisible, setMenuVisible] = useState(false);
 
     // Leads Modal State
     const [leadsModalVisible, setLeadsModalVisible] = useState(false);
@@ -266,21 +259,14 @@ export default function AccountScreen() {
                         >
                             <ArrowLeft size={20} color={colors.text} />
                         </TouchableOpacity>
-                        <Text style={[styles.title, { color: colors.text }]}>Profile</Text>
-                        <TouchableOpacity
-                            onPress={() => setMenuVisible(true)}
-                            style={[styles.circleIconBtn, { backgroundColor: colors.surface }]}
-                            accessibilityLabel="Open menu"
-                        >
-                            <Menu size={19} color={colors.text} />
-                        </TouchableOpacity>
+                        <Text style={[styles.title, { color: colors.text }]}>Account</Text>
+                        <View style={{ width: 40 }} />
                     </View>
                 )}
-                <AppMenuModal visible={menuVisible} onClose={() => setMenuVisible(false)} />
                 <View style={[styles.loadingContainer, { paddingHorizontal: 28, gap: 12 }]}>
-                    <Text style={[styles.userName, { color: colors.text, textAlign: 'center' }]}>Log In to Your Profile</Text>
+                    <Text style={[styles.userName, { color: colors.text, textAlign: 'center' }]}>Log In to Your Account</Text>
                     <Text style={[styles.userEmail, { color: colors.textSecondary, textAlign: 'center' }]}>
-                        Sign in to view your reported items, complaints, messages, calls, and communities.
+                        Sign in to view your reported items, complaints, communities, and organizations.
                     </Text>
                     <TouchableOpacity
                         style={{ backgroundColor: colors.primary, paddingHorizontal: 26, paddingVertical: 13, borderRadius: 9999, marginTop: 8 }}
@@ -289,7 +275,7 @@ export default function AccountScreen() {
                         <Text style={{ color: '#FFF', fontWeight: '700', fontSize: 15 }}>Log In</Text>
                     </TouchableOpacity>
                 </View>
-                <FloatingDock activeTab="profile" />
+                <FloatingDock activeTab="account" />
             </SafeAreaView>
         );
     }
@@ -453,31 +439,16 @@ export default function AccountScreen() {
                     >
                         <ArrowLeft size={20} color={colors.text} />
                     </TouchableOpacity>
-                    <Text style={[styles.title, { color: colors.text }]}>Profile</Text>
-                    <View style={{ flexDirection: 'row', gap: 8 }}>
-                        <TouchableOpacity
-                            onPress={() => router.push('/settings' as never)}
-                            style={[styles.circleIconBtn, { backgroundColor: colors.surface }]}
-                        >
-                            <Settings size={19} color={colors.text} />
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                            onPress={() => setMenuVisible(true)}
-                            style={[styles.circleIconBtn, { backgroundColor: colors.surface }]}
-                            accessibilityLabel="Open menu"
-                        >
-                            <Menu size={19} color={colors.text} />
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                            onPress={handleLogout}
-                            style={[styles.circleIconBtn, { backgroundColor: colors.surface }]}
-                        >
-                            <LogOut size={19} color={colors.error} />
-                        </TouchableOpacity>
-                    </View>
+                    <Text style={[styles.title, { color: colors.text }]}>Account</Text>
+                    <TouchableOpacity
+                        onPress={handleLogout}
+                        style={[styles.circleIconBtn, { backgroundColor: colors.surface }]}
+                        accessibilityLabel="Log out"
+                    >
+                        <LogOut size={19} color={colors.error} />
+                    </TouchableOpacity>
                 </View>
             )}
-            <AppMenuModal visible={menuVisible} onClose={() => setMenuVisible(false)} />
 
             <ScrollView
                 contentContainerStyle={[
@@ -529,20 +500,12 @@ export default function AccountScreen() {
                             </View>
                         </View>
                         {isDesktopWeb && (
-                            <View style={{ flexDirection: 'row', gap: 8 }}>
-                                <TouchableOpacity
-                                    onPress={() => router.push('/settings' as never)}
-                                    style={[styles.circleIconBtn, { backgroundColor: colors.surfaceContainer }]}
-                                >
-                                    <Settings size={18} color={colors.text} />
-                                </TouchableOpacity>
-                                <TouchableOpacity
-                                    onPress={handleLogout}
-                                    style={[styles.circleIconBtn, { backgroundColor: colors.errorContainer }]}
-                                >
-                                    <LogOut size={18} color={colors.errorText} />
-                                </TouchableOpacity>
-                            </View>
+                            <TouchableOpacity
+                                onPress={handleLogout}
+                                style={[styles.circleIconBtn, { backgroundColor: colors.errorContainer }]}
+                            >
+                                <LogOut size={18} color={colors.errorText} />
+                            </TouchableOpacity>
                         )}
                     </View>
                 </View>
@@ -576,8 +539,8 @@ export default function AccountScreen() {
                     </View>
                 )}
 
-                {/* Network & Account Quick Tiles */}
-                <Text style={[styles.sectionTitle, { color: colors.text }]}>Network & Tools</Text>
+                {/* Network */}
+                <Text style={[styles.sectionTitle, { color: colors.text }]}>Network</Text>
                 <View style={styles.networkGrid}>
                     <TouchableOpacity
                         style={[styles.networkCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
@@ -595,63 +558,6 @@ export default function AccountScreen() {
                         <Building2 size={22} color={colors.primary} />
                         <Text style={[styles.networkTitle, { color: colors.text }]}>Organizations</Text>
                         <Text style={[styles.networkSubtitle, { color: colors.textSecondary }]}>Manage your orgs</Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                        style={[styles.networkCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
-                        onPress={() => router.push('/calls' as never)}
-                    >
-                        <Phone size={22} color={colors.secondary} />
-                        <Text style={[styles.networkTitle, { color: colors.text }]}>Call History</Text>
-                        <Text style={[styles.networkSubtitle, { color: colors.textSecondary }]}>Recent voice calls</Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                        style={[styles.networkCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
-                        onPress={() => router.push('/notifications' as never)}
-                    >
-                        <Bell size={22} color={colors.bounty} />
-                        <Text style={[styles.networkTitle, { color: colors.text }]}>Notifications</Text>
-                        <Text style={[styles.networkSubtitle, { color: colors.textSecondary }]}>Alerts & updates</Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                        style={[styles.networkCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
-                        onPress={() => router.push('/manual' as never)}
-                    >
-                        <BookOpen size={22} color={colors.text} />
-                        <Text style={[styles.networkTitle, { color: colors.text }]}>App Manual</Text>
-                        <Text style={[styles.networkSubtitle, { color: colors.textSecondary }]}>Guides & how-to</Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                        style={[styles.networkCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
-                        onPress={() => router.push('/help' as never)}
-                    >
-                        <HelpCircle size={22} color={colors.primary} />
-                        <Text style={[styles.networkTitle, { color: colors.text }]}>Help & Support</Text>
-                        <Text style={[styles.networkSubtitle, { color: colors.textSecondary }]}>Ask FindBot AI</Text>
-                    </TouchableOpacity>
-                </View>
-
-                {/* Direct Handoff & Switch Account Card */}
-                <View style={[styles.handoffRowCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                    <View style={[styles.handoffIconCircle, { backgroundColor: colors.surfaceVariant }]}>
-                        <Handshake size={18} color={colors.primary} />
-                    </View>
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                        <Text style={{ color: colors.text, fontSize: 14, fontWeight: '700' }} numberOfLines={1}>
-                            Safe In-Person Handoffs
-                        </Text>
-                        <Text style={{ color: colors.textSecondary, fontSize: 12.5 }} numberOfLines={1}>
-                            Zero platform fees
-                        </Text>
-                    </View>
-                    <TouchableOpacity
-                        style={[styles.switchPill, { backgroundColor: colors.surfaceVariant }]}
-                        onPress={handleLogout}
-                    >
-                        <Text style={{ color: colors.primary, fontSize: 12.5, fontWeight: '700' }}>Switch Account</Text>
                     </TouchableOpacity>
                 </View>
 
@@ -927,7 +833,7 @@ export default function AccountScreen() {
                 }}
             />
 
-            <FloatingDock activeTab="profile" />
+            <FloatingDock activeTab="account" />
         </SafeAreaView>
     );
 }

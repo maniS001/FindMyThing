@@ -1,6 +1,6 @@
 import * as Location from 'expo-location';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { Bell, BellRing, Compass, Lock, MapPin, Menu, Search, X } from 'lucide-react-native';
+import { Bell, BellRing, Compass, Lock, MapPin, Search, X } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     ActivityIndicator,
@@ -14,7 +14,6 @@ import {
     View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import AppMenuModal from '../components/AppMenuModal';
 import AppTextInput from '../components/AppTextInput';
 import DesktopNavbar from '../components/DesktopNavbar';
 import FloatingDock from '../components/FloatingDock';
@@ -57,7 +56,6 @@ export default function NearbyMapScreen() {
     const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
     const [userCoords, setUserCoords] = useState<{ latitude: number; longitude: number } | null>(null);
     const [unreadNotifications, setUnreadNotifications] = useState(0);
-    const [menuVisible, setMenuVisible] = useState(false);
 
     const loadCoords = useCallback(async () => {
         try {
@@ -117,10 +115,18 @@ export default function NearbyMapScreen() {
         return () => clearTimeout(t);
     }, [query]);
 
+    const resolvedUserCoords = useMemo(() => {
+        if (userCoords) return userCoords;
+        if (typeof user?.latitude === 'number' && typeof user?.longitude === 'number') {
+            return { latitude: user.latitude, longitude: user.longitude };
+        }
+        return null;
+    }, [userCoords, user?.latitude, user?.longitude]);
+
     const pins = useMemo<MapPinItem[]>(() => {
         const lostPins: MapPinItem[] = complaints
             .filter((c) => typeof c.latitude === 'number' && typeof c.longitude === 'number')
-            .map((c) => ({
+            .map((c: any) => ({
                 id: c.id,
                 kind: 'LOST',
                 title: c.name,
@@ -128,6 +134,8 @@ export default function NearbyMapScreen() {
                 location: c.location,
                 latitude: c.latitude as number,
                 longitude: c.longitude as number,
+                reporterLatitude: typeof c.reporterLatitude === 'number' ? c.reporterLatitude : undefined,
+                reporterLongitude: typeof c.reporterLongitude === 'number' ? c.reporterLongitude : undefined,
                 cashPrize: c.cashPrize,
                 distanceKm: typeof c.distanceKm === 'number' ? c.distanceKm : undefined,
                 imageUri: parseFirstImage(c.imageUris),
@@ -136,7 +144,7 @@ export default function NearbyMapScreen() {
 
         const foundPins: MapPinItem[] = items
             .filter((i) => typeof i.latitude === 'number' && typeof i.longitude === 'number')
-            .map((i) => ({
+            .map((i: any) => ({
                 id: i.id,
                 kind: 'FOUND',
                 title: i.name,
@@ -144,6 +152,8 @@ export default function NearbyMapScreen() {
                 location: i.location,
                 latitude: i.latitude as number,
                 longitude: i.longitude as number,
+                reporterLatitude: typeof i.reporterLatitude === 'number' ? i.reporterLatitude : undefined,
+                reporterLongitude: typeof i.reporterLongitude === 'number' ? i.reporterLongitude : undefined,
                 distanceKm: typeof i.distanceKm === 'number' ? i.distanceKm : undefined,
                 imageUri: parseFirstImage(i.imageUris, i.imageUri),
                 raw: i,
@@ -159,13 +169,17 @@ export default function NearbyMapScreen() {
         return pins.find((p) => p.id === selectedPinId) || pins[0] || null;
     }, [pins, selectedPinId]);
 
+    const openPinDetail = useCallback((pin: MapPinItem) => {
+        if (pin.kind === 'FOUND') {
+            router.push(`/victim/claim/${pin.id}` as never);
+        } else {
+            router.push({ pathname: '/founder/complaint-detail', params: { id: pin.id } } as never);
+        }
+    }, [router]);
+
     const openActivePin = () => {
         if (!activePin) return;
-        if (activePin.kind === 'FOUND') {
-            router.push(`/victim/claim/${activePin.id}` as never);
-        } else {
-            router.push({ pathname: '/founder/complaint-detail', params: { id: activePin.id } } as never);
-        }
+        openPinDetail(activePin);
     };
 
     const mapHeight = isDesktopWeb ? Math.max(500, height - 160) : Math.max(380, Math.min(520, height * 0.54));
@@ -200,29 +214,19 @@ export default function NearbyMapScreen() {
                         </View>
                     </View>
 
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                        <TouchableOpacity
-                            style={[styles.bellBtn, { backgroundColor: colors.surface }]}
-                            onPress={() =>
-                                isLoggedIn
-                                    ? router.push('/notifications' as never)
-                                    : router.push({ pathname: '/auth/login', params: { redirect: '/notifications' } } as never)
-                            }
-                        >
-                            <Bell size={19} color={colors.text} />
-                            {unreadNotifications > 0 && <View style={[styles.bellDot, { backgroundColor: colors.error }]} />}
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                            style={[styles.bellBtn, { backgroundColor: colors.surface }]}
-                            onPress={() => setMenuVisible(true)}
-                            accessibilityLabel="Open menu"
-                        >
-                            <Menu size={19} color={colors.text} />
-                        </TouchableOpacity>
-                    </View>
+                    <TouchableOpacity
+                        style={[styles.bellBtn, { backgroundColor: colors.surface }]}
+                        onPress={() =>
+                            isLoggedIn
+                                ? router.push('/notifications' as never)
+                                : router.push({ pathname: '/auth/login', params: { redirect: '/notifications' } } as never)
+                        }
+                    >
+                        <Bell size={19} color={colors.text} />
+                        {unreadNotifications > 0 && <View style={[styles.bellDot, { backgroundColor: colors.error }]} />}
+                    </TouchableOpacity>
                 </View>
             )}
-            <AppMenuModal visible={menuVisible} onClose={() => setMenuVisible(false)} />
 
             <ScrollView
                 style={{ flex: 1 }}
@@ -289,10 +293,12 @@ export default function NearbyMapScreen() {
                             pins={pins}
                             selectedId={activePin?.id || null}
                             onSelectPin={(pin) => setSelectedPinId(pin.id)}
-                            userCoords={userCoords}
+                            onOpenPin={openPinDetail}
+                            userCoords={resolvedUserCoords}
                             height={mapHeight}
                             radiusLabel={`${pins.length} mapped reports`}
                             onRecenter={() => fetchData(query)}
+                            showSequentialTooltip
                         />
                     </View>
 

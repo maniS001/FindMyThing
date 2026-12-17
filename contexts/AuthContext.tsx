@@ -13,6 +13,8 @@ interface User {
     phone?: string;
     publicId?: string | null;
     showNameToOthers?: boolean;
+    latitude?: number | null;
+    longitude?: number | null;
 }
 
 interface AuthContextType {

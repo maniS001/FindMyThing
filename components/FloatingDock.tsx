@@ -1,60 +1,34 @@
 import { usePathname, useRouter } from 'expo-router';
-import { Compass, Home, Map as MapIcon, MessageCircle, PlusCircle, User } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
+import { Home, Map as MapIcon, Menu, PlusCircle, User } from 'lucide-react-native';
+import { useState } from 'react';
 import { Platform, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { API_URL } from '../constants/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
+import AppMenuModal from './AppMenuModal';
 
-export type DockTab = 'home' | 'map' | 'post' | 'chat' | 'profile';
+export type DockTab = 'home' | 'map' | 'post' | 'account' | 'chat' | 'profile' | 'menu';
 
 interface FloatingDockProps {
     activeTab: DockTab;
-    unreadMessages?: number;
     onPostPress?: () => void;
+    unreadMessages?: number;
 }
 
-export default function FloatingDock({ activeTab, unreadMessages, onPostPress }: FloatingDockProps) {
+export default function FloatingDock({ activeTab, onPostPress }: FloatingDockProps) {
     const router = useRouter();
     const pathname = usePathname();
     const { width } = useWindowDimensions();
     const insets = useSafeAreaInsets();
     const { colors } = useTheme();
     const { token, user } = useAuth();
-    const [fetchedUnread, setFetchedUnread] = useState(0);
+    const [menuVisible, setMenuVisible] = useState(false);
 
     const isDesktopWeb = Platform.OS === 'web' && width >= 960;
-
-    useEffect(() => {
-        if (typeof unreadMessages === 'number') return;
-        if (!token) {
-            setFetchedUnread(0);
-            return;
-        }
-        let cancelled = false;
-        const load = () => {
-            fetch(`${API_URL}/conversations`, { headers: { Authorization: `Bearer ${token}` } })
-                .then((r) => (r.ok ? r.json() : []))
-                .then((list) => {
-                    if (cancelled || !Array.isArray(list)) return;
-                    const count = list.reduce((sum: number, c: any) => sum + (Number(c?.unreadCount) || 0), 0);
-                    setFetchedUnread(count);
-                })
-                .catch(() => {});
-        };
-        load();
-        const interval = setInterval(load, 30000);
-        return () => {
-            cancelled = true;
-            clearInterval(interval);
-        };
-    }, [token, pathname, unreadMessages]);
-
     if (isDesktopWeb) return null;
 
-    const badgeCount = typeof unreadMessages === 'number' ? unreadMessages : fetchedUnread;
     const isLoggedIn = Boolean(token && user);
+    const accountActive = activeTab === 'account' || activeTab === 'profile';
 
     const goProtected = (route: string) => {
         if (!isLoggedIn) {
@@ -64,88 +38,85 @@ export default function FloatingDock({ activeTab, unreadMessages, onPostPress }:
         if (pathname !== route) router.push(route as never);
     };
 
-    const dockWidth = Math.min(372, Math.max(300, width - 24));
+    const dockWidth = Math.min(376, Math.max(304, width - 24));
     const bottomOffset = Math.max(12, insets.bottom + 8);
 
     return (
-        <View pointerEvents="box-none" style={[styles.anchor, { bottom: bottomOffset }]}>
-            <View
-                style={[
-                    styles.dock,
-                    {
-                        width: dockWidth,
-                        backgroundColor: colors.surface,
-                        borderColor: colors.border,
-                    },
-                ]}
-            >
-                <TouchableOpacity
-                    style={styles.tab}
-                    activeOpacity={0.75}
-                    onPress={() => pathname !== '/' && router.push('/' as never)}
+        <>
+            <View pointerEvents="box-none" style={[styles.anchor, { bottom: bottomOffset }]}>
+                <View
+                    style={[
+                        styles.dock,
+                        {
+                            width: dockWidth,
+                            backgroundColor: colors.surface,
+                            borderColor: colors.border,
+                        },
+                    ]}
                 >
-                    <Home size={20} color={activeTab === 'home' ? colors.primary : colors.textSecondary} strokeWidth={activeTab === 'home' ? 2.4 : 2} />
-                    <Text style={[styles.label, { color: activeTab === 'home' ? colors.primary : colors.textSecondary }]} numberOfLines={1}>
-                        Home
-                    </Text>
-                </TouchableOpacity>
+                    <TouchableOpacity
+                        style={styles.tab}
+                        activeOpacity={0.75}
+                        onPress={() => pathname !== '/' && router.push('/' as never)}
+                    >
+                        <Home size={20} color={activeTab === 'home' ? colors.primary : colors.textSecondary} strokeWidth={activeTab === 'home' ? 2.4 : 2} />
+                        <Text style={[styles.label, { color: activeTab === 'home' ? colors.primary : colors.textSecondary }]} numberOfLines={1}>
+                            Home
+                        </Text>
+                    </TouchableOpacity>
 
-                <TouchableOpacity
-                    style={styles.tab}
-                    activeOpacity={0.75}
-                    onPress={() => pathname !== '/map' && router.push('/map' as never)}
-                >
-                    <MapIcon size={20} color={activeTab === 'map' ? colors.primary : colors.textSecondary} strokeWidth={activeTab === 'map' ? 2.4 : 2} />
-                    <Text style={[styles.label, { color: activeTab === 'map' ? colors.primary : colors.textSecondary }]} numberOfLines={1}>
-                        Map
-                    </Text>
-                </TouchableOpacity>
+                    <TouchableOpacity
+                        style={styles.tab}
+                        activeOpacity={0.75}
+                        onPress={() => pathname !== '/map' && router.push('/map' as never)}
+                    >
+                        <MapIcon size={20} color={activeTab === 'map' ? colors.primary : colors.textSecondary} strokeWidth={activeTab === 'map' ? 2.4 : 2} />
+                        <Text style={[styles.label, { color: activeTab === 'map' ? colors.primary : colors.textSecondary }]} numberOfLines={1}>
+                            Map
+                        </Text>
+                    </TouchableOpacity>
 
-                <TouchableOpacity
-                    style={[styles.postPill, { backgroundColor: colors.primary }]}
-                    activeOpacity={0.85}
-                    onPress={() => {
-                        if (onPostPress) {
-                            onPostPress();
-                        } else if (pathname !== '/victim/search') {
-                            router.push('/victim/search' as never);
-                        }
-                    }}
-                >
-                    <PlusCircle size={18} color="#FFFFFF" />
-                    <Text style={styles.postText}>Post</Text>
-                </TouchableOpacity>
+                    <TouchableOpacity
+                        style={[styles.postPill, { backgroundColor: colors.primary }]}
+                        activeOpacity={0.85}
+                        onPress={() => {
+                            if (onPostPress) {
+                                onPostPress();
+                            } else if (pathname !== '/victim/search') {
+                                router.push('/victim/search' as never);
+                            }
+                        }}
+                    >
+                        <PlusCircle size={18} color="#FFFFFF" />
+                        <Text style={styles.postText}>Post</Text>
+                    </TouchableOpacity>
 
-                <TouchableOpacity
-                    style={styles.tab}
-                    activeOpacity={0.75}
-                    onPress={() => goProtected('/chat')}
-                >
-                    <View style={styles.iconWrap}>
-                        <MessageCircle size={20} color={activeTab === 'chat' ? colors.primary : colors.textSecondary} strokeWidth={activeTab === 'chat' ? 2.4 : 2} />
-                        {badgeCount > 0 && (
-                            <View style={[styles.badge, { backgroundColor: colors.primary }]}>
-                                <Text style={styles.badgeText}>{badgeCount > 99 ? '99+' : badgeCount}</Text>
-                            </View>
-                        )}
-                    </View>
-                    <Text style={[styles.label, { color: activeTab === 'chat' ? colors.primary : colors.textSecondary }]} numberOfLines={1}>
-                        Chats
-                    </Text>
-                </TouchableOpacity>
+                    <TouchableOpacity
+                        style={styles.tab}
+                        activeOpacity={0.75}
+                        onPress={() => goProtected('/account')}
+                    >
+                        <User size={20} color={accountActive ? colors.primary : colors.textSecondary} strokeWidth={accountActive ? 2.4 : 2} />
+                        <Text style={[styles.label, { color: accountActive ? colors.primary : colors.textSecondary }]} numberOfLines={1}>
+                            Account
+                        </Text>
+                    </TouchableOpacity>
 
-                <TouchableOpacity
-                    style={styles.tab}
-                    activeOpacity={0.75}
-                    onPress={() => goProtected('/account')}
-                >
-                    <User size={20} color={activeTab === 'profile' ? colors.primary : colors.textSecondary} strokeWidth={activeTab === 'profile' ? 2.4 : 2} />
-                    <Text style={[styles.label, { color: activeTab === 'profile' ? colors.primary : colors.textSecondary }]} numberOfLines={1}>
-                        Profile
-                    </Text>
-                </TouchableOpacity>
+                    <TouchableOpacity
+                        style={styles.tab}
+                        activeOpacity={0.75}
+                        onPress={() => setMenuVisible(true)}
+                    >
+                        <Menu size={20} color={menuVisible || activeTab === 'menu' ? colors.primary : colors.textSecondary} strokeWidth={menuVisible ? 2.4 : 2} />
+                        <Text style={[styles.label, { color: menuVisible || activeTab === 'menu' ? colors.primary : colors.textSecondary }]} numberOfLines={1}>
+                            Menu
+                        </Text>
+                    </TouchableOpacity>
+                </View>
             </View>
-        </View>
+
+            <AppMenuModal visible={menuVisible} onClose={() => setMenuVisible(false)} />
+        </>
     );
 }
 
@@ -179,9 +150,6 @@ const styles = StyleSheet.create({
         gap: 2,
         minWidth: 52,
     },
-    iconWrap: {
-        position: 'relative',
-    },
     label: {
         fontSize: 11,
         fontWeight: '600',
@@ -202,22 +170,6 @@ const styles = StyleSheet.create({
     postText: {
         color: '#FFFFFF',
         fontSize: 13.5,
-        fontWeight: '700',
-    },
-    badge: {
-        position: 'absolute',
-        top: -5,
-        right: -9,
-        minWidth: 18,
-        height: 18,
-        borderRadius: 9,
-        paddingHorizontal: 4,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    badgeText: {
-        color: '#FFFFFF',
-        fontSize: 10,
         fontWeight: '700',
     },
 });

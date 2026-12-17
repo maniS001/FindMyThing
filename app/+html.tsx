@@ -17,6 +17,7 @@ export default function Root({ children }: { children: React.ReactNode }) {
                 <link rel="apple-touch-icon" sizes="180x180" href="/icon.png?v=3" />
                 <link rel="manifest" href="/manifest.json" />
                 <meta name="theme-color" content="#F3F6FA" />
+                <meta name="color-scheme" content="light" />
                 <link rel="preconnect" href="https://fonts.googleapis.com" />
                 <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
                 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700&family=IBM+Plex+Mono:wght@500;600&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -26,7 +27,7 @@ export default function Root({ children }: { children: React.ReactNode }) {
 
                 <ScrollViewStyleReset />
             </head>
-            <body>
+            <body style={{ backgroundColor: '#F3F6FA', color: '#0F172A' }}>
                 {children}
             </body>
         </html>

@@ -3,6 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
 import { Stack, usePathname, useRouter } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform, View } from 'react-native';
 import 'react-native-reanimated';
@@ -426,6 +427,7 @@ function RootLayoutContent() {
   return (
     <NavigationThemeProvider value={navigationTheme}>
       <SafeAreaProvider>
+        <StatusBar style={theme === 'dark' ? 'light' : 'dark'} backgroundColor={colors.background} />
         <View style={{ flex: 1, backgroundColor: rootBackground }}>
           <>
             <Stack

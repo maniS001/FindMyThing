@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ArrowLeft, ShieldCheck } from 'lucide-react-native';
+import { ArrowLeft, Lock, MapPin, PackageCheck, ShieldCheck } from 'lucide-react-native';
 import { useState, useEffect, useCallback } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View, TouchableOpacity, ActivityIndicator, Alert, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -18,9 +18,23 @@ import LocationPicker from '../../components/LocationPicker';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { API_URL } from '../../constants/api';
-import { addComplaint, aiSearchItems } from '../../store';
+import { addComplaint, aiSearchItems, Item, searchReportedItems } from '../../store';
 import { combineDateAndTime } from '../../utils/dateTimeHelpers';
 import { setPrefetchedSearchResults } from '../../utils/searchCache';
+
+const BROWSE_CATEGORIES = [
+    'All',
+    'Electronics',
+    'Clothing & Accessories',
+    'Wallets & Purses',
+    'Keys',
+    'Documents & IDs',
+    'Bags & Luggage',
+    'Jewelry',
+    'Books & Stationery',
+    'Sports Equipment',
+    'Other',
+];
 
 export default function SearchLostItem() {
     const router = useRouter();
@@ -48,6 +62,11 @@ export default function SearchLostItem() {
 
     // Cash prize
     const [cashPrize, setCashPrize] = useState('');
+
+    // Browse all reported found items directly from I Lost page
+    const [browseCategory, setBrowseCategory] = useState('All');
+    const [reportedBrowseItems, setReportedBrowseItems] = useState<Item[]>([]);
+    const [loadingReported, setLoadingReported] = useState(true);
 
     // Notification target
     const [comms, setComms] = useState<any[]>([]);
@@ -90,6 +109,28 @@ export default function SearchLostItem() {
             }).catch(() => {});
         }
     }, [token]);
+
+    useEffect(() => {
+        let active = true;
+        setLoadingReported(true);
+        searchReportedItems(
+            '',
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            browseCategory === 'All' ? undefined : browseCategory
+        )
+            .then((items) => {
+                if (active) setReportedBrowseItems(items);
+            })
+            .catch(() => {})
+            .finally(() => {
+                if (active) setLoadingReported(false);
+            });
+        return () => { active = false; };
+    }, [browseCategory, token]);
 
     const saveSearchDraftForLogin = async (hintMsg: string) => {
         await AsyncStorage.setItem('pendingSearchFormDraft', JSON.stringify({
@@ -671,6 +712,105 @@ export default function SearchLostItem() {
                             {RightDetailsForm}
                         </View>
                     )}
+
+                    {/* All Reported Found Items Section (with all Categories) */}
+                    <View style={[styles.stitchCard, { backgroundColor: colors.surface, borderColor: colors.border, marginTop: 8 }]}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+                            <View style={{ flex: 1 }}>
+                                <Text style={[styles.sectionTitle, { color: colors.text, fontSize: 16 }]}>
+                                    All Reported Found Items ({reportedBrowseItems.length})
+                                </Text>
+                                <Text style={[styles.sectionDesc, { color: colors.textSecondary }]}>
+                                    Browse items reported as found by others across all categories
+                                </Text>
+                            </View>
+                            <PackageCheck size={20} color={colors.primary} />
+                        </View>
+
+                        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingBottom: 12 }}>
+                            {BROWSE_CATEGORIES.map((cat) => {
+                                const active = browseCategory === cat;
+                                return (
+                                    <TouchableOpacity
+                                        key={cat}
+                                        style={{
+                                            paddingHorizontal: 12,
+                                            paddingVertical: 7,
+                                            borderRadius: 9999,
+                                            borderWidth: 1,
+                                            borderColor: active ? colors.primary : colors.border,
+                                            backgroundColor: active ? colors.primary : colors.surfaceLow,
+                                        }}
+                                        onPress={() => setBrowseCategory(cat)}
+                                    >
+                                        <Text style={{ color: active ? '#FFFFFF' : colors.text, fontSize: 12, fontWeight: '600' }}>
+                                            {cat}
+                                        </Text>
+                                    </TouchableOpacity>
+                                );
+                            })}
+                        </ScrollView>
+
+                        {loadingReported ? (
+                            <View style={{ paddingVertical: 24, alignItems: 'center' }}>
+                                <ActivityIndicator size="small" color={colors.primary} />
+                            </View>
+                        ) : reportedBrowseItems.length === 0 ? (
+                            <Text style={{ color: colors.textSecondary, fontSize: 13, paddingVertical: 12 }}>
+                                No reported found items in {browseCategory === 'All' ? 'any category' : browseCategory} yet.
+                            </Text>
+                        ) : (
+                            <View style={{ gap: 10 }}>
+                                {reportedBrowseItems.map((item) => (
+                                    <TouchableOpacity
+                                        key={item.id}
+                                        activeOpacity={0.88}
+                                        onPress={() => router.push(`/victim/claim/${item.id}` as never)}
+                                        style={{
+                                            flexDirection: 'row',
+                                            alignItems: 'center',
+                                            gap: 12,
+                                            padding: 12,
+                                            borderRadius: 14,
+                                            borderWidth: 1,
+                                            borderColor: colors.border,
+                                            backgroundColor: colors.surfaceLow,
+                                        }}
+                                    >
+                                        <View
+                                            style={{
+                                                width: 48,
+                                                height: 48,
+                                                borderRadius: 12,
+                                                backgroundColor: colors.surfaceContainer,
+                                                alignItems: 'center',
+                                                justifyContent: 'center',
+                                            }}
+                                        >
+                                            <Lock size={17} color={colors.textSecondary} />
+                                        </View>
+                                        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                                            <Text style={{ color: colors.text, fontSize: 14.5, fontWeight: '700' }} numberOfLines={1}>
+                                                {item.name}
+                                            </Text>
+                                            <Text style={{ color: colors.primary, fontSize: 11.5, fontWeight: '600' }} numberOfLines={1}>
+                                                {item.category || 'Other'}
+                                            </Text>
+                                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                                                <MapPin size={12} color={colors.textSecondary} />
+                                                <Text style={{ color: colors.textSecondary, fontSize: 12, flex: 1 }} numberOfLines={1}>
+                                                    {item.location}
+                                                </Text>
+                                            </View>
+                                        </View>
+                                        <View style={{ backgroundColor: colors.primary, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 9999 }}>
+                                            <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>Claim</Text>
+                                        </View>
+                                    </TouchableOpacity>
+                                ))}
+                            </View>
+                        )}
+                    </View>
                 </ScrollView>
             </KeyboardAvoidingView>
 

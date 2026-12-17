@@ -3592,14 +3592,69 @@ async function dispatchAreaAlertNotifications(params: {
     );
 }
 
+const textGeocodeCache = new Map<string, { lat: number; lng: number } | null>();
+
+async function geocodeTextLocationCached(rawLocation?: string | null): Promise<{ lat: number; lng: number } | null> {
+    const cleaned = String(rawLocation || '').trim();
+    if (cleaned.length < 2) return null;
+    const key = cleaned.toLowerCase();
+    if (textGeocodeCache.has(key)) return textGeocodeCache.get(key) || null;
+
+    const gKey = getGoogleMapsKey();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 1800);
+    try {
+        if (gKey) {
+            const r = await fetch(
+                `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(cleaned)}&key=${encodeURIComponent(gKey)}`,
+                { signal: controller.signal }
+            ).catch(() => null);
+            if (r && r.ok) {
+                const d: any = await r.json().catch(() => null);
+                const loc = d?.results?.[0]?.geometry?.location;
+                if (typeof loc?.lat === 'number' && typeof loc?.lng === 'number') {
+                    const hit = { lat: loc.lat, lng: loc.lng };
+                    textGeocodeCache.set(key, hit);
+                    return hit;
+                }
+            }
+        }
+        const pRes = await fetch(
+            `https://photon.komoot.io/api/?q=${encodeURIComponent(cleaned)}&limit=1`,
+            { headers: { 'User-Agent': 'FindMyThingApp/1.0' }, signal: controller.signal }
+        ).catch(() => null);
+        if (pRes && pRes.ok) {
+            const pData: any = await pRes.json().catch(() => null);
+            const coords = pData?.features?.[0]?.geometry?.coordinates;
+            if (Array.isArray(coords) && typeof coords[1] === 'number' && typeof coords[0] === 'number') {
+                const hit = { lat: coords[1], lng: coords[0] };
+                textGeocodeCache.set(key, hit);
+                return hit;
+            }
+        }
+    } catch {
+    } finally {
+        clearTimeout(timeout);
+    }
+    textGeocodeCache.set(key, null);
+    return null;
+}
+
 app.post('/api/items', async (req, res) => {
     try {
         const { name, category, location, date, description, contactInfo, imageUri, imageUris, questions, userId, latitude, longitude, notifyRadius, targetCommunityId, targetOrganizationId, skipNotifications } = req.body;
 
         // Handle both imageUri (single) and imageUris (array)
         const images = imageUris || (imageUri ? [imageUri] : []);
-        const parsedLat = typeof latitude === 'number' ? latitude : (latitude ? parseFloat(latitude) : null);
-        const parsedLon = typeof longitude === 'number' ? longitude : (longitude ? parseFloat(longitude) : null);
+        let parsedLat = typeof latitude === 'number' ? latitude : (latitude ? parseFloat(latitude) : null);
+        let parsedLon = typeof longitude === 'number' ? longitude : (longitude ? parseFloat(longitude) : null);
+        if ((parsedLat === null || Number.isNaN(parsedLat) || parsedLon === null || Number.isNaN(parsedLon)) && location) {
+            const resolved = await geocodeTextLocationCached(String(location));
+            if (resolved) {
+                parsedLat = resolved.lat;
+                parsedLon = resolved.lng;
+            }
+        }
         const parsedRadius = notifyRadius ? Number(notifyRadius) : 5;
 
         // Create the item
@@ -3695,6 +3750,15 @@ app.post('/api/complaints', authenticateToken, async (req: any, res) => {
 
         const cleanContact = (contactInfo && String(contactInfo).trim()) || null;
         const canExposePhone = Boolean(exposePhoneNumber) && Boolean(cleanContact);
+        let parsedLat = typeof latitude === 'number' ? latitude : (latitude ? parseFloat(latitude) : null);
+        let parsedLon = typeof longitude === 'number' ? longitude : (longitude ? parseFloat(longitude) : null);
+        if ((parsedLat === null || Number.isNaN(parsedLat) || parsedLon === null || Number.isNaN(parsedLon)) && location) {
+            const resolved = await geocodeTextLocationCached(String(location));
+            if (resolved) {
+                parsedLat = resolved.lat;
+                parsedLon = resolved.lng;
+            }
+        }
 
         const complaint = await prisma.complaint.create({
             data: {
@@ -3708,8 +3772,8 @@ app.post('/api/complaints', authenticateToken, async (req: any, res) => {
                 imageUris: imageUris ? JSON.stringify(imageUris) : '[]',
                 userId: authenticatedId,
                 cashPrize: cashPrize || null,
-                latitude: typeof latitude === 'number' ? latitude : (latitude ? parseFloat(latitude) : null),
-                longitude: typeof longitude === 'number' ? longitude : (longitude ? parseFloat(longitude) : null),
+                latitude: parsedLat,
+                longitude: parsedLon,
                 notifyRadius: notifyRadius || 5,
                 targetCommunityId: targetCommunityId || null,
                 targetOrganizationId: targetOrganizationId || null,
@@ -3768,11 +3832,6 @@ function filterVisibleItems<T extends {
                 (m: any) => (m.role === 'MEMBER' || m.role === 'ADMIN') && m.community?.organizationId === item.targetOrganizationId
             );
             if (!isAdmin && !isCommMember) return false;
-        }
-        if (item.notifyRadius && item.latitude && item.longitude && !item.targetCommunityId && !item.targetOrganizationId) {
-            if (!currentUser || !currentUser.latitude || !currentUser.longitude) return false;
-            const distance = calculateDistance(item.latitude, item.longitude, currentUser.latitude, currentUser.longitude);
-            if (distance > item.notifyRadius) return false;
         }
         return true;
     });
@@ -3983,7 +4042,10 @@ app.get('/api/items', async (req, res) => {
         let items = await prisma.item.findMany({
             where,
             orderBy: { createdAt: 'desc' },
-            include: { questions: true },
+            include: {
+                questions: true,
+                user: { select: { latitude: true, longitude: true } },
+            },
         });
 
         items = filterVisibleItems(items, currentUser);
@@ -3996,21 +4058,37 @@ app.get('/api/items', async (req, res) => {
             typeof rawLng === 'number' &&
             Number.isFinite(rawLng);
 
-        let enrichedItems = items.map((item: any) => {
-            const hasItemCoords =
-                typeof item.latitude === 'number' &&
-                Number.isFinite(item.latitude) &&
-                typeof item.longitude === 'number' &&
-                Number.isFinite(item.longitude);
+        let fallbackGeocodeBudget = 6;
+        let enrichedItems = await Promise.all(items.map(async (item: any) => {
+            const reporterLatitude = typeof item.user?.latitude === 'number' && Number.isFinite(item.user.latitude) ? item.user.latitude : null;
+            const reporterLongitude = typeof item.user?.longitude === 'number' && Number.isFinite(item.user.longitude) ? item.user.longitude : null;
+            let resolvedLat = typeof item.latitude === 'number' && Number.isFinite(item.latitude) ? item.latitude : reporterLatitude;
+            let resolvedLng = typeof item.longitude === 'number' && Number.isFinite(item.longitude) ? item.longitude : reporterLongitude;
+
+            if ((resolvedLat === null || resolvedLng === null) && item.location && fallbackGeocodeBudget > 0) {
+                fallbackGeocodeBudget -= 1;
+                const g = await geocodeTextLocationCached(item.location);
+                if (g) {
+                    resolvedLat = g.lat;
+                    resolvedLng = g.lng;
+                }
+            }
+
+            const hasItemCoords = typeof resolvedLat === 'number' && typeof resolvedLng === 'number';
             const distanceKm = hasValidCoords && hasItemCoords
-                ? Number(calculateDistance(rawLat, rawLng, item.latitude, item.longitude).toFixed(2))
+                ? Number(calculateDistance(rawLat, rawLng, resolvedLat as number, resolvedLng as number).toFixed(2))
                 : null;
+            const { user: _u, ...rest } = item;
             return {
-                ...item,
+                ...rest,
+                latitude: resolvedLat,
+                longitude: resolvedLng,
+                reporterLatitude,
+                reporterLongitude,
                 distanceKm,
                 contactInfo: currentUser ? item.contactInfo : null,
             };
-        });
+        }));
 
         // Apply radius filter if provided and not filtering by community/org
         if (radius !== undefined && !communityId && !orgId && hasValidCoords) {
@@ -4104,6 +4182,9 @@ app.get('/api/complaints', async (req, res) => {
         let complaints = await prisma.complaint.findMany({
             where,
             orderBy: { createdAt: 'desc' },
+            include: {
+                user: { select: { latitude: true, longitude: true } },
+            },
         });
 
         const rawLat = lat !== undefined ? parseFloat(String(lat)) : currentUser?.latitude;
@@ -4114,17 +4195,36 @@ app.get('/api/complaints', async (req, res) => {
             typeof rawLng === 'number' &&
             Number.isFinite(rawLng);
 
-        let enrichedComplaints = complaints.map((complaint: any) => {
-            const hasComplaintCoords =
-                typeof complaint.latitude === 'number' &&
-                Number.isFinite(complaint.latitude) &&
-                typeof complaint.longitude === 'number' &&
-                Number.isFinite(complaint.longitude);
+        let complaintGeocodeBudget = 6;
+        let enrichedComplaints = await Promise.all(complaints.map(async (complaint: any) => {
+            const reporterLatitude = typeof complaint.user?.latitude === 'number' && Number.isFinite(complaint.user.latitude) ? complaint.user.latitude : null;
+            const reporterLongitude = typeof complaint.user?.longitude === 'number' && Number.isFinite(complaint.user.longitude) ? complaint.user.longitude : null;
+            let resolvedLat = typeof complaint.latitude === 'number' && Number.isFinite(complaint.latitude) ? complaint.latitude : reporterLatitude;
+            let resolvedLng = typeof complaint.longitude === 'number' && Number.isFinite(complaint.longitude) ? complaint.longitude : reporterLongitude;
+
+            if ((resolvedLat === null || resolvedLng === null) && complaint.location && complaintGeocodeBudget > 0) {
+                complaintGeocodeBudget -= 1;
+                const g = await geocodeTextLocationCached(complaint.location);
+                if (g) {
+                    resolvedLat = g.lat;
+                    resolvedLng = g.lng;
+                }
+            }
+
+            const hasComplaintCoords = typeof resolvedLat === 'number' && typeof resolvedLng === 'number';
             const distanceKm = hasValidCoords && hasComplaintCoords
-                ? Number(calculateDistance(rawLat, rawLng, complaint.latitude, complaint.longitude).toFixed(2))
+                ? Number(calculateDistance(rawLat, rawLng, resolvedLat as number, resolvedLng as number).toFixed(2))
                 : null;
-            return { ...complaint, distanceKm };
-        });
+            const { user: _u, ...rest } = complaint;
+            return {
+                ...rest,
+                latitude: resolvedLat,
+                longitude: resolvedLng,
+                reporterLatitude,
+                reporterLongitude,
+                distanceKm,
+            };
+        }));
 
         // Apply radius filter if provided and not filtering by community/org
         if (radius !== undefined && !communityId && !orgId && hasValidCoords) {

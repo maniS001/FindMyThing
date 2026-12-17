@@ -2,8 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { View, Text, TouchableOpacity, FlatList, StyleSheet, ActivityIndicator, Platform, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { BellOff, Handshake, Menu, MessageCircle, Search, ShieldAlert, ShieldCheck, Trash2, X } from 'lucide-react-native';
-import AppMenuModal from '../../components/AppMenuModal';
+import { BellOff, Handshake, MessageCircle, Search, ShieldAlert, ShieldCheck, Trash2, X } from 'lucide-react-native';
 import AppTextInput from '../../components/AppTextInput';
 import ConfirmModal from '../../components/ConfirmModal';
 import DesktopNavbar from '../../components/DesktopNavbar';
@@ -45,7 +44,6 @@ export default function ChatInbox() {
     const [searchQuery, setSearchQuery] = useState('');
     const [deleteTarget, setDeleteTarget] = useState<Conversation | null>(null);
     const [deleting, setDeleting] = useState(false);
-    const [menuVisible, setMenuVisible] = useState(false);
     const [profileTarget, setProfileTarget] = useState<{ userId: string; name: string; conversationId: string } | null>(null);
     const navLockRef = useRef(false);
     const longPressGuardRef = useRef(false);
@@ -298,22 +296,12 @@ export default function ChatInbox() {
                         <Text style={[styles.airyTitle, { color: colors.text }]}>Verified Chats</Text>
                         <Text style={[styles.airySub, { color: colors.textSecondary }]}>Private in-app chats • Phone hidden</Text>
                     </View>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                        <View style={[styles.protectedPill, { backgroundColor: colors.secondaryContainer }]}>
-                            <ShieldCheck size={14} color={colors.secondaryText} />
-                            <Text style={[styles.protectedText, { color: colors.secondaryText }]}>Protected</Text>
-                        </View>
-                        <TouchableOpacity
-                            style={[styles.circleMenuBtn, { backgroundColor: colors.surface }]}
-                            onPress={() => setMenuVisible(true)}
-                            accessibilityLabel="Open menu"
-                        >
-                            <Menu size={19} color={colors.text} />
-                        </TouchableOpacity>
+                    <View style={[styles.protectedPill, { backgroundColor: colors.secondaryContainer }]}>
+                        <ShieldCheck size={14} color={colors.secondaryText} />
+                        <Text style={[styles.protectedText, { color: colors.secondaryText }]}>Protected</Text>
                     </View>
                 </View>
             )}
-            <AppMenuModal visible={menuVisible} onClose={() => setMenuVisible(false)} />
 
             <View style={[styles.bodyContainer, isDesktopWeb && styles.desktopBodyContainer]}>
                 {/* Pill Search Box */}
