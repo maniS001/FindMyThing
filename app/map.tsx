@@ -440,11 +440,11 @@ const styles = StyleSheet.create({
         paddingVertical: 2,
     },
     tagPillText: {
-        fontSize: 11,
+        fontSize: 10,
         fontWeight: '700',
     },
     brandSub: {
-        fontSize: 12,
+        fontSize: 11,
         marginTop: 1,
     },
     bellBtn: {
@@ -489,17 +489,17 @@ const styles = StyleSheet.create({
         gap: 8,
         borderRadius: 9999,
         borderWidth: 1,
-        paddingHorizontal: 14,
-        height: 46,
+        paddingHorizontal: 13,
+        height: 42,
         shadowColor: '#0F172A',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.06,
-        shadowRadius: 14,
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.05,
+        shadowRadius: 12,
         elevation: 2,
     },
     searchInput: {
         flex: 1,
-        fontSize: 14,
+        fontSize: 13,
         height: '100%',
     },
     chipsRow: {
@@ -563,19 +563,19 @@ const styles = StyleSheet.create({
         paddingVertical: 3,
     },
     badgeText: {
-        fontSize: 11,
+        fontSize: 10,
         fontWeight: '700',
     },
     distText: {
-        fontSize: 12,
+        fontSize: 11,
     },
     previewTitle: {
-        fontSize: 16,
+        fontSize: 14.5,
         fontWeight: '700',
     },
     previewLoc: {
-        fontSize: 13,
-        lineHeight: 18,
+        fontSize: 12,
+        lineHeight: 17,
     },
     previewFooter: {
         flexDirection: 'row',
@@ -585,13 +585,13 @@ const styles = StyleSheet.create({
     primaryCta: {
         flex: 1,
         borderRadius: 9999,
-        paddingVertical: 12,
+        paddingVertical: 10,
         alignItems: 'center',
         justifyContent: 'center',
     },
     primaryCtaText: {
         color: '#FFFFFF',
-        fontSize: 14,
+        fontSize: 13,
         fontWeight: '700',
     },
     alertIconBtn: {

@@ -454,13 +454,13 @@ const styles = StyleSheet.create({
         fontWeight: '500',
     },
     manualButton: {
-        paddingHorizontal: 12,
+        paddingHorizontal: 13,
         paddingVertical: 6,
-        borderRadius: 8,
+        borderRadius: 9999,
         borderWidth: 1,
     },
     manualButtonText: {
-        fontSize: 13,
+        fontSize: 12,
         fontWeight: '600',
     },
     chatArea: {
@@ -468,14 +468,17 @@ const styles = StyleSheet.create({
     },
     chatContent: {
         padding: 16,
-        gap: 12,
+        gap: 10,
+        maxWidth: 840,
+        width: '100%',
+        alignSelf: 'center',
     },
     securityNotice: {
         flexDirection: 'row',
         padding: 12,
-        borderRadius: 10,
+        borderRadius: 18,
         borderWidth: 1,
-        marginBottom: 8,
+        marginBottom: 6,
     },
     securityTitle: {
         fontSize: 13,
@@ -521,8 +524,8 @@ const styles = StyleSheet.create({
         borderWidth: 1,
     },
     messageText: {
-        fontSize: 14,
-        lineHeight: 21,
+        fontSize: 13,
+        lineHeight: 19,
     },
     timestamp: {
         fontSize: 10,

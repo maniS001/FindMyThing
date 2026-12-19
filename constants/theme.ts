@@ -27,27 +27,31 @@ export const Colors = {
   },
 };
 
+export const AppFonts = {
+  regular: Platform.OS === 'web' ? "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif" : 'PlusJakartaSans_400Regular',
+  medium: Platform.OS === 'web' ? "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif" : 'PlusJakartaSans_500Medium',
+  semibold: Platform.OS === 'web' ? "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif" : 'PlusJakartaSans_600SemiBold',
+  bold: Platform.OS === 'web' ? "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif" : 'PlusJakartaSans_700Bold',
+  mono: Platform.OS === 'web' ? "'IBM Plex Mono', monospace" : 'monospace',
+};
+
 export const Fonts = Platform.select({
   ios: {
-    /** iOS `UIFontDescriptorSystemDesignDefault` */
-    sans: 'system-ui',
-    /** iOS `UIFontDescriptorSystemDesignSerif` */
+    sans: 'PlusJakartaSans_400Regular',
     serif: 'ui-serif',
-    /** iOS `UIFontDescriptorSystemDesignRounded` */
-    rounded: 'ui-rounded',
-    /** iOS `UIFontDescriptorSystemDesignMonospaced` */
+    rounded: 'PlusJakartaSans_600SemiBold',
     mono: 'ui-monospace',
   },
   default: {
-    sans: 'normal',
+    sans: 'PlusJakartaSans_400Regular',
     serif: 'serif',
-    rounded: 'normal',
+    rounded: 'PlusJakartaSans_600SemiBold',
     mono: 'monospace',
   },
   web: {
-    sans: "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+    sans: "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
     serif: "Georgia, 'Times New Roman', serif",
-    rounded: "'SF Pro Rounded', 'Hiragino Maru Gothic ProN', Meiryo, 'MS PGothic', sans-serif",
-    mono: "SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace",
+    rounded: "'Plus Jakarta Sans', sans-serif",
+    mono: "'IBM Plex Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace",
   },
 });

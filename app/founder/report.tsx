@@ -797,7 +797,7 @@ const styles = StyleSheet.create({
         shadowRadius: 6,
     },
     modeToggleText: {
-        fontSize: 13.5,
+        fontSize: 12.5,
         fontWeight: '700',
     },
     desktopSplit: {
@@ -837,12 +837,12 @@ const styles = StyleSheet.create({
         shadowRadius: 6,
     },
     trustTitle: {
-        fontSize: 14.5,
+        fontSize: 13.5,
         fontWeight: '700',
     },
     trustSub: {
-        fontSize: 12.5,
-        lineHeight: 18,
+        fontSize: 11.5,
+        lineHeight: 17,
         marginTop: 2,
     },
     twoColRow: {
@@ -866,12 +866,12 @@ const styles = StyleSheet.create({
         marginVertical: 14,
     },
     sectionTitle: {
-        fontSize: 15,
+        fontSize: 14,
         fontWeight: '700',
         marginBottom: 4,
     },
     sectionDesc: {
-        fontSize: 13,
+        fontSize: 11.5,
         marginBottom: 10,
     },
     questionHeader: {

@@ -871,7 +871,7 @@ const styles = StyleSheet.create({
         gap: 12,
     },
     heading: { fontSize: 24, fontWeight: '700', letterSpacing: -0.3 },
-    subHeader: { fontSize: 14, marginTop: 2, lineHeight: 20 },
+    subHeader: { fontSize: 12.5, marginTop: 2, lineHeight: 18 },
     modeTogglePill: {
         borderRadius: 9999,
         padding: 4,
@@ -881,8 +881,8 @@ const styles = StyleSheet.create({
     modeToggleBtn: {
         flex: 1,
         borderRadius: 9999,
-        paddingVertical: 9,
-        paddingHorizontal: 14,
+        paddingVertical: 8,
+        paddingHorizontal: 12,
         alignItems: 'center',
         shadowColor: '#0F172A',
         shadowOffset: { width: 0, height: 2 },
@@ -890,7 +890,7 @@ const styles = StyleSheet.create({
         shadowRadius: 6,
     },
     modeToggleText: {
-        fontSize: 13.5,
+        fontSize: 12.5,
         fontWeight: '700',
     },
     desktopSplit: {

@@ -412,7 +412,7 @@ const styles = StyleSheet.create({
         borderRadius: 4,
     },
     statusText: {
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: '600',
     },
     controlsCol: {
@@ -455,17 +455,17 @@ const styles = StyleSheet.create({
     },
     tooltipCard: {
         position: 'absolute',
-        bottom: 28,
+        bottom: 24,
         left: 12,
         right: 12,
-        borderRadius: 18,
+        borderRadius: 16,
         borderWidth: 1,
-        padding: 12,
-        gap: 6,
+        padding: 10,
+        gap: 5,
         shadowColor: '#0F172A',
-        shadowOffset: { width: 0, height: 8 },
-        shadowOpacity: 0.16,
-        shadowRadius: 18,
+        shadowOffset: { width: 0, height: 6 },
+        shadowOpacity: 0.14,
+        shadowRadius: 14,
         elevation: 6,
     },
     tooltipTop: {
@@ -475,11 +475,11 @@ const styles = StyleSheet.create({
     },
     tooltipBadge: {
         borderRadius: 9999,
-        paddingHorizontal: 8,
+        paddingHorizontal: 7,
         paddingVertical: 2,
     },
     tooltipBadgeText: {
-        fontSize: 10.5,
+        fontSize: 9.5,
         fontWeight: '700',
     },
     tooltipRow: {
@@ -488,12 +488,12 @@ const styles = StyleSheet.create({
         gap: 10,
     },
     tooltipTitle: {
-        fontSize: 14,
+        fontSize: 12.5,
         fontWeight: '700',
     },
     tooltipDesc: {
-        fontSize: 12,
-        lineHeight: 16,
+        fontSize: 11,
+        lineHeight: 15,
         marginTop: 2,
     },
     viewMoreBtn: {
@@ -501,12 +501,12 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         gap: 4,
         borderRadius: 9999,
-        paddingHorizontal: 12,
-        paddingVertical: 8,
+        paddingHorizontal: 10,
+        paddingVertical: 6,
     },
     viewMoreText: {
         color: '#FFFFFF',
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: '700',
     },
 });

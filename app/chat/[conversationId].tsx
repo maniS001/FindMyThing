@@ -1182,16 +1182,16 @@ const styles = StyleSheet.create({
     msgRow: { flexDirection: 'row', marginBottom: 4 },
     msgRowRight: { justifyContent: 'flex-end' },
     msgRowLeft: { justifyContent: 'flex-start' },
-    bubble: { maxWidth: '78%', borderRadius: 18, paddingHorizontal: 14, paddingVertical: 10 },
-    msgText: { fontSize: 15, lineHeight: 22 },
+    bubble: { maxWidth: '78%', borderRadius: 16, paddingHorizontal: 12, paddingVertical: 8 },
+    msgText: { fontSize: 13.5, lineHeight: 19 },
     metaRow: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'flex-end',
-        marginTop: 4,
+        marginTop: 3,
         gap: 4,
     },
-    msgTime: { fontSize: 11 },
+    msgTime: { fontSize: 10 },
     tickContainer: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -1343,8 +1343,8 @@ const styles = StyleSheet.create({
     lightboxImage: { width: '100%', height: '80%' },
     input: {
         flex: 1, borderRadius: 20, borderWidth: 1,
-        paddingHorizontal: 16, paddingVertical: 10, fontSize: 15,
-        maxHeight: 120, minHeight: 44
+        paddingHorizontal: 14, paddingVertical: 9, fontSize: 13.5,
+        maxHeight: 116, minHeight: 42
     },
     sendBtn: { width: 44, height: 44, borderRadius: 22, justifyContent: 'center', alignItems: 'center' }
 });

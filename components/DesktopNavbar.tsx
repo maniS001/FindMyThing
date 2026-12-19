@@ -289,7 +289,7 @@ const styles = StyleSheet.create({
         maxWidth: 190,
     },
     locationText: {
-        fontSize: 12.5,
+        fontSize: 11.5,
         fontWeight: '600',
     },
     center: {
@@ -308,7 +308,7 @@ const styles = StyleSheet.create({
     },
     searchInput: {
         flex: 1,
-        fontSize: 14,
+        fontSize: 13,
         height: '100%',
     },
     inlineFilterBtn: {
@@ -325,11 +325,11 @@ const styles = StyleSheet.create({
     },
     navLink: {
         borderRadius: 9999,
-        paddingHorizontal: 13,
-        paddingVertical: 7,
+        paddingHorizontal: 12,
+        paddingVertical: 6,
     },
     navLinkText: {
-        fontSize: 14,
+        fontSize: 13,
         fontWeight: '600',
     },
     chatLabelRow: {
@@ -376,16 +376,16 @@ const styles = StyleSheet.create({
     },
     postBtnText: {
         color: '#FFFFFF',
-        fontSize: 13.5,
+        fontSize: 12.5,
         fontWeight: '700',
     },
     accountPill: {
         borderRadius: 9999,
-        paddingHorizontal: 14,
-        paddingVertical: 8,
+        paddingHorizontal: 13,
+        paddingVertical: 7,
     },
     accountText: {
-        fontSize: 13.5,
+        fontSize: 12.5,
         fontWeight: '600',
     },
 });

@@ -148,10 +148,10 @@ const styles = StyleSheet.create({
         paddingHorizontal: 8,
         paddingVertical: 3,
         gap: 2,
-        minWidth: 52,
+        minWidth: 50,
     },
     label: {
-        fontSize: 11,
+        fontSize: 10,
         fontWeight: '600',
     },
     postPill: {
@@ -159,8 +159,8 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         gap: 5,
         borderRadius: 9999,
-        paddingHorizontal: 15,
-        paddingVertical: 9,
+        paddingHorizontal: 13,
+        paddingVertical: 7,
         shadowColor: '#2563EB',
         shadowOffset: { width: 0, height: 4 },
         shadowOpacity: 0.25,
@@ -169,7 +169,7 @@ const styles = StyleSheet.create({
     },
     postText: {
         color: '#FFFFFF',
-        fontSize: 13.5,
+        fontSize: 12.5,
         fontWeight: '700',
     },
 });

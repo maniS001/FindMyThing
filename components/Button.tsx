@@ -59,11 +59,11 @@ export default function Button({ title, onPress, variant = 'primary', loading = 
 
 const styles = StyleSheet.create({
     button: {
-        height: 52,
+        height: 46,
         borderRadius: 9999,
         justifyContent: 'center',
         alignItems: 'center',
-        paddingHorizontal: 24,
+        paddingHorizontal: 22,
         width: '100%',
         shadowColor: '#0F172A',
         shadowOffset: { width: 0, height: 4 },
@@ -77,7 +77,7 @@ const styles = StyleSheet.create({
         elevation: 0,
     },
     text: {
-        fontSize: 15,
+        fontSize: 14,
         fontWeight: '600',
     },
 });

@@ -729,7 +729,7 @@ export default function CallScreen() {
     };
 
     return (
-        <SafeAreaView style={[styles.container, { backgroundColor: '#0F172A' }]}>
+        <SafeAreaView style={[styles.container, { backgroundColor: '#0B1120' }]}>
             <View style={styles.headerBar}>
                 <TouchableOpacity
                     style={styles.minimizeBtn}
@@ -742,9 +742,12 @@ export default function CallScreen() {
                     }}
                     activeOpacity={0.7}
                 >
-                    <ChevronDown size={28} color="#FFF" />
+                    <ChevronDown size={24} color="#FFF" />
                 </TouchableOpacity>
-                <Text style={styles.headerTitle}>In-App Call</Text>
+                <View style={styles.safeCallBadge}>
+                    <View style={styles.safeDot} />
+                    <Text style={styles.headerTitle}>Protected Audio Call</Text>
+                </View>
                 {otherUserId ? (
                     <TouchableOpacity
                         style={styles.minimizeBtn}
@@ -935,29 +938,58 @@ const styles = StyleSheet.create({
         width: 40,
         height: 40,
         borderRadius: 20,
-        backgroundColor: 'rgba(255, 255, 255, 0.15)',
+        backgroundColor: 'rgba(255, 255, 255, 0.12)',
+        borderWidth: 1,
+        borderColor: 'rgba(255, 255, 255, 0.16)',
         justifyContent: 'center',
         alignItems: 'center',
     },
+    safeCallBadge: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 7,
+        backgroundColor: 'rgba(255, 255, 255, 0.10)',
+        borderWidth: 1,
+        borderColor: 'rgba(255, 255, 255, 0.14)',
+        paddingHorizontal: 14,
+        paddingVertical: 6,
+        borderRadius: 9999,
+    },
+    safeDot: {
+        width: 7,
+        height: 7,
+        borderRadius: 4,
+        backgroundColor: '#34D399',
+    },
     headerTitle: {
-        color: 'rgba(255, 255, 255, 0.7)',
-        fontSize: 14,
+        color: 'rgba(255, 255, 255, 0.9)',
+        fontSize: 12,
         fontWeight: '600',
     },
-    top: { alignItems: 'center', gap: 14, marginTop: 32 },
+    top: { alignItems: 'center', gap: 10, marginTop: 28 },
     avatar: {
-        width: 108, height: 108, borderRadius: 54,
+        width: 104, height: 104, borderRadius: 52,
         backgroundColor: '#2563EB', justifyContent: 'center', alignItems: 'center',
-        shadowColor: '#2563EB', shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.6, shadowRadius: 20,
+        borderWidth: 4, borderColor: 'rgba(96, 165, 250, 0.35)',
+        shadowColor: '#2563EB', shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.55, shadowRadius: 22,
         elevation: 8,
     },
-    avatarText: { color: '#FFF', fontWeight: 'bold', fontSize: 48 },
+    avatarText: { color: '#FFF', fontWeight: 'bold', fontSize: 42 },
     name: { color: '#FFF', fontSize: 26, fontWeight: '700' },
-    status: { color: 'rgba(255,255,255,0.7)', fontSize: 18, marginTop: 4 },
-    profileTapHint: { color: 'rgba(255,255,255,0.5)', fontSize: 12, marginTop: -6 },
-    hint: { color: 'rgba(255,255,255,0.4)', fontSize: 14 },
-    controls: { alignItems: 'center', gap: 28, paddingHorizontal: 24, marginBottom: 40 },
-    midRow: { flexDirection: 'row', gap: 22 },
+    status: { color: 'rgba(255,255,255,0.75)', fontSize: 15, marginTop: 2 },
+    profileTapHint: { color: 'rgba(255,255,255,0.52)', fontSize: 11, marginTop: -2 },
+    hint: { color: 'rgba(255,255,255,0.48)', fontSize: 12.5 },
+    controls: { alignItems: 'center', gap: 22, paddingHorizontal: 20, marginBottom: 32 },
+    midRow: {
+        flexDirection: 'row',
+        gap: 16,
+        backgroundColor: 'rgba(255,255,255,0.08)',
+        borderRadius: 24,
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.12)',
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+    },
     ctrlBtn: { width: 72, height: 72, borderRadius: 36, justifyContent: 'center', alignItems: 'center', gap: 2, paddingHorizontal: 5 },
     ctrlLabel: { color: '#FFF', fontSize: 9.5, fontWeight: '600', textAlign: 'center', maxWidth: 60 },
     ringerRow: { flexDirection: 'row', gap: 60 },

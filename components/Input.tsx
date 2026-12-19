@@ -59,22 +59,22 @@ const styles = StyleSheet.create({
         width: '100%',
     },
     label: {
-        fontSize: 14,
-        fontWeight: '500',
-        marginBottom: 8,
+        fontSize: 12.5,
+        fontWeight: '600',
+        marginBottom: 6,
     },
     input: {
-        height: 52,
+        height: 46,
         borderWidth: 1,
         borderRadius: 12,
-        paddingHorizontal: 16,
-        fontSize: 16,
+        paddingHorizontal: 14,
+        fontSize: 14,
     },
     inputError: {
         borderWidth: 2,
     },
     errorText: {
-        fontSize: 12,
+        fontSize: 11,
         marginTop: 4,
     },
 });

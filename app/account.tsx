@@ -918,15 +918,15 @@ const styles = StyleSheet.create({
         fontWeight: 'bold',
     },
     userEmail: {
-        fontSize: 13.5,
+        fontSize: 12,
     },
     pillTag: {
         borderRadius: 9999,
-        paddingHorizontal: 9,
+        paddingHorizontal: 8,
         paddingVertical: 3,
     },
     pillTagText: {
-        fontSize: 11.5,
+        fontSize: 10.5,
         fontWeight: '700',
     },
     statsContainer: {
@@ -935,13 +935,13 @@ const styles = StyleSheet.create({
     },
     networkGrid: {
         flexDirection: 'row',
-        flexWrap: 'wrap',
         gap: 12,
     },
     networkCard: {
-        width: '48.2%',
-        padding: 16,
-        borderRadius: 20,
+        flex: 1,
+        minWidth: 0,
+        padding: 14,
+        borderRadius: 18,
         borderWidth: 1,
         alignItems: 'center',
         justifyContent: 'center',
@@ -952,13 +952,13 @@ const styles = StyleSheet.create({
         elevation: 2,
     },
     networkTitle: {
-        fontSize: 15,
+        fontSize: 13.5,
         fontWeight: 'bold',
-        marginTop: 8,
+        marginTop: 7,
     },
     networkSubtitle: {
-        fontSize: 12,
-        marginTop: 3,
+        fontSize: 11,
+        marginTop: 2,
         textAlign: 'center',
     },
     handoffRowCard: {
@@ -1000,11 +1000,11 @@ const styles = StyleSheet.create({
         elevation: 2,
     },
     statValue: {
-        fontSize: 24,
+        fontSize: 22,
         fontWeight: 'bold',
     },
     statLabel: {
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: '600',
     },
     sectionTitle: {
@@ -1013,37 +1013,43 @@ const styles = StyleSheet.create({
         marginTop: 6,
     },
     subSectionTitle: {
-        fontSize: 16,
+        fontSize: 14,
         fontWeight: '600',
         marginBottom: 4,
         marginTop: 8,
     },
     emptyState: {
-        padding: 32,
-        borderRadius: 12,
+        padding: 28,
+        borderRadius: 20,
         borderWidth: 1,
         alignItems: 'center',
     },
     emptyText: {
         textAlign: 'center',
+        fontSize: 13,
     },
     historyList: {
-        gap: 12,
+        gap: 10,
     },
     historyItem: {
         flexDirection: 'row',
         alignItems: 'center',
-        padding: 16,
-        borderRadius: 12,
+        padding: 14,
+        borderRadius: 18,
         borderWidth: 1,
         gap: 12,
         justifyContent: 'space-between',
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.05,
+        shadowRadius: 14,
+        elevation: 2,
     },
     historyIcon: {
-        width: 40,
-        height: 40,
-        borderRadius: 20,
-        backgroundColor: 'rgba(0,0,0,0.05)',
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+        backgroundColor: 'rgba(37,99,235,0.08)',
         justifyContent: 'center',
         alignItems: 'center',
     },
@@ -1053,15 +1059,16 @@ const styles = StyleSheet.create({
     titleRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 8,
+        gap: 6,
         flexWrap: 'wrap',
     },
     historyTitle: {
-        fontSize: 16,
-        fontWeight: '600',
+        fontSize: 14,
+        fontWeight: '700',
     },
     historyDate: {
-        fontSize: 12,
+        fontSize: 11,
+        marginTop: 2,
     },
     badge: {
         paddingHorizontal: 8,

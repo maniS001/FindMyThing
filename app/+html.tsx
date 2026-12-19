@@ -20,7 +20,16 @@ export default function Root({ children }: { children: React.ReactNode }) {
                 <meta name="color-scheme" content="light" />
                 <link rel="preconnect" href="https://fonts.googleapis.com" />
                 <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-                <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700&family=IBM+Plex+Mono:wght@500;600&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+                <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+                <style dangerouslySetInnerHTML={{
+                    __html: `
+                        html, body, #root, input, textarea, button, select {
+                            font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                            -webkit-font-smoothing: antialiased;
+                            -moz-osx-font-smoothing: grayscale;
+                        }
+                    `
+                }} />
 
                 {/* Required for Google Sign-In on Web */}
                 <script src="https://accounts.google.com/gsi/client" async defer></script>

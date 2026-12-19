@@ -164,20 +164,20 @@ const styles = StyleSheet.create({
     row: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 12,
-        paddingHorizontal: 16,
-        paddingVertical: 12,
+        gap: 11,
+        paddingHorizontal: 15,
+        paddingVertical: 10,
         borderBottomWidth: 1,
     },
     iconCircle: {
-        width: 32,
-        height: 32,
-        borderRadius: 16,
+        width: 30,
+        height: 30,
+        borderRadius: 15,
         alignItems: 'center',
         justifyContent: 'center',
     },
     label: {
-        fontSize: 14.5,
+        fontSize: 13.5,
         fontWeight: '600',
     },
 });

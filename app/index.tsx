@@ -1149,7 +1149,7 @@ export default function LandingScreen() {
 
             {FilterDrawer}
 
-            {locationHint && filterType === 'RADIUS' && (
+                {locationHint && filterType === 'RADIUS' && (
                 <View style={[styles.locationBanner, { backgroundColor: colors.bountyContainer, borderColor: colors.bounty + '40' }]}>
                     <Navigation size={15} color={colors.bounty} />
                     <Text style={[styles.locationBannerText, { color: colors.text }]}>{locationHint}</Text>
@@ -1162,66 +1162,6 @@ export default function LandingScreen() {
                 </View>
             )}
 
-            {/* 3 Modern Quick Bento Tiles */}
-            <View style={styles.bentoRow}>
-                <TouchableOpacity
-                    activeOpacity={0.88}
-                    onPress={() => setActiveFilter(activeFilter === 'LOST' ? 'ALL' : 'LOST')}
-                    style={[
-                        styles.bentoTile,
-                        {
-                            backgroundColor: colors.surface,
-                            borderColor: activeFilter === 'LOST' ? colors.primary : colors.border,
-                            borderWidth: activeFilter === 'LOST' ? 2 : 1,
-                        },
-                    ]}
-                >
-                    <View style={[styles.bentoIconCircle, { backgroundColor: colors.errorContainer }]}>
-                        <AlertCircle size={18} color={colors.errorText} />
-                    </View>
-                    <Text style={[styles.bentoTitle, { color: colors.text }]}>Lost</Text>
-                    <Text style={[styles.bentoSub, { color: colors.secondary }]}>{complaints.length} active</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                    activeOpacity={0.88}
-                    onPress={() => setActiveFilter(activeFilter === 'FOUND' ? 'ALL' : 'FOUND')}
-                    style={[
-                        styles.bentoTile,
-                        {
-                            backgroundColor: colors.surface,
-                            borderColor: activeFilter === 'FOUND' ? colors.primary : colors.border,
-                            borderWidth: activeFilter === 'FOUND' ? 2 : 1,
-                        },
-                    ]}
-                >
-                    <View style={[styles.bentoIconCircle, { backgroundColor: colors.secondaryContainer }]}>
-                        <PackageCheck size={18} color={colors.secondaryText} />
-                    </View>
-                    <Text style={[styles.bentoTitle, { color: colors.text }]}>Found</Text>
-                    <Text style={[styles.bentoSub, { color: colors.secondary }]}>{reportedItems.length} items</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                    activeOpacity={0.88}
-                    onPress={() => setActiveFilter(activeFilter === 'BOUNTY' ? 'ALL' : 'BOUNTY')}
-                    style={[
-                        styles.bentoTile,
-                        {
-                            backgroundColor: colors.surface,
-                            borderColor: activeFilter === 'BOUNTY' ? colors.primary : colors.border,
-                            borderWidth: activeFilter === 'BOUNTY' ? 2 : 1,
-                        },
-                    ]}
-                >
-                    <View style={[styles.bentoIconCircle, { backgroundColor: colors.bountyContainer }]}>
-                        <Award size={18} color={colors.bountyText} />
-                    </View>
-                    <Text style={[styles.bentoTitle, { color: colors.text }]}>Rewards</Text>
-                    <Text style={[styles.bentoSub, styles.monoText, { color: colors.bounty }]}>{bountyCount} active</Text>
-                </TouchableOpacity>
-            </View>
-
             {/* Quick Found-Something Banner */}
             <TouchableOpacity
                 activeOpacity={0.9}
@@ -1229,7 +1169,7 @@ export default function LandingScreen() {
                 style={[styles.foundBanner, { backgroundColor: colors.surfaceVariant }]}
             >
                 <View style={[styles.foundBannerIcon, { backgroundColor: colors.surface }]}>
-                    <HandHeart size={19} color={colors.primary} />
+                    <HandHeart size={17} color={colors.primary} />
                 </View>
                 <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={[styles.foundBannerTitle, { color: colors.text }]} numberOfLines={1}>
@@ -1241,7 +1181,7 @@ export default function LandingScreen() {
                 </View>
                 <View style={[styles.foundBannerCta, { backgroundColor: colors.primary }]}>
                     <Text style={styles.foundBannerCtaText}>List Found</Text>
-                    <ArrowRight size={14} color="#FFFFFF" />
+                    <ArrowRight size={13} color="#FFFFFF" />
                 </View>
             </TouchableOpacity>
 
@@ -1513,7 +1453,7 @@ const styles = StyleSheet.create({
         paddingVertical: 2,
     },
     regionTagText: {
-        fontSize: 11,
+        fontSize: 10,
         fontWeight: '600',
     },
     airyLocRow: {
@@ -1523,7 +1463,7 @@ const styles = StyleSheet.create({
         marginTop: 2,
     },
     airyLocText: {
-        fontSize: 12.5,
+        fontSize: 11.5,
         fontWeight: '500',
     },
     airyBellBtn: {
@@ -1582,13 +1522,13 @@ const styles = StyleSheet.create({
         gap: 4,
     },
     rapidoDragHintText: {
-        fontSize: 11.5,
+        fontSize: 10.5,
         fontWeight: '600',
     },
     rapidoSheetInner: {
         paddingHorizontal: 16,
-        paddingTop: 4,
-        gap: 14,
+        paddingTop: 2,
+        gap: 10,
         marginBottom: 4,
     },
     mobileListContent: {
@@ -1659,18 +1599,18 @@ const styles = StyleSheet.create({
         gap: 8,
         borderRadius: 9999,
         borderWidth: 1,
-        paddingLeft: 14,
-        paddingRight: 8,
-        height: 48,
+        paddingLeft: 13,
+        paddingRight: 7,
+        height: 42,
         shadowColor: '#0F172A',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.06,
-        shadowRadius: 20,
-        elevation: 3,
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.05,
+        shadowRadius: 16,
+        elevation: 2,
     },
     mobileSearchInput: {
         flex: 1,
-        fontSize: 14,
+        fontSize: 13,
         height: '100%',
     },
     filterPillIcon: {
@@ -1721,37 +1661,37 @@ const styles = StyleSheet.create({
         fontWeight: '600',
     },
     foundBanner: {
-        borderRadius: 20,
-        padding: 12,
+        borderRadius: 16,
+        padding: 10,
         flexDirection: 'row',
         alignItems: 'center',
         gap: 10,
     },
     foundBannerIcon: {
-        width: 38,
-        height: 38,
-        borderRadius: 19,
+        width: 34,
+        height: 34,
+        borderRadius: 17,
         alignItems: 'center',
         justifyContent: 'center',
     },
     foundBannerTitle: {
-        fontSize: 14,
+        fontSize: 12.5,
         fontWeight: '700',
     },
     foundBannerSub: {
-        fontSize: 12.5,
+        fontSize: 11,
     },
     foundBannerCta: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 4,
         borderRadius: 9999,
-        paddingHorizontal: 12,
-        paddingVertical: 8,
+        paddingHorizontal: 10,
+        paddingVertical: 6,
     },
     foundBannerCtaText: {
         color: '#FFFFFF',
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: '700',
     },
     sectionHeaderRow: {
@@ -1772,8 +1712,8 @@ const styles = StyleSheet.create({
     },
     smallPill: {
         borderRadius: 9999,
-        paddingHorizontal: 11,
-        paddingVertical: 6,
+        paddingHorizontal: 10,
+        paddingVertical: 5,
         shadowColor: '#0F172A',
         shadowOffset: { width: 0, height: 2 },
         shadowOpacity: 0.05,
@@ -1781,30 +1721,30 @@ const styles = StyleSheet.create({
         elevation: 1,
     },
     smallPillText: {
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: '600',
     },
     mobileCard: {
-        borderRadius: 20,
-        padding: 14,
+        borderRadius: 16,
+        padding: 12,
         marginHorizontal: 16,
         borderWidth: 1,
-        gap: 12,
+        gap: 9,
         shadowColor: '#0F172A',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.06,
-        shadowRadius: 20,
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.05,
+        shadowRadius: 16,
         elevation: 2,
     },
     mobileCardTop: {
         flexDirection: 'row',
-        gap: 12,
+        gap: 10,
         alignItems: 'flex-start',
     },
     thumbBox: {
-        width: 88,
-        height: 88,
-        borderRadius: 16,
+        width: 72,
+        height: 72,
+        borderRadius: 12,
     },
     hiddenPhotoBox: {
         alignItems: 'center',
@@ -1812,13 +1752,13 @@ const styles = StyleSheet.create({
         gap: 3,
     },
     hiddenPhotoText: {
-        fontSize: 11,
+        fontSize: 10,
         fontWeight: '600',
     },
     mobileCardBody: {
         flex: 1,
         minWidth: 0,
-        gap: 4,
+        gap: 3,
     },
     cardMetaTop: {
         flexDirection: 'row',
@@ -1832,11 +1772,11 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         gap: 4,
         borderRadius: 9999,
-        paddingHorizontal: 8,
-        paddingVertical: 3,
+        paddingHorizontal: 7,
+        paddingVertical: 2.5,
     },
     badgeText: {
-        fontSize: 11.5,
+        fontSize: 10.5,
         fontWeight: '600',
     },
     monoText: {
@@ -1844,10 +1784,10 @@ const styles = StyleSheet.create({
         fontWeight: '600',
     },
     timeText: {
-        fontSize: 12,
+        fontSize: 11,
     },
     cardTitle: {
-        fontSize: 16,
+        fontSize: 14,
         fontWeight: '700',
     },
     locationRow: {
@@ -1856,7 +1796,7 @@ const styles = StyleSheet.create({
         gap: 4,
     },
     locationMeta: {
-        fontSize: 13,
+        fontSize: 12,
         flex: 1,
     },
     mobileCardFooter: {
@@ -1873,16 +1813,16 @@ const styles = StyleSheet.create({
         minWidth: 0,
     },
     footerTrustText: {
-        fontSize: 12.5,
+        fontSize: 11,
         fontWeight: '500',
     },
     cardActionPill: {
         borderRadius: 9999,
-        paddingHorizontal: 14,
-        paddingVertical: 7,
+        paddingHorizontal: 11,
+        paddingVertical: 5,
     },
     cardActionText: {
-        fontSize: 12.5,
+        fontSize: 11.5,
         fontWeight: '700',
     },
     desktopScrollContent: {

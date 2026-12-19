@@ -713,18 +713,18 @@ const styles = StyleSheet.create({
         flex: 1,
     },
     settingLabel: {
-        fontSize: 15,
+        fontSize: 13.5,
         fontWeight: '600',
     },
     settingDescription: {
-        fontSize: 13,
+        fontSize: 11.5,
         marginTop: 2,
     },
     menuItem: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        paddingVertical: 12,
+        paddingVertical: 11,
     },
     menuLeft: {
         flexDirection: 'row',
@@ -733,11 +733,11 @@ const styles = StyleSheet.create({
         flex: 1,
     },
     menuLabel: {
-        fontSize: 15,
+        fontSize: 13.5,
         fontWeight: '600',
     },
     menuSubtext: {
-        fontSize: 12,
+        fontSize: 11,
         marginTop: 2,
     },
     divider: {

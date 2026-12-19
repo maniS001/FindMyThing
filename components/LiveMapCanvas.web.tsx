@@ -70,7 +70,7 @@ function loadLeaflet(): Promise<boolean> {
                     padding: 2px 6px;
                     border-radius: 8px;
                     color: #ffffff;
-                    font-family: "Public Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+                    font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
                     font-size: 9.5px;
                     font-weight: 700;
                     border: 1.5px solid #ffffff;
@@ -435,15 +435,15 @@ export default function LiveMapCanvas({
     );
 
     const container = document.createElement("div");
-    container.style.fontFamily = '"Public Sans", -apple-system, sans-serif';
+    container.style.fontFamily = '"Plus Jakarta Sans", -apple-system, sans-serif';
     container.innerHTML = `
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">
-                <span style="background:${tagBg};color:${tagColor};padding:2px 8px;border-radius:9999px;font-size:10.5px;font-weight:700;">${tagText}</span>
-                <button type="button" data-action="close" style="border:none;background:transparent;color:#64748B;font-size:14px;cursor:pointer;padding:0 2px;">×</button>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:3px;">
+                <span style="background:${tagBg};color:${tagColor};padding:2px 7px;border-radius:9999px;font-size:9.5px;font-weight:700;">${tagText}</span>
+                <button type="button" data-action="close" style="border:none;background:transparent;color:#64748B;font-size:13px;cursor:pointer;padding:0 2px;">×</button>
             </div>
-            <div style="font-size:13px;font-weight:700;color:#0F172A;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(activeTooltipPin.title)}</div>
-            <div style="font-size:11.5px;color:#475569;margin-top:2px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${desc}</div>
-            <button type="button" data-action="more" style="margin-top:7px;width:100%;border:none;border-radius:9999px;background:#2563EB;color:#FFFFFF;font-size:11.5px;font-weight:700;padding:6px 10px;cursor:pointer;">View More →</button>
+            <div style="font-size:12px;font-weight:700;color:#0F172A;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(activeTooltipPin.title)}</div>
+            <div style="font-size:10.5px;color:#475569;margin-top:2px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${desc}</div>
+            <button type="button" data-action="more" style="margin-top:6px;width:100%;border:none;border-radius:9999px;background:#2563EB;color:#FFFFFF;font-size:10.5px;font-weight:700;padding:5px 8px;cursor:pointer;">View More →</button>
         `;
 
     L?.DomEvent?.disableClickPropagation?.(container);
