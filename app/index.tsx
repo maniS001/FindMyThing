@@ -1162,28 +1162,65 @@ export default function LandingScreen() {
                 </View>
             )}
 
-            {/* Quick Found-Something Banner */}
-            <TouchableOpacity
-                activeOpacity={0.9}
-                onPress={() => navigateOnce('/founder/report')}
-                style={[styles.foundBanner, { backgroundColor: colors.surfaceVariant }]}
-            >
-                <View style={[styles.foundBannerIcon, { backgroundColor: colors.surface }]}>
-                    <HandHeart size={17} color={colors.primary} />
-                </View>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={[styles.foundBannerTitle, { color: colors.text }]} numberOfLines={1}>
-                        Found something nearby?
-                    </Text>
-                    <Text style={[styles.foundBannerSub, { color: colors.textSecondary }]} numberOfLines={1}>
-                        List it free with an ownership check
-                    </Text>
-                </View>
-                <View style={[styles.foundBannerCta, { backgroundColor: colors.primary }]}>
-                    <Text style={styles.foundBannerCtaText}>List Found</Text>
-                    <ArrowRight size={13} color="#FFFFFF" />
-                </View>
-            </TouchableOpacity>
+            {/* 3 Quick Category Tiles: Lost, Found, Rewards */}
+            <View style={styles.bentoRow}>
+                <TouchableOpacity
+                    activeOpacity={0.88}
+                    onPress={() => setActiveFilter(activeFilter === 'LOST' ? 'ALL' : 'LOST')}
+                    style={[
+                        styles.bentoTile,
+                        {
+                            backgroundColor: colors.surface,
+                            borderColor: activeFilter === 'LOST' ? colors.primary : colors.border,
+                            borderWidth: activeFilter === 'LOST' ? 2 : 1,
+                        },
+                    ]}
+                >
+                    <View style={[styles.bentoIconCircle, { backgroundColor: colors.errorContainer }]}>
+                        <AlertCircle size={16} color={colors.errorText} />
+                    </View>
+                    <Text style={[styles.bentoTitle, { color: colors.text }]}>Lost</Text>
+                    <Text style={[styles.bentoSub, { color: colors.secondary }]}>{complaints.length} active</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                    activeOpacity={0.88}
+                    onPress={() => setActiveFilter(activeFilter === 'FOUND' ? 'ALL' : 'FOUND')}
+                    style={[
+                        styles.bentoTile,
+                        {
+                            backgroundColor: colors.surface,
+                            borderColor: activeFilter === 'FOUND' ? colors.primary : colors.border,
+                            borderWidth: activeFilter === 'FOUND' ? 2 : 1,
+                        },
+                    ]}
+                >
+                    <View style={[styles.bentoIconCircle, { backgroundColor: colors.secondaryContainer }]}>
+                        <PackageCheck size={16} color={colors.secondaryText} />
+                    </View>
+                    <Text style={[styles.bentoTitle, { color: colors.text }]}>Found</Text>
+                    <Text style={[styles.bentoSub, { color: colors.secondary }]}>{reportedItems.length} items</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                    activeOpacity={0.88}
+                    onPress={() => setActiveFilter(activeFilter === 'BOUNTY' ? 'ALL' : 'BOUNTY')}
+                    style={[
+                        styles.bentoTile,
+                        {
+                            backgroundColor: colors.surface,
+                            borderColor: activeFilter === 'BOUNTY' ? colors.primary : colors.border,
+                            borderWidth: activeFilter === 'BOUNTY' ? 2 : 1,
+                        },
+                    ]}
+                >
+                    <View style={[styles.bentoIconCircle, { backgroundColor: colors.bountyContainer }]}>
+                        <Award size={16} color={colors.bountyText} />
+                    </View>
+                    <Text style={[styles.bentoTitle, { color: colors.text }]}>Rewards</Text>
+                    <Text style={[styles.bentoSub, styles.monoText, { color: colors.bounty }]}>{bountyCount} active</Text>
+                </TouchableOpacity>
+            </View>
 
             {/* Section Header + Complete Filter Tabs */}
             <View style={styles.sectionHeaderWrap}>
@@ -1280,12 +1317,7 @@ export default function LandingScreen() {
                         <Compass size={21} color="#FFFFFF" />
                     </View>
                     <View style={{ minWidth: 0 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                            <Text style={[styles.airyTitle, { color: colors.text }]}>FindMyThing</Text>
-                            <View style={[styles.regionTag, { backgroundColor: colors.surfaceVariant }]}>
-                                <Text style={[styles.regionTagText, { color: colors.primary }]}>Safe Network</Text>
-                            </View>
-                        </View>
+                        <Text style={[styles.airyTitle, { color: colors.text }]}>FindMyThing</Text>
                         <TouchableOpacity onPress={() => setShowFilters((v) => !v)} style={styles.airyLocRow}>
                             <MapPin size={13} color={colors.primary} />
                             <Text style={[styles.airyLocText, { color: colors.textSecondary }]} numberOfLines={1}>
@@ -1635,29 +1667,29 @@ const styles = StyleSheet.create({
     },
     bentoTile: {
         flex: 1,
-        borderRadius: 20,
-        padding: 12,
-        gap: 4,
+        borderRadius: 16,
+        padding: 10,
+        gap: 3,
         shadowColor: '#0F172A',
-        shadowOffset: { width: 0, height: 4 },
+        shadowOffset: { width: 0, height: 3 },
         shadowOpacity: 0.05,
-        shadowRadius: 16,
+        shadowRadius: 14,
         elevation: 2,
     },
     bentoIconCircle: {
-        width: 34,
-        height: 34,
-        borderRadius: 17,
+        width: 30,
+        height: 30,
+        borderRadius: 15,
         alignItems: 'center',
         justifyContent: 'center',
-        marginBottom: 2,
+        marginBottom: 1,
     },
     bentoTitle: {
-        fontSize: 14,
+        fontSize: 12.5,
         fontWeight: '700',
     },
     bentoSub: {
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: '600',
     },
     foundBanner: {
