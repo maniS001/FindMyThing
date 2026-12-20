@@ -31,6 +31,7 @@ interface LiveMapCanvasProps {
     borderRadius?: number;
     bottomInset?: number;
     radiusLabel?: string;
+    circleRadiusMeters?: number;
     onRecenter?: () => void;
     onMapPress?: () => void;
     showSequentialTooltip?: boolean;
@@ -52,6 +53,7 @@ export default function LiveMapCanvas({
     borderRadius = 24,
     bottomInset = 0,
     radiusLabel = 'Live Nearby Map',
+    circleRadiusMeters = 1000,
     onRecenter,
     onMapPress,
     showSequentialTooltip = true,
@@ -246,7 +248,7 @@ export default function LiveMapCanvas({
                 {userCoords && (
                     <Circle
                         center={userCoords}
-                        radius={1000}
+                        radius={circleRadiusMeters}
                         strokeColor="rgba(37, 99, 235, 0.45)"
                         fillColor="rgba(37, 99, 235, 0.06)"
                         strokeWidth={1.5}

@@ -4,7 +4,6 @@ import {
     AlertCircle,
     ArrowRight,
     Award,
-    Bell,
     ChevronDown,
     ChevronUp,
     Compass,
@@ -1365,21 +1364,6 @@ export default function LandingScreen() {
                         </TouchableOpacity>
                     </View>
                 </View>
-
-                <TouchableOpacity
-                    style={[styles.airyBellBtn, { backgroundColor: colors.surface }]}
-                    onPress={() => {
-                        if (!isLoggedIn) {
-                            navigateOnce({ pathname: '/auth/login', params: { redirect: '/notifications', hint: 'Sign in to view your notifications' } });
-                            return;
-                        }
-                        setUnreadNotifications(0);
-                        navigateOnce('/notifications');
-                    }}
-                >
-                    <Bell size={19} color={colors.text} />
-                    {unreadNotifications > 0 && <View style={[styles.airyBellDot, { backgroundColor: colors.error }]} />}
-                </TouchableOpacity>
             </View>
 
             <View
@@ -1401,7 +1385,16 @@ export default function LandingScreen() {
                     height={stageHeight}
                     borderRadius={0}
                     bottomInset={mapVisibleBottomInset}
-                    radiusLabel={`Nearby • ${mapPins.length} pins`}
+                    radiusLabel={
+                        filterType === 'RADIUS' && filterRadius !== 'All'
+                            ? `${filterRadius} km • ${mapPins.length} pins`
+                            : `All Locations • 1 km view • ${mapPins.length} pins`
+                    }
+                    circleRadiusMeters={
+                        filterType === 'RADIUS' && filterRadius !== 'All'
+                            ? Number(filterRadius) * 1000
+                            : 1000
+                    }
                     onRecenter={() => fetchFeed({ promptLocation: true })}
                     onMapPress={() => {
                         if (sheetModeRef.current !== 'FULL_MAP') {
@@ -1619,27 +1612,6 @@ const styles = StyleSheet.create({
     filterPopupTitle: {
         fontSize: 14,
         fontWeight: '700',
-    },
-    airyBellBtn: {
-        width: 40,
-        height: 40,
-        borderRadius: 20,
-        alignItems: 'center',
-        justifyContent: 'center',
-        shadowColor: '#0F172A',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.06,
-        shadowRadius: 10,
-        elevation: 2,
-        position: 'relative',
-    },
-    airyBellDot: {
-        position: 'absolute',
-        top: 9,
-        right: 10,
-        width: 8,
-        height: 8,
-        borderRadius: 4,
     },
     mobileStage: {
         flex: 1,

@@ -30,6 +30,7 @@ interface LiveMapCanvasProps {
   borderRadius?: number;
   bottomInset?: number;
   radiusLabel?: string;
+  circleRadiusMeters?: number;
   onRecenter?: () => void;
   onMapPress?: () => void;
   showSequentialTooltip?: boolean;
@@ -245,6 +246,7 @@ export default function LiveMapCanvas({
   borderRadius = 24,
   bottomInset = 0,
   radiusLabel = "Live Nearby Map",
+  circleRadiusMeters = 1000,
   onRecenter,
   onMapPress,
   showSequentialTooltip = true,
@@ -452,7 +454,7 @@ export default function LiveMapCanvas({
     if (userCoords) {
       boundsPoints.push([userCoords.latitude, userCoords.longitude]);
       L.circle([userCoords.latitude, userCoords.longitude], {
-        radius: 1000,
+        radius: circleRadiusMeters,
         color: "#2563EB",
         weight: 1.5,
         opacity: 0.45,
@@ -460,9 +462,10 @@ export default function LiveMapCanvas({
         fillOpacity: 0.06,
         interactive: false,
       }).addTo(layer);
+      const radiusHint = circleRadiusMeters >= 1000 ? `${circleRadiusMeters / 1000} km` : `${circleRadiusMeters} m`;
       const userIcon = L.divIcon({
         className: "fmt-marker-icon",
-        html: `<div class="fmt-user-dot" title="Your Location (1 km radius)"></div>`,
+        html: `<div class="fmt-user-dot" title="Your Location (${radiusHint} ring)"></div>`,
         iconSize: [14, 14],
         iconAnchor: [7, 7],
       });
@@ -576,7 +579,7 @@ export default function LiveMapCanvas({
         hasFramedUserRef.current = true;
       }
     }
-  }, [pins, userCoords?.latitude, userCoords?.longitude, bottomInset, leafletReady, activeTooltipPin?.id]);
+  }, [pins, userCoords?.latitude, userCoords?.longitude, bottomInset, leafletReady, activeTooltipPin?.id, circleRadiusMeters]);
 
   // Sync active marker popup one-by-one (close old, open current, auto-pan fully visible!)
   useEffect(() => {
