@@ -1,5 +1,5 @@
 import { usePathname, useRouter } from 'expo-router';
-import { Home, Map as MapIcon, Menu, PlusCircle, User } from 'lucide-react-native';
+import { Bell, Home, Menu, PlusCircle, User } from 'lucide-react-native';
 import { useState } from 'react';
 import { Platform, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -7,15 +7,16 @@ import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import AppMenuModal from './AppMenuModal';
 
-export type DockTab = 'home' | 'map' | 'post' | 'account' | 'chat' | 'profile' | 'menu';
+export type DockTab = 'home' | 'map' | 'notifications' | 'post' | 'account' | 'chat' | 'profile' | 'menu';
 
 interface FloatingDockProps {
     activeTab: DockTab;
     onPostPress?: () => void;
     unreadMessages?: number;
+    unreadNotifications?: number;
 }
 
-export default function FloatingDock({ activeTab, onPostPress }: FloatingDockProps) {
+export default function FloatingDock({ activeTab, onPostPress, unreadNotifications = 0 }: FloatingDockProps) {
     const router = useRouter();
     const pathname = usePathname();
     const { width } = useWindowDimensions();
@@ -68,11 +69,20 @@ export default function FloatingDock({ activeTab, onPostPress }: FloatingDockPro
                     <TouchableOpacity
                         style={styles.tab}
                         activeOpacity={0.75}
-                        onPress={() => pathname !== '/map' && router.push('/map' as never)}
+                        onPress={() => goProtected('/notifications')}
                     >
-                        <MapIcon size={20} color={activeTab === 'map' ? colors.primary : colors.textSecondary} strokeWidth={activeTab === 'map' ? 2.4 : 2} />
-                        <Text style={[styles.label, { color: activeTab === 'map' ? colors.primary : colors.textSecondary }]} numberOfLines={1}>
-                            Map
+                        <View style={styles.iconWrap}>
+                            <Bell
+                                size={20}
+                                color={activeTab === 'notifications' ? colors.primary : colors.textSecondary}
+                                strokeWidth={activeTab === 'notifications' ? 2.4 : 2}
+                            />
+                            {unreadNotifications > 0 && (
+                                <View style={[styles.badgeDot, { backgroundColor: colors.error, borderColor: colors.surface }]} />
+                            )}
+                        </View>
+                        <Text style={[styles.label, { color: activeTab === 'notifications' ? colors.primary : colors.textSecondary }]} numberOfLines={1}>
+                            Alerts
                         </Text>
                     </TouchableOpacity>
 
@@ -149,6 +159,18 @@ const styles = StyleSheet.create({
         paddingVertical: 3,
         gap: 2,
         minWidth: 50,
+    },
+    iconWrap: {
+        position: 'relative',
+    },
+    badgeDot: {
+        position: 'absolute',
+        top: -1,
+        right: -2,
+        width: 8,
+        height: 8,
+        borderRadius: 4,
+        borderWidth: 1.5,
     },
     label: {
         fontSize: 10,

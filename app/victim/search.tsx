@@ -33,6 +33,7 @@ const BROWSE_CATEGORIES = [
     'Jewelry',
     'Books & Stationery',
     'Sports Equipment',
+    'Pet',
     'Other',
 ];
 

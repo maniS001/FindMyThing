@@ -27,8 +27,10 @@ import {
     FlatList,
     Image,
     Linking,
+    Modal,
     PanResponder,
     Platform,
+    Pressable,
     RefreshControl,
     ScrollView,
     StyleSheet,
@@ -85,6 +87,7 @@ const CATEGORIES = [
     'Jewelry',
     'Books & Stationery',
     'Sports Equipment',
+    'Pet',
     'Other',
 ];
 
@@ -122,6 +125,8 @@ export default function LandingScreen() {
 
     const [searchQuery, setSearchQuery] = useState('');
     const [showFilters, setShowFilters] = useState(false);
+    const [headerFilterVisible, setHeaderFilterVisible] = useState(false);
+    const [headerBottomY, setHeaderBottomY] = useState(() => insets.top + 62);
     const [filterType, setFilterType] = useState<FilterScope>('RADIUS');
     const [filterRadius, setFilterRadius] = useState('All');
     const [selectedCategory, setSelectedCategory] = useState('All');
@@ -517,7 +522,8 @@ export default function LandingScreen() {
         }
     }, []);
 
-    const hasCustomFilter = filterType !== 'RADIUS' || filterRadius !== 'All' || selectedCategory !== 'All';
+    const hasCustomFilter =
+        filterType !== 'RADIUS' || filterRadius !== 'All' || selectedCategory !== 'All' || activeFilter !== 'ALL';
 
     const activeFilterSummary = () => {
         const scopeLabel =
@@ -528,7 +534,14 @@ export default function LandingScreen() {
                     : filterRadius === 'All'
                         ? 'All Locations'
                         : `Within ${filterRadius} km`;
-        return selectedCategory !== 'All' ? `${scopeLabel} · ${selectedCategory}` : scopeLabel;
+        const parts = [scopeLabel];
+        if (activeFilter !== 'ALL') {
+            parts.push(activeFilter === 'LOST' ? 'Lost' : activeFilter === 'FOUND' ? 'Found' : 'Rewards');
+        }
+        if (selectedCategory !== 'All') {
+            parts.push(selectedCategory);
+        }
+        return parts.join(' · ');
     };
 
     const openListing = (item: UnifiedListing) => {
@@ -701,9 +714,50 @@ export default function LandingScreen() {
         </TouchableOpacity>
     );
 
-    const FilterDrawer = showFilters ? (
+    const renderFilterControls = (closeFn: () => void, showHeaderRow = false) => (
         <View style={[styles.filterPanel, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-            <Text style={[styles.filterLabel, { color: colors.text }]}>Category</Text>
+            {showHeaderRow && (
+                <View style={styles.filterPopupHeader}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <SlidersHorizontal size={15} color={colors.primary} />
+                        <Text style={[styles.filterPopupTitle, { color: colors.text }]}>Location & Filters</Text>
+                    </View>
+                    <TouchableOpacity onPress={closeFn} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                        <X size={18} color={colors.textSecondary} />
+                    </TouchableOpacity>
+                </View>
+            )}
+
+            <Text style={[styles.filterLabel, { color: colors.text }]}>Listing Type</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipScroll}>
+                {([
+                    { id: 'ALL', label: `All (${complaints.length + reportedItems.length})` },
+                    { id: 'LOST', label: `Lost (${complaints.length})` },
+                    { id: 'FOUND', label: `Found (${reportedItems.length})` },
+                    { id: 'BOUNTY', label: `Rewards (${bountyCount})` },
+                ] as { id: HomeFilter; label: string }[]).map((tab) => {
+                    const active = activeFilter === tab.id;
+                    return (
+                        <TouchableOpacity
+                            key={tab.id}
+                            style={[
+                                styles.chip,
+                                {
+                                    borderColor: active ? colors.primary : colors.border,
+                                    backgroundColor: active ? colors.primary : colors.surfaceLow,
+                                },
+                            ]}
+                            onPress={() => setActiveFilter(tab.id)}
+                        >
+                            <Text style={{ color: active ? '#FFFFFF' : colors.text, fontSize: 12, fontWeight: '600' }}>
+                                {tab.label}
+                            </Text>
+                        </TouchableOpacity>
+                    );
+                })}
+            </ScrollView>
+
+            <Text style={[styles.filterLabel, { color: colors.text, marginTop: 12 }]}>Category</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipScroll}>
                 {CATEGORIES.map((cat) => {
                     const active = selectedCategory === cat;
@@ -825,12 +879,13 @@ export default function LandingScreen() {
                     <TouchableOpacity
                         style={[styles.resetBtn, { borderColor: colors.border }]}
                         onPress={() => {
+                            setActiveFilter('ALL');
                             setFilterType('RADIUS');
                             setFilterRadius('All');
                             setSelectedCategory('All');
                             setSelectedCommunity(null);
                             setSelectedOrg(null);
-                            setShowFilters(false);
+                            closeFn();
                             fetchFeed({ type: 'RADIUS', radius: 'All', category: 'All', community: null, org: null });
                         }}
                     >
@@ -840,7 +895,7 @@ export default function LandingScreen() {
                 <TouchableOpacity
                     style={[styles.applyBtn, { backgroundColor: colors.primary, flex: 1 }]}
                     onPress={() => {
-                        setShowFilters(false);
+                        closeFn();
                         fetchFeed({ promptLocation: filterType === 'RADIUS' && filterRadius !== 'All' });
                     }}
                 >
@@ -848,7 +903,9 @@ export default function LandingScreen() {
                 </TouchableOpacity>
             </View>
         </View>
-    ) : null;
+    );
+
+    const FilterDrawer = showFilters ? renderFilterControls(() => setShowFilters(false), false) : null;
 
     if (isDesktopWeb) {
         return (
@@ -1120,8 +1177,8 @@ export default function LandingScreen() {
             ? dockClearance + 60
             : Math.max(0, stageHeight - splitTop);
 
-    const MobileSheetHeader = (
-        <View style={styles.rapidoSheetInner}>
+    const MobilePinnedSearch = (
+        <View style={styles.rapidoPinnedSearchWrap}>
             {/* Borderless Pill Search Input + Filter */}
             <View style={[styles.mobileSearchPill, { backgroundColor: colors.surface, borderColor: hasCustomFilter ? colors.primary : colors.border }]}>
                 <Search size={19} color={colors.primary} />
@@ -1139,7 +1196,10 @@ export default function LandingScreen() {
                     </TouchableOpacity>
                 )}
                 <TouchableOpacity
-                    onPress={() => setShowFilters((v) => !v)}
+                    onPress={() => {
+                        setHeaderFilterVisible(false);
+                        setShowFilters((v) => !v);
+                    }}
                     style={[styles.filterPillIcon, { backgroundColor: showFilters || hasCustomFilter ? colors.surfaceVariant : colors.surfaceLow }]}
                 >
                     <SlidersHorizontal size={17} color={showFilters || hasCustomFilter ? colors.primary : colors.textSecondary} />
@@ -1149,7 +1209,7 @@ export default function LandingScreen() {
 
             {FilterDrawer}
 
-                {locationHint && filterType === 'RADIUS' && (
+            {locationHint && filterType === 'RADIUS' && (
                 <View style={[styles.locationBanner, { backgroundColor: colors.bountyContainer, borderColor: colors.bounty + '40' }]}>
                     <Navigation size={15} color={colors.bounty} />
                     <Text style={[styles.locationBannerText, { color: colors.text }]}>{locationHint}</Text>
@@ -1161,7 +1221,11 @@ export default function LandingScreen() {
                     </TouchableOpacity>
                 </View>
             )}
+        </View>
+    );
 
+    const MobileSheetHeader = (
+        <View style={styles.rapidoSheetInner}>
             {/* 3 Quick Category Tiles: Lost, Found, Rewards */}
             <View style={styles.bentoRow}>
                 <TouchableOpacity
@@ -1222,7 +1286,7 @@ export default function LandingScreen() {
                 </TouchableOpacity>
             </View>
 
-            {/* Section Header + Complete Filter Tabs */}
+            {/* Section Header (duplicate status/category chips moved strictly into Filters) */}
             <View style={styles.sectionHeaderWrap}>
                 <View style={styles.sectionHeaderRow}>
                     <Text style={[styles.sectionHeaderTitle, { color: colors.text }]} numberOfLines={1}>
@@ -1236,53 +1300,6 @@ export default function LandingScreen() {
                         <Text style={[styles.smallPillText, { color: colors.primary }]}>Full Map</Text>
                     </TouchableOpacity>
                 </View>
-
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterPillsRow}>
-                    {([
-                        { id: 'ALL', label: `All (${complaints.length + reportedItems.length})` },
-                        { id: 'LOST', label: `Lost (${complaints.length})` },
-                        { id: 'FOUND', label: `Found (${reportedItems.length})` },
-                        { id: 'BOUNTY', label: `Rewards (${bountyCount})` },
-                    ] as { id: HomeFilter; label: string }[]).map((tab) => {
-                        const active = activeFilter === tab.id;
-                        return (
-                            <TouchableOpacity
-                                key={tab.id}
-                                style={[styles.smallPill, { backgroundColor: active ? colors.primary : colors.surface, borderWidth: 1, borderColor: active ? colors.primary : colors.border }]}
-                                onPress={() => setActiveFilter(tab.id)}
-                            >
-                                <Text style={[styles.smallPillText, { color: active ? '#FFFFFF' : colors.text }]}>{tab.label}</Text>
-                            </TouchableOpacity>
-                        );
-                    })}
-                </ScrollView>
-
-                {/* Always-visible All Categories Strip */}
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.categoryStripScroll}>
-                    {CATEGORIES.map((cat) => {
-                        const active = selectedCategory === cat;
-                        return (
-                            <TouchableOpacity
-                                key={cat}
-                                style={[
-                                    styles.chip,
-                                    {
-                                        borderColor: active ? colors.primary : colors.border,
-                                        backgroundColor: active ? colors.primary : colors.surface,
-                                    },
-                                ]}
-                                onPress={() => {
-                                    setSelectedCategory(cat);
-                                    fetchFeed({ silent: true, category: cat });
-                                }}
-                            >
-                                <Text style={{ color: active ? '#FFFFFF' : colors.textSecondary, fontSize: 12, fontWeight: '600' }}>
-                                    {cat}
-                                </Text>
-                            </TouchableOpacity>
-                        );
-                    })}
-                </ScrollView>
             </View>
 
             {selectedPinId && selectedPin && (
@@ -1311,18 +1328,40 @@ export default function LandingScreen() {
     return (
         <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top']}>
             {/* Clean Airy Top Bar (Stitch Mobile) */}
-            <View style={[styles.airyHeader, { backgroundColor: colors.background }]}>
+            <View
+                style={[styles.airyHeader, { backgroundColor: colors.background }]}
+                onLayout={(e) => {
+                    const bottomY = insets.top + e.nativeEvent.layout.height;
+                    if (Math.abs(bottomY - headerBottomY) > 2) {
+                        setHeaderBottomY(bottomY);
+                    }
+                }}
+            >
                 <View style={styles.airyBrandRow}>
                     <View style={[styles.airyBrandCircle, { backgroundColor: colors.primary }]}>
                         <Compass size={21} color="#FFFFFF" />
                     </View>
-                    <View style={{ minWidth: 0 }}>
+                    <View style={{ minWidth: 0, flexShrink: 1 }}>
                         <Text style={[styles.airyTitle, { color: colors.text }]}>FindMyThing</Text>
-                        <TouchableOpacity onPress={() => setShowFilters((v) => !v)} style={styles.airyLocRow}>
-                            <MapPin size={13} color={colors.primary} />
-                            <Text style={[styles.airyLocText, { color: colors.textSecondary }]} numberOfLines={1}>
+                        <TouchableOpacity
+                            onPress={() => {
+                                setShowFilters(false);
+                                setHeaderFilterVisible((v) => !v);
+                            }}
+                            style={styles.airyLocRow}
+                            activeOpacity={0.75}
+                        >
+                            <MapPin size={12.5} color={colors.primary} />
+                            <Text style={[styles.airyLocText, { color: headerFilterVisible || hasCustomFilter ? colors.primary : colors.textSecondary }]} numberOfLines={1}>
                                 {activeFilterSummary()}
                             </Text>
+                            <View style={styles.airyFilterIconWrap}>
+                                <SlidersHorizontal
+                                    size={12}
+                                    color={headerFilterVisible || hasCustomFilter ? colors.primary : colors.textSecondary}
+                                />
+                                {hasCustomFilter && <View style={[styles.airyFilterDot, { backgroundColor: colors.primary }]} />}
+                            </View>
                         </TouchableOpacity>
                     </View>
                 </View>
@@ -1364,6 +1403,11 @@ export default function LandingScreen() {
                     bottomInset={mapVisibleBottomInset}
                     radiusLabel={`Nearby • ${mapPins.length} pins`}
                     onRecenter={() => fetchFeed({ promptLocation: true })}
+                    onMapPress={() => {
+                        if (sheetModeRef.current !== 'FULL_MAP') {
+                            snapSheetTo('FULL_MAP');
+                        }
+                    }}
                     showSequentialTooltip
                 />
 
@@ -1403,6 +1447,9 @@ export default function LandingScreen() {
                         </View>
                     </View>
 
+                    {/* Pinned Search Bar (stays fixed at top while list scrolls) */}
+                    {MobilePinnedSearch}
+
                     <FlatList
                         data={loading ? [] : unifiedFeed}
                         keyExtractor={(item) => item.key}
@@ -1412,6 +1459,18 @@ export default function LandingScreen() {
                         keyboardShouldPersistTaps="handled"
                         showsVerticalScrollIndicator={false}
                         scrollEnabled={sheetMode !== 'FULL_MAP'}
+                        scrollEventThrottle={16}
+                        onScrollBeginDrag={() => {
+                            if (sheetModeRef.current === 'SPLIT') {
+                                snapSheetTo('EXPANDED');
+                            }
+                        }}
+                        onScroll={(e) => {
+                            const y = e.nativeEvent.contentOffset.y;
+                            if (y > 14 && sheetModeRef.current === 'SPLIT') {
+                                snapSheetTo('EXPANDED');
+                            }
+                        }}
                         refreshControl={
                             <RefreshControl
                                 refreshing={refreshing}
@@ -1440,7 +1499,30 @@ export default function LandingScreen() {
                 </Animated.View>
             </View>
 
-            <FloatingDock activeTab="home" onPostPress={() => navigateOnce('/victim/search')} />
+            <FloatingDock
+                activeTab="home"
+                onPostPress={() => navigateOnce('/victim/search')}
+                unreadNotifications={unreadNotifications}
+            />
+
+            {/* Separate Header Filter Popup anchored directly below the FindMyThing header */}
+            <Modal
+                visible={headerFilterVisible}
+                transparent
+                animationType="fade"
+                onRequestClose={() => setHeaderFilterVisible(false)}
+            >
+                <Pressable
+                    style={[styles.headerFilterBackdrop, { paddingTop: Math.max(58, headerBottomY + 2) }]}
+                    onPress={() => setHeaderFilterVisible(false)}
+                >
+                    <Pressable style={styles.headerFilterCardWrap} onPress={() => {}}>
+                        <ScrollView bounces={false} showsVerticalScrollIndicator={false} style={{ maxHeight: height * 0.68 }}>
+                            {renderFilterControls(() => setHeaderFilterVisible(false), true)}
+                        </ScrollView>
+                    </Pressable>
+                </Pressable>
+            </Modal>
         </SafeAreaView>
     );
 }
@@ -1493,10 +1575,50 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         gap: 4,
         marginTop: 2,
+        alignSelf: 'flex-start',
+        maxWidth: '100%',
     },
     airyLocText: {
         fontSize: 11.5,
         fontWeight: '500',
+        flexShrink: 1,
+    },
+    airyFilterIconWrap: {
+        position: 'relative',
+        marginLeft: 2,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    airyFilterDot: {
+        position: 'absolute',
+        top: -2,
+        right: -3,
+        width: 6,
+        height: 6,
+        borderRadius: 3,
+    },
+    headerFilterBackdrop: {
+        flex: 1,
+        backgroundColor: 'rgba(15, 23, 42, 0.24)',
+        paddingHorizontal: 14,
+    },
+    headerFilterCardWrap: {
+        borderRadius: 20,
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 10 },
+        shadowOpacity: 0.16,
+        shadowRadius: 24,
+        elevation: 12,
+    },
+    filterPopupHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginBottom: 10,
+    },
+    filterPopupTitle: {
+        fontSize: 14,
+        fontWeight: '700',
     },
     airyBellBtn: {
         width: 40,
@@ -1557,9 +1679,15 @@ const styles = StyleSheet.create({
         fontSize: 10.5,
         fontWeight: '600',
     },
-    rapidoSheetInner: {
+    rapidoPinnedSearchWrap: {
         paddingHorizontal: 16,
         paddingTop: 2,
+        paddingBottom: 8,
+        gap: 8,
+    },
+    rapidoSheetInner: {
+        paddingHorizontal: 16,
+        paddingTop: 4,
         gap: 10,
         marginBottom: 4,
     },

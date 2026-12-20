@@ -2,7 +2,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import {
     View, Text, StyleSheet, FlatList, TouchableOpacity,
-    ActivityIndicator, Alert, RefreshControl, Animated, Platform
+    ActivityIndicator, RefreshControl, Animated
 } from 'react-native';
 import { ArrowLeft, Crown, UserMinus, LogOut, Users, Globe, Lock, Shield, MessageCircle, Phone, UserPlus, Trash2 } from 'lucide-react-native';
 import { useTheme } from '../../../contexts/ThemeContext';
@@ -90,26 +90,24 @@ export default function CommunityDetailScreen() {
                     method: 'DELETE',
                     headers: { Authorization: `Bearer ${token}` }
                 });
-                const data = await res.json();
+                const rawText = await res.text();
+                let data: any = {};
+                try {
+                    data = rawText ? JSON.parse(rawText) : {};
+                } catch {}
                 if (!res.ok) throw new Error(data.error || 'Failed to delete community');
                 showAlert('Deleted', 'Community deleted successfully.');
                 if (router.canGoBack()) {
                     router.back();
                 } else {
-                    router.replace('/');
+                    router.replace('/account/communities');
                 }
             } catch (e: any) {
-                showAlert('Error', e.message);
+                showAlert('Error', e?.message || 'Failed to delete community');
             }
         };
 
-        if (Platform.OS === 'web') {
-            if (typeof window !== 'undefined' && window.confirm(`Delete "${community?.name}"? All members will be removed and this cannot be undone.`)) {
-                doDelete();
-            }
-            return;
-        }
-        Alert.alert(
+        showAlert(
             'Delete Community',
             `Delete "${community?.name}"? All members will be removed and this cannot be undone.`,
             [
@@ -126,34 +124,44 @@ export default function CommunityDetailScreen() {
             ? 'Are you sure you want to leave this community? If you are the admin, the next member will become admin.'
             : `Remove ${memberName} from this community?`;
 
-        Alert.alert(title, message, [
+        const performAction = async () => {
+            setActionLoadingId(memberId);
+            try {
+                const res = await fetch(`${API_URL}/communities/${id}/members/${memberId}`, {
+                    method: 'DELETE',
+                    headers: { Authorization: `Bearer ${token}` }
+                });
+                const rawText = await res.text();
+                let data: any = {};
+                try {
+                    data = rawText ? JSON.parse(rawText) : {};
+                } catch {}
+                if (!res.ok) throw new Error(data.error || `Failed (${res.status})`);
+                if (isSelf) {
+                    showAlert('Done', data.message || 'You have left the community.');
+                    if (router.canGoBack()) {
+                        router.back();
+                    } else {
+                        router.replace('/account/communities');
+                    }
+                } else {
+                    showAlert('Done', `${memberName} has been removed.`);
+                    fetchCommunity();
+                }
+            } catch (e: any) {
+                showAlert('Error', e?.message || 'Failed to update membership');
+            } finally {
+                setActionLoadingId(null);
+            }
+        };
+
+        showAlert(title, message, [
             { text: 'Cancel', style: 'cancel' },
             {
                 text: isSelf ? 'Leave' : 'Remove',
                 style: 'destructive',
-                onPress: async () => {
-                    setActionLoadingId(memberId);
-                    try {
-                        const res = await fetch(`${API_URL}/communities/${id}/members/${memberId}`, {
-                            method: 'DELETE',
-                            headers: { Authorization: `Bearer ${token}` }
-                        });
-                        const data = await res.json();
-                        if (!res.ok) throw new Error(data.error || 'Failed');
-                        if (isSelf) {
-                            showAlert('Done', 'You have left the community.');
-                            router.back();
-                        } else {
-                            showAlert('Done', `${memberName} has been removed.`);
-                            fetchCommunity();
-                        }
-                    } catch (e: any) {
-                        showAlert('Error', e.message);
-                    } finally {
-                        setActionLoadingId(null);
-                    }
-                }
-            }
+                onPress: performAction,
+            },
         ]);
     };
 

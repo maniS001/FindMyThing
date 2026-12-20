@@ -1,7 +1,7 @@
 import { ArrowRight, Crosshair, Minus, Plus, X } from 'lucide-react-native';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import MapView, { Marker, PROVIDER_GOOGLE, Region, UrlTile } from 'react-native-maps';
+import MapView, { Circle, Marker, PROVIDER_GOOGLE, Region, UrlTile } from 'react-native-maps';
 import { CARTO_VOYAGER_TILE_URL } from '../constants/api';
 import { useTheme } from '../contexts/ThemeContext';
 
@@ -32,6 +32,7 @@ interface LiveMapCanvasProps {
     bottomInset?: number;
     radiusLabel?: string;
     onRecenter?: () => void;
+    onMapPress?: () => void;
     showSequentialTooltip?: boolean;
 }
 
@@ -52,6 +53,7 @@ export default function LiveMapCanvas({
     bottomInset = 0,
     radiusLabel = 'Live Nearby Map',
     onRecenter,
+    onMapPress,
     showSequentialTooltip = true,
 }: LiveMapCanvasProps) {
     const { colors } = useTheme();
@@ -62,81 +64,131 @@ export default function LiveMapCanvas({
     const [cycleIndex, setCycleIndex] = useState(0);
     const [manualPinId, setManualPinId] = useState<string | null>(null);
     const [tooltipDismissed, setTooltipDismissed] = useState(false);
+    const [cycleStarted, setCycleStarted] = useState(false);
+    const [userInteracted, setUserInteracted] = useState(false);
+    const programmaticMoveUntilRef = useRef(0);
+    const userInteractedRef = useRef(false);
+    userInteractedRef.current = userInteracted;
 
     const initialCenter = userCoords || (pins[0] ? { latitude: pins[0].latitude, longitude: pins[0].longitude } : { latitude: 13.0827, longitude: 80.2707 });
 
     const [region, setRegion] = useState<Region>({
         latitude: initialCenter.latitude,
         longitude: initialCenter.longitude,
-        latitudeDelta: 0.05,
-        longitudeDelta: 0.05,
+        latitudeDelta: 0.02,
+        longitudeDelta: 0.02,
     });
+
+    // Prefer cycling pins within ~1 km of user when any exist; otherwise cycle all pins
+    const cyclePins = useMemo(() => {
+        if (!userCoords) return pins;
+        const within1Km = pins.filter(
+            (p) => distApproxMeters(userCoords.latitude, userCoords.longitude, p.latitude, p.longitude) <= 1200
+        );
+        return within1Km.length > 0 ? within1Km : pins;
+    }, [pins, userCoords?.latitude, userCoords?.longitude]);
 
     useEffect(() => {
         if (selectedId) {
             setManualPinId(selectedId);
             setTooltipDismissed(false);
+            setCycleStarted(true);
         }
     }, [selectedId]);
 
     useEffect(() => {
-        if (!showSequentialTooltip || pins.length === 0 || manualPinId || tooltipDismissed) return;
-        const interval = setInterval(() => {
-            setCycleIndex((prev) => (prev + 1) % pins.length);
-        }, 3800);
-        return () => clearInterval(interval);
-    }, [showSequentialTooltip, pins.length, manualPinId, tooltipDismissed]);
+        if (!showSequentialTooltip || cyclePins.length === 0 || manualPinId || tooltipDismissed || userInteracted) return;
+        const startDelay = cycleStarted ? 0 : 1200;
+        let interval: ReturnType<typeof setInterval> | null = null;
+        const starter = setTimeout(() => {
+            setCycleStarted(true);
+            interval = setInterval(() => {
+                setCycleIndex((prev) => (prev + 1) % cyclePins.length);
+            }, 4200);
+        }, startDelay);
+        return () => {
+            clearTimeout(starter);
+            if (interval) clearInterval(interval);
+        };
+    }, [showSequentialTooltip, cyclePins.length, manualPinId, tooltipDismissed, cycleStarted, userInteracted]);
 
     const activeTooltipPin = useMemo(() => {
         if (!pins.length || tooltipDismissed) return null;
         if (manualPinId) {
             return pins.find((p) => p.id === manualPinId) || pins[0];
         }
-        return pins[cycleIndex % pins.length] || null;
-    }, [pins, manualPinId, cycleIndex, tooltipDismissed]);
+        if (!cycleStarted) return null;
+        return cyclePins[cycleIndex % cyclePins.length] || null;
+    }, [pins, cyclePins, manualPinId, cycleIndex, tooltipDismissed, cycleStarted]);
 
-    // Auto-frame map onto user location + nearby pins whenever map becomes ready or coords/pins load
+    const centerOn1Km = (coords: { latitude: number; longitude: number }, animated = true) => {
+        if (!mapRef.current) return;
+        const visHeight = Math.max(180, height - bottomInset);
+        const latDelta = visHeight < 300 ? 0.024 : 0.02;
+        const lngDelta = latDelta;
+        // Shift map center slightly south so the user dot stays centered in the visible slice above the bottom sheet
+        const bottomBias = bottomInset > 0 ? (bottomInset / Math.max(1, height)) * latDelta * 0.45 : 0;
+        const next: Region = {
+            latitude: coords.latitude - bottomBias,
+            longitude: coords.longitude,
+            latitudeDelta: latDelta,
+            longitudeDelta: lngDelta,
+        };
+        setRegion(next);
+        programmaticMoveUntilRef.current = Date.now() + 750;
+        mapRef.current.animateToRegion(next, animated ? 350 : 0);
+    };
+
+    const panPinIntoView = (pin: MapPinItem, keepZoom = true) => {
+        if (!mapRef.current) return;
+        const latDelta = keepZoom ? Math.min(Math.max(region.latitudeDelta, 0.012), 0.022) : 0.02;
+        const lngDelta = latDelta;
+        // Offset south to leave room for the tooltip card floating directly above bottomInset
+        const bottomBias = bottomInset > 0 ? (bottomInset / Math.max(1, height)) * latDelta * 0.5 : 0;
+        const next: Region = {
+            latitude: pin.latitude - bottomBias,
+            longitude: pin.longitude,
+            latitudeDelta: latDelta,
+            longitudeDelta: lngDelta,
+        };
+        setRegion(next);
+        programmaticMoveUntilRef.current = Date.now() + 750;
+        mapRef.current.animateToRegion(next, 320);
+    };
+
+    // Default zoom to user's current location (~1 km radius) once ready
     useEffect(() => {
-        if (!mapReady || !mapRef.current) return;
-        const padBottom = Math.max(92, bottomInset + 84);
+        if (!mapReady || !mapRef.current || hasAutoFramedRef.current || userInteractedRef.current) return;
         const runFrame = () => {
             if (!mapRef.current) return;
             if (userCoords) {
-                const nearby = pins.filter((p) => distApproxMeters(userCoords.latitude, userCoords.longitude, p.latitude, p.longitude) <= 80000);
-                const coords = [
-                    { latitude: userCoords.latitude, longitude: userCoords.longitude },
-                    ...nearby.map((p) => ({ latitude: p.latitude, longitude: p.longitude })),
-                ];
-                if (coords.length > 1) {
-                    mapRef.current.fitToCoordinates(coords, {
-                        edgePadding: { top: 64, right: 48, bottom: padBottom, left: 48 },
-                        animated: hasAutoFramedRef.current,
-                    });
-                } else {
-                    const next = { latitude: userCoords.latitude, longitude: userCoords.longitude, latitudeDelta: 0.045, longitudeDelta: 0.045 };
-                    setRegion(next);
-                    mapRef.current.animateToRegion(next, 350);
-                }
+                centerOn1Km(userCoords, false);
                 hasAutoFramedRef.current = true;
                 return;
             }
-
-            if (pins.length > 1) {
+            if (pins.length === 1) {
+                panPinIntoView(pins[0], false);
+                hasAutoFramedRef.current = true;
+            } else if (pins.length > 1) {
+                const padBottom = Math.max(92, bottomInset + 84);
                 mapRef.current.fitToCoordinates(
                     pins.map((p) => ({ latitude: p.latitude, longitude: p.longitude })),
-                    { edgePadding: { top: 64, right: 48, bottom: padBottom, left: 48 }, animated: hasAutoFramedRef.current }
+                    { edgePadding: { top: 64, right: 48, bottom: padBottom, left: 48 }, animated: false }
                 );
-                hasAutoFramedRef.current = true;
-            } else if (pins.length === 1) {
-                const next = { latitude: pins[0].latitude, longitude: pins[0].longitude, latitudeDelta: 0.05, longitudeDelta: 0.05 };
-                setRegion(next);
-                mapRef.current.animateToRegion(next, 350);
                 hasAutoFramedRef.current = true;
             }
         };
         const timer = setTimeout(runFrame, 120);
         return () => clearTimeout(timer);
-    }, [mapReady, userCoords?.latitude, userCoords?.longitude, bottomInset, pins]);
+    }, [mapReady, userCoords?.latitude, userCoords?.longitude, bottomInset, pins.length]);
+
+    // Auto-pan smoothly whenever the active tooltip pin changes so pin & tooltip stay fully visible
+    // (Skip auto-pan if user has interacted with the map unless they explicitly tapped a pin)
+    useEffect(() => {
+        if (!mapReady || !activeTooltipPin || !mapRef.current) return;
+        if (userInteractedRef.current && !manualPinId) return;
+        panPinIntoView(activeTooltipPin, true);
+    }, [activeTooltipPin?.id, mapReady, bottomInset]);
 
     const zoom = (factor: number) => {
         const next: Region = {
@@ -151,16 +203,9 @@ export default function LiveMapCanvas({
     const handlePinPress = (pin: MapPinItem) => {
         setManualPinId(pin.id);
         setTooltipDismissed(false);
+        setCycleStarted(true);
         onSelectPin?.(pin);
-        mapRef.current?.animateToRegion(
-            {
-                latitude: pin.latitude,
-                longitude: pin.longitude,
-                latitudeDelta: Math.min(region.latitudeDelta, 0.04),
-                longitudeDelta: Math.min(region.longitudeDelta, 0.04),
-            },
-            280
-        );
+        panPinIntoView(pin, true);
     };
 
     return (
@@ -172,7 +217,20 @@ export default function LiveMapCanvas({
                 style={StyleSheet.absoluteFillObject}
                 initialRegion={region}
                 onMapReady={() => setMapReady(true)}
-                onRegionChangeComplete={setRegion}
+                onPanDrag={() => {
+                    if (Date.now() < programmaticMoveUntilRef.current) return;
+                    setUserInteracted(true);
+                }}
+                onRegionChangeComplete={(nextRegion, details) => {
+                    setRegion(nextRegion);
+                    if (details?.isGesture && Date.now() >= programmaticMoveUntilRef.current) {
+                        setUserInteracted(true);
+                    }
+                }}
+                onPress={(e) => {
+                    if (e.nativeEvent?.action === 'marker-press') return;
+                    onMapPress?.();
+                }}
                 showsUserLocation={Boolean(userCoords)}
                 showsMyLocationButton={false}
             >
@@ -185,6 +243,15 @@ export default function LiveMapCanvas({
                     shouldReplaceMapContent={true}
                     zIndex={-1}
                 />
+                {userCoords && (
+                    <Circle
+                        center={userCoords}
+                        radius={1000}
+                        strokeColor="rgba(37, 99, 235, 0.45)"
+                        fillColor="rgba(37, 99, 235, 0.06)"
+                        strokeWidth={1.5}
+                    />
+                )}
                 {pins.map((pin) => {
                     const isSelected = activeTooltipPin?.id === pin.id;
                     const bg = pin.kind === 'FOUND' ? colors.primary : pin.cashPrize ? colors.bounty : colors.error;
@@ -199,12 +266,24 @@ export default function LiveMapCanvas({
                                 zIndex={isSelected ? 10 : 3}
                             >
                                 <View style={[styles.dialoguePinWrap, isSelected && styles.dialoguePinWrapActive]}>
-                                    <View style={[styles.pinBubble, { backgroundColor: bg, borderColor: '#FFFFFF' }]}>
-                                        <Text style={styles.pinText} numberOfLines={1}>
+                                    <View
+                                        style={[
+                                            styles.pinBubble,
+                                            isSelected
+                                                ? { backgroundColor: bg, borderColor: '#FFFFFF' }
+                                                : { backgroundColor: 'rgba(255,255,255,0.97)', borderColor: `${bg}55` },
+                                        ]}
+                                    >
+                                        <View style={[styles.pinStatusDot, { backgroundColor: isSelected ? '#FFFFFF' : bg }]} />
+                                        <Text
+                                            style={[styles.pinText, { color: isSelected ? '#FFFFFF' : '#0F172A' }]}
+                                            numberOfLines={1}
+                                        >
                                             {badgeLabel}
                                         </Text>
                                     </View>
-                                    <View style={[styles.dialogueTail, { borderTopColor: bg }]} />
+                                    <View style={[styles.dialogueTail, { borderTopColor: isSelected ? bg : `${bg}66` }]} />
+                                    <View style={[styles.anchorDot, { backgroundColor: bg }]} />
                                 </View>
                             </Marker>
 
@@ -218,10 +297,12 @@ export default function LiveMapCanvas({
                                         zIndex={2}
                                     >
                                         <View style={styles.dialoguePinWrap}>
-                                            <View style={[styles.pinBubble, styles.pinBubbleSmall, { backgroundColor: colors.secondary, borderColor: '#FFFFFF' }]}>
-                                                <Text style={[styles.pinText, { fontSize: 8.5 }]} numberOfLines={1}>Reporter</Text>
+                                            <View style={[styles.pinBubble, styles.pinBubbleSmall, { backgroundColor: 'rgba(255,255,255,0.96)', borderColor: `${colors.secondary}66` }]}>
+                                                <View style={[styles.pinStatusDot, styles.pinStatusDotSmall, { backgroundColor: colors.secondary }]} />
+                                                <Text style={[styles.pinText, { fontSize: 8.5, color: '#0F172A' }]} numberOfLines={1}>Reporter</Text>
                                             </View>
-                                            <View style={[styles.dialogueTail, { borderTopColor: colors.secondary }]} />
+                                            <View style={[styles.dialogueTail, { borderTopColor: `${colors.secondary}77` }]} />
+                                            <View style={[styles.anchorDot, { backgroundColor: colors.secondary }]} />
                                         </View>
                                     </Marker>
                                 )}
@@ -256,10 +337,10 @@ export default function LiveMapCanvas({
                     onPress={() => {
                         setManualPinId(null);
                         setTooltipDismissed(false);
+                        setCycleStarted(false);
+                        setUserInteracted(false);
                         if (userCoords) {
-                            const next = { latitude: userCoords.latitude, longitude: userCoords.longitude, latitudeDelta: 0.04, longitudeDelta: 0.04 };
-                            setRegion(next);
-                            mapRef.current?.animateToRegion(next, 350);
+                            centerOn1Km(userCoords, true);
                         }
                         onRecenter?.();
                     }}
@@ -350,25 +431,44 @@ const styles = StyleSheet.create({
     dialoguePinWrap: {
         alignItems: 'center',
         shadowColor: '#0F172A',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.2,
-        shadowRadius: 4,
-        elevation: 4,
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.16,
+        shadowRadius: 6,
+        elevation: 5,
     },
     dialoguePinWrapActive: {
-        transform: [{ scale: 1.1 }],
+        transform: [{ scale: 1.08 }],
+        shadowOpacity: 0.28,
+        shadowRadius: 9,
+        elevation: 8,
     },
     pinBubble: {
-        paddingHorizontal: 6,
-        paddingVertical: 2,
-        borderRadius: 8,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        paddingLeft: 6,
+        paddingRight: 8,
+        paddingVertical: 3.5,
+        borderRadius: 999,
         borderWidth: 1.5,
-        maxWidth: 96,
+        maxWidth: 112,
     },
     pinBubbleSmall: {
-        paddingHorizontal: 5,
-        paddingVertical: 1.5,
-        borderRadius: 7,
+        gap: 3,
+        paddingLeft: 5,
+        paddingRight: 6.5,
+        paddingVertical: 2,
+    },
+    pinStatusDot: {
+        width: 6,
+        height: 6,
+        borderRadius: 3,
+        flexShrink: 0,
+    },
+    pinStatusDotSmall: {
+        width: 5,
+        height: 5,
+        borderRadius: 2.5,
     },
     dialogueTail: {
         width: 0,
@@ -380,10 +480,20 @@ const styles = StyleSheet.create({
         borderLeftColor: 'transparent',
         borderRightColor: 'transparent',
     },
+    anchorDot: {
+        width: 6,
+        height: 6,
+        borderRadius: 3,
+        borderWidth: 1.5,
+        borderColor: '#FFFFFF',
+        marginTop: -1,
+    },
     pinText: {
-        color: '#FFFFFF',
+        color: '#0F172A',
         fontSize: 9.5,
         fontWeight: '700',
+        letterSpacing: -0.1,
+        flexShrink: 1,
     },
     topRow: {
         position: 'absolute',
@@ -458,10 +568,11 @@ const styles = StyleSheet.create({
         bottom: 24,
         left: 12,
         right: 12,
-        borderRadius: 16,
+        borderRadius: 14,
         borderWidth: 1,
-        padding: 10,
-        gap: 5,
+        padding: 9,
+        gap: 4,
+        overflow: 'hidden',
         shadowColor: '#0F172A',
         shadowOffset: { width: 0, height: 6 },
         shadowOpacity: 0.14,
@@ -476,37 +587,39 @@ const styles = StyleSheet.create({
     tooltipBadge: {
         borderRadius: 9999,
         paddingHorizontal: 7,
-        paddingVertical: 2,
+        paddingVertical: 1.5,
+        maxWidth: '82%',
     },
     tooltipBadgeText: {
-        fontSize: 9.5,
+        fontSize: 9,
         fontWeight: '700',
     },
     tooltipRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 10,
+        gap: 8,
     },
     tooltipTitle: {
-        fontSize: 12.5,
+        fontSize: 12,
         fontWeight: '700',
     },
     tooltipDesc: {
-        fontSize: 11,
-        lineHeight: 15,
-        marginTop: 2,
+        fontSize: 10.5,
+        lineHeight: 14,
+        marginTop: 1,
     },
     viewMoreBtn: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 4,
+        gap: 3,
         borderRadius: 9999,
-        paddingHorizontal: 10,
-        paddingVertical: 6,
+        paddingHorizontal: 9,
+        paddingVertical: 5,
+        flexShrink: 0,
     },
     viewMoreText: {
         color: '#FFFFFF',
-        fontSize: 11,
+        fontSize: 10.5,
         fontWeight: '700',
     },
 });

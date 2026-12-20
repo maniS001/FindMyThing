@@ -31,6 +31,7 @@ interface LiveMapCanvasProps {
   bottomInset?: number;
   radiusLabel?: string;
   onRecenter?: () => void;
+  onMapPress?: () => void;
   showSequentialTooltip?: boolean;
 }
 
@@ -51,57 +52,138 @@ function loadLeaflet(): Promise<boolean> {
       const style = document.createElement("style");
       style.id = "findmything-leaflet-style";
       style.textContent = `
+                .leaflet-div-icon.fmt-marker-icon {
+                    background: transparent !important;
+                    border: none !important;
+                    overflow: visible !important;
+                }
                 .fmt-pin-wrap {
-                    display: inline-flex;
+                    position: absolute;
+                    left: 0;
+                    top: 0;
+                    width: max-content;
+                    display: flex;
                     flex-direction: column;
                     align-items: center;
                     transform: translate(-50%, -100%);
                     cursor: pointer;
-                    transition: transform 150ms ease, filter 150ms ease;
-                    filter: drop-shadow(0 4px 10px rgba(15, 23, 42, 0.24));
+                    transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), filter 160ms ease;
+                    filter: drop-shadow(0 4px 10px rgba(15, 23, 42, 0.16));
                     pointer-events: auto;
                 }
                 .fmt-pin-wrap.active {
-                    transform: translate(-50%, -104%) scale(1.1);
-                    filter: drop-shadow(0 4px 10px rgba(37, 99, 235, 0.34));
+                    transform: translate(-50%, -100%) scale(1.08);
+                    filter: drop-shadow(0 6px 16px rgba(37, 99, 235, 0.32));
                 }
                 .fmt-pin-bubble {
-                    display: inline-block;
-                    padding: 2px 6px;
-                    border-radius: 8px;
-                    color: #ffffff;
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 4px;
+                    padding: 3px 7px 3px 5.5px;
+                    border-radius: 9999px;
+                    background: rgba(255, 255, 255, 0.96);
+                    backdrop-filter: blur(8px);
+                    -webkit-backdrop-filter: blur(8px);
+                    color: #0F172A;
                     font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
                     font-size: 9.5px;
                     font-weight: 700;
-                    border: 1.5px solid #ffffff;
+                    letter-spacing: -0.01em;
+                    border: 1.5px solid rgba(15, 23, 42, 0.12);
                     white-space: nowrap;
-                    max-width: 92px;
+                    max-width: 108px;
+                    line-height: 1.2;
+                    box-sizing: border-box;
+                }
+                .fmt-pin-wrap.active .fmt-pin-bubble {
+                    color: #FFFFFF;
+                    border-color: #FFFFFF;
+                }
+                .fmt-pin-status {
+                    width: 6px;
+                    height: 6px;
+                    border-radius: 9999px;
+                    flex-shrink: 0;
+                    box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85);
+                }
+                .fmt-pin-label {
                     overflow: hidden;
                     text-overflow: ellipsis;
-                    line-height: 1.2;
+                    white-space: nowrap;
                 }
                 .fmt-pin-tail {
-                    margin-top: -1.5px;
-                    display: block;
+                    width: 0;
+                    height: 0;
+                    margin-top: -1px;
+                    border-left: 4.5px solid transparent;
+                    border-right: 4.5px solid transparent;
+                    border-top: 5.5px solid rgba(15, 23, 42, 0.14);
+                    position: relative;
                     pointer-events: none;
                 }
-                .fmt-user-dot {
-                    width: 16px;
-                    height: 16px;
+                .fmt-pin-tail-inner {
+                    position: absolute;
+                    left: -3.5px;
+                    top: -6.5px;
+                    width: 0;
+                    height: 0;
+                    border-left: 3.5px solid transparent;
+                    border-right: 3.5px solid transparent;
+                    border-top: 4.5px solid #FFFFFF;
+                }
+                .fmt-pin-dot {
+                    width: 6px;
+                    height: 6px;
                     border-radius: 9999px;
                     background: #2563EB;
-                    border: 3px solid #ffffff;
+                    border: 1.5px solid #ffffff;
+                    margin-top: -1px;
+                    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.32);
+                }
+                .fmt-user-dot {
+                    width: 14px;
+                    height: 14px;
+                    border-radius: 9999px;
+                    background: #2563EB;
+                    border: 2.5px solid #ffffff;
                     box-shadow: 0 0 0 6px rgba(37, 99, 235, 0.22);
+                    box-sizing: border-box;
+                }
+                .leaflet-popup {
+                    margin-bottom: 10px !important;
                 }
                 .leaflet-popup-content-wrapper {
-                    border-radius: 16px !important;
+                    border-radius: 12px !important;
                     padding: 0 !important;
-                    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.18) !important;
+                    background: #ffffff !important;
+                    border: 1px solid #E2E8F0 !important;
+                    box-shadow: 0 8px 22px rgba(15, 23, 42, 0.16) !important;
+                    overflow: hidden !important;
                 }
                 .leaflet-popup-content {
-                    margin: 10px 12px !important;
-                    min-width: 185px;
-                    max-width: 230px;
+                    margin: 0 !important;
+                    padding: 8px 9px !important;
+                    width: 184px !important;
+                    max-width: 184px !important;
+                    box-sizing: border-box !important;
+                    overflow: hidden !important;
+                }
+                .leaflet-popup-tip-container {
+                    width: 20px !important;
+                    height: 9px !important;
+                    margin-left: -10px !important;
+                    margin-top: -1px !important;
+                    overflow: hidden !important;
+                    pointer-events: none !important;
+                }
+                .leaflet-popup-tip {
+                    width: 10px !important;
+                    height: 10px !important;
+                    margin: -5px auto 0 !important;
+                    background: #ffffff !important;
+                    border: 1px solid #E2E8F0 !important;
+                    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.10) !important;
+                    transform: rotate(45deg) !important;
                 }
             `;
       document.head.appendChild(style);
@@ -164,6 +246,7 @@ export default function LiveMapCanvas({
   bottomInset = 0,
   radiusLabel = "Live Nearby Map",
   onRecenter,
+  onMapPress,
   showSequentialTooltip = true,
 }: LiveMapCanvasProps) {
   const { colors } = useTheme();
@@ -171,46 +254,127 @@ export default function LiveMapCanvas({
   const mapRef = useRef<any>(null);
   const layerGroupRef = useRef<any>(null);
   const markerMapRef = useRef<Map<string, any>>(new Map());
+  const hasFramedUserRef = useRef(false);
   const [leafletReady, setLeafletReady] = useState(false);
 
   // One-by-one active tooltip state
   const [cycleIndex, setCycleIndex] = useState(0);
   const [manualPinId, setManualPinId] = useState<string | null>(null);
   const [tooltipDismissed, setTooltipDismissed] = useState(false);
+  const [cycleStarted, setCycleStarted] = useState(false);
+  const [userInteracted, setUserInteracted] = useState(false);
+  const programmaticMoveUntilRef = useRef(0);
+  const userInteractedRef = useRef(false);
+  userInteractedRef.current = userInteracted;
 
   const onSelectRef = useRef(onSelectPin);
   const onOpenRef = useRef(onOpenPin);
+  const onMapPressRef = useRef(onMapPress);
+  const lastMarkerClickAtRef = useRef(0);
   onSelectRef.current = onSelectPin;
   onOpenRef.current = onOpenPin;
+  onMapPressRef.current = onMapPress;
+
+  // Prefer cycling pins within ~1 km of user when any exist; otherwise cycle all pins
+  const cyclePins = useMemo(() => {
+    if (!userCoords) return pins;
+    const within1Km = pins.filter(
+      (p) =>
+        distApproxMeters(
+          userCoords.latitude,
+          userCoords.longitude,
+          p.latitude,
+          p.longitude,
+        ) <= 1200,
+    );
+    return within1Km.length > 0 ? within1Km : pins;
+  }, [pins, userCoords?.latitude, userCoords?.longitude]);
 
   useEffect(() => {
     if (selectedId) {
       setManualPinId(selectedId);
       setTooltipDismissed(false);
+      setCycleStarted(true);
     }
   }, [selectedId]);
 
   useEffect(() => {
     if (
       !showSequentialTooltip ||
-      pins.length === 0 ||
+      cyclePins.length === 0 ||
       manualPinId ||
-      tooltipDismissed
+      tooltipDismissed ||
+      userInteracted
     )
       return;
-    const interval = setInterval(() => {
-      setCycleIndex((prev) => (prev + 1) % pins.length);
-    }, 3800);
-    return () => clearInterval(interval);
-  }, [showSequentialTooltip, pins.length, manualPinId, tooltipDismissed]);
+    // Brief pause on initial load so user sees their 1 km area before tooltips begin cycling
+    const startDelay = cycleStarted ? 0 : 1200;
+    let interval: ReturnType<typeof setInterval> | null = null;
+    const starter = setTimeout(() => {
+      setCycleStarted(true);
+      interval = setInterval(() => {
+        setCycleIndex((prev) => (prev + 1) % cyclePins.length);
+      }, 4200);
+    }, startDelay);
+    return () => {
+      clearTimeout(starter);
+      if (interval) clearInterval(interval);
+    };
+  }, [showSequentialTooltip, cyclePins.length, manualPinId, tooltipDismissed, cycleStarted, userInteracted]);
 
   const activeTooltipPin = useMemo(() => {
     if (!pins.length || tooltipDismissed) return null;
     if (manualPinId) {
       return pins.find((p) => p.id === manualPinId) || pins[0];
     }
-    return pins[cycleIndex % pins.length] || null;
-  }, [pins, manualPinId, cycleIndex, tooltipDismissed]);
+    if (!cycleStarted) return null;
+    return cyclePins[cycleIndex % cyclePins.length] || null;
+  }, [pins, cyclePins, manualPinId, cycleIndex, tooltipDismissed, cycleStarted]);
+
+  // Helper: smoothly pan map so pin + popup dialogue sit cleanly inside the visible map slice
+  const panPinIntoView = (map: any, lat: number, lng: number, insetBottom: number, zoom?: number) => {
+    const L = (window as any).L;
+    if (!L || !map) return;
+    const targetZoom = typeof zoom === "number" ? zoom : Math.max(14, Math.min(16, map.getZoom() || 15));
+    const size = map.getSize();
+    if (!size || size.x <= 0 || size.y <= 0) {
+      map.setView([lat, lng], targetZoom, { animate: true });
+      return;
+    }
+    const visTop = 52;
+    const visBottom = Math.max(20, insetBottom + 16);
+    const visH = Math.max(110, size.y - visTop - visBottom);
+    // Keep pin ~72% down inside visible slice so the ~108px popup above it is centered & unclipped
+    const desiredPinY = visTop + Math.min(visH - 22, Math.max(Math.min(130, visH - 18), visH * 0.72));
+    const desiredPinX = size.x * 0.46; // slight left bias so zoom controls on right don't cover popup
+    const pinPt = map.project([lat, lng], targetZoom);
+    const centerPt = L.point(
+      pinPt.x + (size.x * 0.5 - desiredPinX),
+      pinPt.y + (size.y * 0.5 - desiredPinY),
+    );
+    const targetLatLng = map.unproject(centerPt, targetZoom);
+    programmaticMoveUntilRef.current = Date.now() + 750;
+    map.setView(targetLatLng, targetZoom, { animate: true, duration: 0.45 });
+  };
+
+  // Helper: center map on user's current location showing ~1 km radius
+  const centerOnUser1Km = (map: any, coords: { latitude: number; longitude: number }, insetBottom: number) => {
+    const L = (window as any).L;
+    if (!L || !map) return;
+    const size = map.getSize();
+    const zoom1Km = size && size.y - insetBottom < 340 ? 14 : 15;
+    programmaticMoveUntilRef.current = Date.now() + 750;
+    if (!size || size.x <= 0 || size.y <= 0) {
+      map.setView([coords.latitude, coords.longitude], zoom1Km);
+      return;
+    }
+    const visTop = 52;
+    const visBottom = Math.max(20, insetBottom + 16);
+    const desiredY = visTop + Math.max(60, (size.y - visTop - visBottom) * 0.5);
+    const userPt = map.project([coords.latitude, coords.longitude], zoom1Km);
+    const centerPt = L.point(userPt.x, userPt.y + (size.y * 0.5 - desiredY));
+    map.setView(map.unproject(centerPt, zoom1Km), zoom1Km, { animate: hasFramedUserRef.current });
+  };
 
   useEffect(() => {
     let mounted = true;
@@ -224,7 +388,7 @@ export default function LiveMapCanvas({
         const map = L.map(mapHostRef.current, {
           zoomControl: false,
           attributionControl: false,
-        }).setView([startLat, startLng], 13);
+        }).setView([startLat, startLng], 15);
 
         const voyager = L.tileLayer(CARTO_VOYAGER_TILE_URL, {
           maxZoom: 19,
@@ -240,6 +404,16 @@ export default function LiveMapCanvas({
         voyager.addTo(map);
 
         layerGroupRef.current = L.layerGroup().addTo(map);
+        const pauseAutoFollow = () => {
+          if (Date.now() < programmaticMoveUntilRef.current) return;
+          setUserInteracted(true);
+        };
+        map.on("dragstart", pauseAutoFollow);
+        map.on("zoomstart", pauseAutoFollow);
+        map.on("click", () => {
+          if (Date.now() - lastMarkerClickAtRef.current < 260) return;
+          onMapPressRef.current?.();
+        });
         mapRef.current = map;
         setTimeout(() => map.invalidateSize(), 150);
       }
@@ -277,11 +451,20 @@ export default function LiveMapCanvas({
 
     if (userCoords) {
       boundsPoints.push([userCoords.latitude, userCoords.longitude]);
+      L.circle([userCoords.latitude, userCoords.longitude], {
+        radius: 1000,
+        color: "#2563EB",
+        weight: 1.5,
+        opacity: 0.45,
+        fillColor: "#2563EB",
+        fillOpacity: 0.06,
+        interactive: false,
+      }).addTo(layer);
       const userIcon = L.divIcon({
-        className: "",
-        html: `<div class="fmt-user-dot" title="Your Location"></div>`,
-        iconSize: [16, 16],
-        iconAnchor: [8, 8],
+        className: "fmt-marker-icon",
+        html: `<div class="fmt-user-dot" title="Your Location (1 km radius)"></div>`,
+        iconSize: [14, 14],
+        iconAnchor: [7, 7],
       });
       L.marker([userCoords.latitude, userCoords.longitude], {
         icon: userIcon,
@@ -299,21 +482,31 @@ export default function LiveMapCanvas({
             : "#DC2626";
       const rawName = (pin.title || (pin.kind === "FOUND" ? "Found" : "Lost")).trim();
       const badgeLabel =
-        rawName.length > 16 ? `${rawName.slice(0, 15)}…` : rawName;
+        rawName.length > 14 ? `${rawName.slice(0, 13)}…` : rawName;
 
-      const dialogueHtml = (labelText: string, bubbleBg: string, isActive: boolean, small?: boolean) => `
+      const dialogueHtml = (labelText: string, accent: string, isActive: boolean, small?: boolean) => {
+        const bubbleStyle = isActive
+          ? `background:${accent};border-color:#FFFFFF;color:#FFFFFF;`
+          : `background:rgba(255,255,255,0.97);border-color:${accent}55;color:#0F172A;${small ? "font-size:8px;padding:2px 6px 2px 4.5px;gap:3px;" : ""}`;
+        const tailOuterColor = isActive ? "#FFFFFF" : `${accent}66`;
+        const tailInnerColor = isActive ? accent : "#FFFFFF";
+        const dotColor = isActive ? "#FFFFFF" : accent;
+        return `
         <div class="fmt-pin-wrap ${isActive ? "active" : ""}">
-          <div class="fmt-pin-bubble" style="background:${bubbleBg};${small ? "font-size:8.5px;padding:1.5px 5px;border-radius:7px;" : ""}">
-            ${escapeHtml(labelText)}
+          <div class="fmt-pin-bubble" style="${bubbleStyle}">
+            <span class="fmt-pin-status" style="background:${dotColor};"></span>
+            <span class="fmt-pin-label">${escapeHtml(labelText)}</span>
           </div>
-          <svg class="fmt-pin-tail" width="10" height="5" viewBox="0 0 10 5" aria-hidden="true">
-            <path d="M1 0 L5 4.5 L9 0 Z" fill="${bubbleBg}" stroke="#FFFFFF" stroke-width="1.2" stroke-linejoin="round" />
-          </svg>
+          <div class="fmt-pin-tail" style="border-top-color:${tailOuterColor};">
+            <div class="fmt-pin-tail-inner" style="border-top-color:${tailInnerColor};"></div>
+          </div>
+          <div class="fmt-pin-dot" style="background:${accent};"></div>
         </div>
       `;
+      };
 
       const icon = L.divIcon({
-        className: "",
+        className: "fmt-marker-icon",
         html: dialogueHtml(badgeLabel, bg, isSelected),
         iconSize: [0, 0],
         iconAnchor: [0, 0],
@@ -325,8 +518,10 @@ export default function LiveMapCanvas({
       }).addTo(layer);
 
       marker.on("click", () => {
+        lastMarkerClickAtRef.current = Date.now();
         setManualPinId(pin.id);
         setTooltipDismissed(false);
+        setCycleStarted(true);
         onSelectRef.current?.(pin);
       });
 
@@ -345,7 +540,7 @@ export default function LiveMapCanvas({
         ) > 180
       ) {
         const repIcon = L.divIcon({
-          className: "",
+          className: "fmt-marker-icon",
           html: dialogueHtml("Reporter", "#047857", false, true),
           iconSize: [0, 0],
           iconAnchor: [0, 0],
@@ -355,52 +550,35 @@ export default function LiveMapCanvas({
           { icon: repIcon },
         ).addTo(layer);
         repMarker.on("click", () => {
+          lastMarkerClickAtRef.current = Date.now();
           setManualPinId(pin.id);
           setTooltipDismissed(false);
+          setCycleStarted(true);
           onSelectRef.current?.(pin);
         });
       }
     });
 
-    // Auto-frame nearby items + user coords when pins first load or coordinates change
-    if (!manualPinId) {
-      const bottomPad = Math.max(36, bottomInset + 36);
+    // Default zoom to user's current location (~1 km radius) before cycling begins
+    if (!manualPinId && !hasFramedUserRef.current && !userInteractedRef.current) {
       if (userCoords) {
-        const nearby = pins.filter(
-          (p) =>
-            distApproxMeters(
-              userCoords.latitude,
-              userCoords.longitude,
-              p.latitude,
-              p.longitude,
-            ) <= 80000,
-        );
-        const focusPts: [number, number][] = [
-          [userCoords.latitude, userCoords.longitude],
-          ...nearby.map((p) => [p.latitude, p.longitude] as [number, number]),
-        ];
-        if (focusPts.length > 1) {
-          map.fitBounds(L.latLngBounds(focusPts), {
-            paddingTopLeft: [36, 56],
-            paddingBottomRight: [36, bottomPad],
-            maxZoom: 14,
-          });
-        } else {
-          map.setView([userCoords.latitude, userCoords.longitude], 13);
-        }
+        centerOnUser1Km(map, userCoords, bottomInset);
+        hasFramedUserRef.current = true;
+      } else if (boundsPoints.length === 1) {
+        panPinIntoView(map, boundsPoints[0][0], boundsPoints[0][1], bottomInset, 15);
+        hasFramedUserRef.current = true;
       } else if (boundsPoints.length > 1) {
         map.fitBounds(L.latLngBounds(boundsPoints), {
-          paddingTopLeft: [36, 56],
-          paddingBottomRight: [36, bottomPad],
-          maxZoom: 14,
+          paddingTopLeft: [32, 56],
+          paddingBottomRight: [32, Math.max(36, bottomInset + 32)],
+          maxZoom: 15,
         });
-      } else if (boundsPoints.length === 1) {
-        map.setView(boundsPoints[0], 13);
+        hasFramedUserRef.current = true;
       }
     }
-  }, [pins, userCoords?.latitude, userCoords?.longitude, bottomInset, leafletReady]);
+  }, [pins, userCoords?.latitude, userCoords?.longitude, bottomInset, leafletReady, activeTooltipPin?.id]);
 
-  // Sync active marker popup one-by-one (close old, open current)
+  // Sync active marker popup one-by-one (close old, open current, auto-pan fully visible!)
   useEffect(() => {
     if (!leafletReady || !mapRef.current) return;
     const L = (window as any).L;
@@ -415,8 +593,8 @@ export default function LiveMapCanvas({
     const tagText = activeTooltipPin.cashPrize
       ? `${escapeHtml(activeTooltipPin.cashPrize)} Reward`
       : isFound
-        ? "Reported Found"
-        : "Lost Complaint";
+        ? "Found Item"
+        : "Lost Alert";
     const tagBg = activeTooltipPin.cashPrize
       ? "#FEF3C7"
       : isFound
@@ -427,23 +605,19 @@ export default function LiveMapCanvas({
       : isFound
         ? "#1D4ED8"
         : "#991B1B";
-    const desc = escapeHtml(
-      (activeTooltipPin.subtitle || activeTooltipPin.location || "").slice(
-        0,
-        88,
-      ),
-    );
+    const descRaw = (activeTooltipPin.subtitle || activeTooltipPin.location || "").trim();
+    const desc = escapeHtml(descRaw.length > 68 ? `${descRaw.slice(0, 67)}…` : descRaw);
 
     const container = document.createElement("div");
-    container.style.fontFamily = '"Plus Jakarta Sans", -apple-system, sans-serif';
+    container.style.cssText = 'font-family:"Plus Jakarta Sans",-apple-system,sans-serif;width:100%;box-sizing:border-box;overflow:hidden;';
     container.innerHTML = `
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:3px;">
-                <span style="background:${tagBg};color:${tagColor};padding:2px 7px;border-radius:9999px;font-size:9.5px;font-weight:700;">${tagText}</span>
-                <button type="button" data-action="close" style="border:none;background:transparent;color:#64748B;font-size:13px;cursor:pointer;padding:0 2px;">×</button>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;margin-bottom:2px;min-width:0;">
+                <span style="background:${tagBg};color:${tagColor};padding:1.5px 6px;border-radius:9999px;font-size:8.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:136px;">${tagText}</span>
+                <button type="button" data-action="close" aria-label="Close" style="border:none;background:transparent;color:#64748B;font-size:14px;line-height:1;cursor:pointer;padding:0 2px;flex-shrink:0;">×</button>
             </div>
-            <div style="font-size:12px;font-weight:700;color:#0F172A;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(activeTooltipPin.title)}</div>
-            <div style="font-size:10.5px;color:#475569;margin-top:2px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${desc}</div>
-            <button type="button" data-action="more" style="margin-top:6px;width:100%;border:none;border-radius:9999px;background:#2563EB;color:#FFFFFF;font-size:10.5px;font-weight:700;padding:5px 8px;cursor:pointer;">View More →</button>
+            <div style="font-size:11px;font-weight:700;color:#0F172A;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.3;">${escapeHtml(activeTooltipPin.title)}</div>
+            <div style="font-size:9.5px;color:#475569;margin-top:1px;line-height:1.3;word-break:break-word;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${desc}</div>
+            <button type="button" data-action="more" style="margin-top:5px;width:100%;border:none;border-radius:9999px;background:#2563EB;color:#FFFFFF;font-size:9.5px;font-weight:700;padding:4px 8px;cursor:pointer;display:block;box-sizing:border-box;">View More →</button>
         `;
 
     L?.DomEvent?.disableClickPropagation?.(container);
@@ -468,9 +642,17 @@ export default function LiveMapCanvas({
         closeButton: false,
         autoPan: false,
         offset: [0, -24],
+        maxWidth: 184,
+        minWidth: 184,
       })
       .openPopup();
-  }, [activeTooltipPin?.id, leafletReady]);
+
+    // Smoothly move map so the active dialogue box stays completely visible in the open area
+    // (Skip auto-pan if the user manually interacted with the map and didn't tap a pin)
+    if (!userInteractedRef.current || manualPinId) {
+      panPinIntoView(map, activeTooltipPin.latitude, activeTooltipPin.longitude, bottomInset);
+    }
+  }, [activeTooltipPin?.id, leafletReady, bottomInset]);
 
   return (
     <View
@@ -534,11 +716,10 @@ export default function LiveMapCanvas({
           onPress={() => {
             setManualPinId(null);
             setTooltipDismissed(false);
+            setCycleStarted(false);
+            setUserInteracted(false);
             if (mapRef.current && userCoords) {
-              mapRef.current.setView(
-                [userCoords.latitude, userCoords.longitude],
-                14,
-              );
+              centerOnUser1Km(mapRef.current, userCoords, bottomInset);
             }
             onRecenter?.();
           }}
