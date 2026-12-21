@@ -157,6 +157,7 @@ export default function LandingScreen() {
     const sheetTopAnim = useRef(new Animated.Value(splitTop)).current;
     const currentSheetTopRef = useRef(splitTop);
     const dragStartTopRef = useRef(splitTop);
+    const listScrollYRef = useRef(0);
     const sheetModeRef = useRef(sheetMode);
     sheetModeRef.current = sheetMode;
 
@@ -170,15 +171,48 @@ export default function LandingScreen() {
     const snapSheetTo = useCallback((mode: 'EXPANDED' | 'SPLIT' | 'FULL_MAP') => {
         const { expandedTop: eTop, splitTop: sTop, fullMapTop: fTop } = snapBoundsRef.current;
         const target = mode === 'FULL_MAP' ? fTop : mode === 'EXPANDED' ? eTop : sTop;
+        sheetModeRef.current = mode;
         setSheetMode(mode);
         Animated.spring(sheetTopAnim, {
             toValue: target,
-            useNativeDriver: false,
-            damping: 22,
-            stiffness: 220,
-            mass: 0.9,
-        }).start();
+            useNativeDriver: true,
+            damping: 28,
+            stiffness: 280,
+            mass: 0.85,
+            overshootClamping: true,
+        }).start(({ finished }) => {
+            if (finished) {
+                currentSheetTopRef.current = target;
+            }
+        });
     }, [sheetTopAnim]);
+
+    const settleSheetGesture = useCallback((dy: number, vy: number, allowTapToggle: boolean) => {
+        const { expandedTop: eTop, splitTop: sTop, fullMapTop: fTop } = snapBoundsRef.current;
+        const current = currentSheetTopRef.current;
+        if (allowTapToggle && Math.abs(dy) < 6) {
+            snapSheetTo(sheetModeRef.current === 'FULL_MAP' ? 'SPLIT' : 'FULL_MAP');
+            return;
+        }
+        if (vy > 0.35) {
+            snapSheetTo(current > sTop - 16 ? 'FULL_MAP' : 'SPLIT');
+            return;
+        }
+        if (vy < -0.35) {
+            snapSheetTo(current > sTop + 24 ? 'SPLIT' : 'EXPANDED');
+            return;
+        }
+        const distToFull = Math.abs(current - fTop);
+        const distToSplit = Math.abs(current - sTop);
+        const distToExpanded = Math.abs(current - eTop);
+        if (distToFull <= distToSplit && distToFull <= distToExpanded) {
+            snapSheetTo('FULL_MAP');
+        } else if (distToExpanded < distToSplit) {
+            snapSheetTo('EXPANDED');
+        } else {
+            snapSheetTo('SPLIT');
+        }
+    }, [snapSheetTo]);
 
     useEffect(() => {
         const target = sheetModeRef.current === 'FULL_MAP'
@@ -204,33 +238,56 @@ export default function LandingScreen() {
             onPanResponderMove: (_, gesture) => {
                 const { expandedTop: eTop, fullMapTop: fTop } = snapBoundsRef.current;
                 const clamped = Math.max(eTop, Math.min(fTop, dragStartTopRef.current + gesture.dy));
+                currentSheetTopRef.current = clamped;
+                sheetTopAnim.setValue(clamped);
+            },
+            onPanResponderRelease: (_, gesture) => {
+                settleSheetGesture(gesture.dy, gesture.vy, Math.abs(gesture.dx) < 6);
+            },
+            onPanResponderTerminate: (_, gesture) => {
+                settleSheetGesture(gesture.dy, gesture.vy, false);
+            },
+        })
+    ).current;
+
+    // Allows dragging down right from the expanded list (at scroll top) to show the full map,
+    // and dragging up smoothly from SPLIT mode without fighting FlatList momentum.
+    const listSheetPanResponder = useRef(
+        PanResponder.create({
+            onMoveShouldSetPanResponderCapture: (_, gesture) => {
+                const isVertical = Math.abs(gesture.dy) > 8 && Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.25;
+                if (!isVertical) return false;
+                const mode = sheetModeRef.current;
+                if (mode === 'FULL_MAP') return gesture.dy < -8;
+                if (mode === 'SPLIT') return true;
+                // EXPANDED: capture downward pull only when scrolled to the very top item
+                return listScrollYRef.current <= 2 && gesture.dy > 8;
+            },
+            onPanResponderGrant: () => {
+                sheetTopAnim.stopAnimation((val) => {
+                    const startVal = typeof val === 'number' ? val : currentSheetTopRef.current;
+                    dragStartTopRef.current = startVal;
+                    currentSheetTopRef.current = startVal;
+                });
+            },
+            onPanResponderMove: (_, gesture) => {
+                const { expandedTop: eTop, fullMapTop: fTop } = snapBoundsRef.current;
+                const clamped = Math.max(eTop, Math.min(fTop, dragStartTopRef.current + gesture.dy));
+                currentSheetTopRef.current = clamped;
                 sheetTopAnim.setValue(clamped);
             },
             onPanResponderRelease: (_, gesture) => {
                 const { expandedTop: eTop, splitTop: sTop, fullMapTop: fTop } = snapBoundsRef.current;
                 const current = currentSheetTopRef.current;
-                if (Math.abs(gesture.dy) < 6 && Math.abs(gesture.dx) < 6) {
-                    snapSheetTo(sheetModeRef.current === 'FULL_MAP' ? 'SPLIT' : 'FULL_MAP');
-                    return;
-                }
-                if (gesture.vy > 0.35) {
-                    snapSheetTo(current > sTop - 20 ? 'FULL_MAP' : 'SPLIT');
-                    return;
-                }
-                if (gesture.vy < -0.35) {
-                    snapSheetTo(current > sTop + 20 ? 'SPLIT' : 'EXPANDED');
-                    return;
-                }
-                const distToFull = Math.abs(current - fTop);
-                const distToSplit = Math.abs(current - sTop);
-                const distToExpanded = Math.abs(current - eTop);
-                if (distToFull <= distToSplit && distToFull <= distToExpanded) {
+                // When user intentionally pulls down from the top of the expanded list, go straight to FULL_MAP on a strong pull
+                if (sheetModeRef.current === 'EXPANDED' && (gesture.vy > 0.55 || current > sTop + 40)) {
                     snapSheetTo('FULL_MAP');
-                } else if (distToExpanded < distToSplit) {
-                    snapSheetTo('EXPANDED');
-                } else {
-                    snapSheetTo('SPLIT');
+                    return;
                 }
+                settleSheetGesture(gesture.dy, gesture.vy, false);
+            },
+            onPanResponderTerminate: (_, gesture) => {
+                settleSheetGesture(gesture.dy, gesture.vy, false);
             },
         })
     ).current;
@@ -1183,9 +1240,10 @@ export default function LandingScreen() {
                 <Search size={19} color={colors.primary} />
                 <AppTextInput
                     style={[styles.mobileSearchInput, { color: colors.text }]}
-                    placeholder="Search lost item, complaint, or location..."
+                    placeholder="Search item or location..."
                     value={searchQuery}
                     onChangeText={setSearchQuery}
+                    numberOfLines={1}
                     returnKeyType="search"
                     onSubmitEditing={() => fetchFeed()}
                 />
@@ -1404,12 +1462,13 @@ export default function LandingScreen() {
                     showSequentialTooltip
                 />
 
-                {/* Draggable Bottom Sheet (drag bar down to reveal full map) */}
+                {/* Draggable Bottom Sheet (native transform translateY = 60/120fps, zero layout jerk) */}
                 <Animated.View
                     style={[
                         styles.rapidoSheetOverlay,
                         {
-                            top: sheetTopAnim,
+                            height: stageHeight - expandedTop,
+                            transform: [{ translateY: sheetTopAnim }],
                             backgroundColor: colors.background,
                             borderTopColor: colors.border,
                         },
@@ -1435,7 +1494,9 @@ export default function LandingScreen() {
                             <Text style={[styles.rapidoDragHintText, { color: sheetMode === 'FULL_MAP' ? colors.primary : colors.textSecondary }]}>
                                 {sheetMode === 'FULL_MAP'
                                     ? `Pull up for nearby items (${unifiedFeed.length})`
-                                    : 'Drag down bar for full map'}
+                                    : sheetMode === 'EXPANDED'
+                                        ? 'Pull down to view map'
+                                        : 'Drag down bar for full map'}
                             </Text>
                         </View>
                     </View>
@@ -1443,28 +1504,28 @@ export default function LandingScreen() {
                     {/* Pinned Search Bar (stays fixed at top while list scrolls) */}
                     {MobilePinnedSearch}
 
-                    <FlatList
-                        data={loading ? [] : unifiedFeed}
-                        keyExtractor={(item) => item.key}
-                        renderItem={renderMobileCard}
-                        ListHeaderComponent={MobileSheetHeader}
-                        contentContainerStyle={styles.mobileListContent}
-                        keyboardShouldPersistTaps="handled"
-                        showsVerticalScrollIndicator={false}
-                        scrollEnabled={sheetMode !== 'FULL_MAP'}
-                        scrollEventThrottle={16}
-                        onScrollBeginDrag={() => {
-                            if (sheetModeRef.current === 'SPLIT') {
-                                snapSheetTo('EXPANDED');
-                            }
-                        }}
-                        onScroll={(e) => {
-                            const y = e.nativeEvent.contentOffset.y;
-                            if (y > 14 && sheetModeRef.current === 'SPLIT') {
-                                snapSheetTo('EXPANDED');
-                            }
-                        }}
-                        refreshControl={
+                    <View style={{ flex: 1 }} {...listSheetPanResponder.panHandlers}>
+                        <FlatList
+                            data={loading ? [] : unifiedFeed}
+                            keyExtractor={(item) => item.key}
+                            renderItem={renderMobileCard}
+                            ListHeaderComponent={MobileSheetHeader}
+                            contentContainerStyle={styles.mobileListContent}
+                            keyboardShouldPersistTaps="handled"
+                            showsVerticalScrollIndicator={false}
+                            scrollEnabled={sheetMode === 'EXPANDED'}
+                            bounces={false}
+                            overScrollMode="never"
+                            initialNumToRender={6}
+                            maxToRenderPerBatch={6}
+                            windowSize={5}
+                            updateCellsBatchingPeriod={50}
+                            removeClippedSubviews={Platform.OS === 'android'}
+                            scrollEventThrottle={16}
+                            onScroll={(e) => {
+                                listScrollYRef.current = e.nativeEvent.contentOffset.y;
+                            }}
+                            refreshControl={
                             <RefreshControl
                                 refreshing={refreshing}
                                 onRefresh={() => {
@@ -1489,6 +1550,7 @@ export default function LandingScreen() {
                             )
                         }
                     />
+                    </View>
                 </Animated.View>
             </View>
 
@@ -1620,9 +1682,9 @@ const styles = StyleSheet.create({
     },
     rapidoSheetOverlay: {
         position: 'absolute',
+        top: 0,
         left: 0,
         right: 0,
-        bottom: 0,
         borderTopLeftRadius: 26,
         borderTopRightRadius: 26,
         borderTopWidth: 1,
@@ -1744,6 +1806,8 @@ const styles = StyleSheet.create({
         flex: 1,
         fontSize: 13,
         height: '100%',
+        paddingVertical: 0,
+        textAlignVertical: 'center',
     },
     filterPillIcon: {
         width: 34,

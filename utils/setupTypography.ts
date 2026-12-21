@@ -14,17 +14,42 @@ function resolveJakartaFont(weight: any): string {
     return 'PlusJakartaSans_400Regular';
 }
 
+const ANDROID_FONT_STYLES: Record<string, { fontFamily: string; fontWeight: undefined }> = {
+    PlusJakartaSans_400Regular: { fontFamily: 'PlusJakartaSans_400Regular', fontWeight: undefined },
+    PlusJakartaSans_500Medium: { fontFamily: 'PlusJakartaSans_500Medium', fontWeight: undefined },
+    PlusJakartaSans_600SemiBold: { fontFamily: 'PlusJakartaSans_600SemiBold', fontWeight: undefined },
+    PlusJakartaSans_700Bold: { fontFamily: 'PlusJakartaSans_700Bold', fontWeight: undefined },
+};
+const IOS_FONT_STYLES: Record<string, { fontFamily: string }> = {
+    PlusJakartaSans_400Regular: { fontFamily: 'PlusJakartaSans_400Regular' },
+    PlusJakartaSans_500Medium: { fontFamily: 'PlusJakartaSans_500Medium' },
+    PlusJakartaSans_600SemiBold: { fontFamily: 'PlusJakartaSans_600SemiBold' },
+    PlusJakartaSans_700Bold: { fontFamily: 'PlusJakartaSans_700Bold' },
+};
+const WEB_FONT_STYLE = { fontFamily: "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif" };
+
 function withAppFontStyle(rawStyle: any) {
-    const flat: any = rawStyle ? StyleSheet.flatten(rawStyle) : null;
-    if (flat?.fontFamily) {
+    if (!rawStyle) {
+        if (Platform.OS === 'web') return WEB_FONT_STYLE;
+        return Platform.OS === 'android'
+            ? ANDROID_FONT_STYLES.PlusJakartaSans_400Regular
+            : IOS_FONT_STYLES.PlusJakartaSans_400Regular;
+    }
+    if (!Array.isArray(rawStyle) && typeof rawStyle === 'object' && rawStyle.fontFamily) {
         return rawStyle;
     }
     if (Platform.OS === 'web') {
-        return [rawStyle, { fontFamily: "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif" }];
+        const flat: any = Array.isArray(rawStyle) ? StyleSheet.flatten(rawStyle) : rawStyle;
+        if (flat?.fontFamily) return rawStyle;
+        return [rawStyle, WEB_FONT_STYLE];
+    }
+    const flat: any = Array.isArray(rawStyle) ? StyleSheet.flatten(rawStyle) : rawStyle;
+    if (flat?.fontFamily) {
+        return rawStyle;
     }
     const fontFamily = resolveJakartaFont(flat?.fontWeight);
-    // Android renders custom weighted .ttf cleanly without synthetic bolding when fontWeight is omitted
-    return [rawStyle, Platform.OS === 'android' ? { fontFamily, fontWeight: undefined } : { fontFamily }];
+    // Reuse pre-allocated font style objects to cut per-render GC pressure
+    return [rawStyle, Platform.OS === 'android' ? ANDROID_FONT_STYLES[fontFamily] : IOS_FONT_STYLES[fontFamily]];
 }
 
 let patched = false;

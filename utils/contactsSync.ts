@@ -5,6 +5,9 @@ import { API_URL } from '../constants/api';
 
 const CONTACTS_PROMPTED_KEY = 'findmything_contacts_sync_prompted';
 const CONTACTS_DIGEST_KEY = 'findmything_last_contacts_digest';
+const CONTACTS_LAST_SYNC_AT_KEY = 'findmything_last_contacts_sync_at';
+const CONTACTS_SYNC_COOLDOWN_MS = 6 * 60 * 60 * 1000; // 6 hours
+const MAX_CONTACT_HASHES = 2000;
 
 // Pure-TypeScript SHA-256 returning lowercase hex (matches Node crypto.createHash('sha256'))
 const K = new Uint32Array([
@@ -104,25 +107,52 @@ export async function syncDeviceContactsToServer(
         }
         if (perm.status !== 'granted') return;
 
+        // Avoid expensive full address-book scans on every app resume
+        if (!options.requestPermission) {
+            const lastAtRaw = await AsyncStorage.getItem(CONTACTS_LAST_SYNC_AT_KEY);
+            const lastAt = lastAtRaw ? Number(lastAtRaw) : 0;
+            if (lastAt && Date.now() - lastAt < CONTACTS_SYNC_COOLDOWN_MS) {
+                return;
+            }
+        }
+
         const { data } = await Contacts.getContactsAsync({
             fields: [Contacts.Fields.PhoneNumbers],
         });
         const hashes = new Set<string>();
-        for (const contact of data || []) {
+        const list = data || [];
+        for (let idx = 0; idx < list.length; idx++) {
+            const contact = list[idx];
             for (const numObj of contact.phoneNumbers || []) {
                 for (const h of getContactPhoneHashCandidates(numObj?.number)) {
                     hashes.add(h);
-                    if (hashes.size >= 5000) break;
+                    if (hashes.size >= MAX_CONTACT_HASHES) break;
                 }
-                if (hashes.size >= 5000) break;
+                if (hashes.size >= MAX_CONTACT_HASHES) break;
             }
-            if (hashes.size >= 5000) break;
+            if (hashes.size >= MAX_CONTACT_HASHES) break;
+            // Yield periodically so the JS thread and GC stay responsive on Android
+            if (idx > 0 && idx % 100 === 0) {
+                await new Promise((resolve) => setTimeout(resolve, 0));
+            }
         }
 
         const sortedHashes = Array.from(hashes).sort();
-        const digest = sha256Hex(`${authToken.slice(-12)}:${sortedHashes.join(',')}`);
+        // Lightweight digest (avoids allocating a giant joined string for pure-JS SHA-256)
+        let checksum = 2166136261;
+        for (let i = 0; i < sortedHashes.length; i++) {
+            const s = sortedHashes[i];
+            for (let j = 0; j < s.length; j += 4) {
+                checksum ^= s.charCodeAt(j);
+                checksum = Math.imul(checksum, 16777619) >>> 0;
+            }
+        }
+        const digest = `${authToken.slice(-8)}:${sortedHashes.length}:${checksum.toString(16)}`;
         const prevDigest = await AsyncStorage.getItem(CONTACTS_DIGEST_KEY);
-        if (prevDigest === digest) return;
+        if (prevDigest === digest) {
+            await AsyncStorage.setItem(CONTACTS_LAST_SYNC_AT_KEY, String(Date.now()));
+            return;
+        }
 
         const res = await fetch(`${API_URL}/users/me/contacts-sync`, {
             method: 'POST',
@@ -134,6 +164,7 @@ export async function syncDeviceContactsToServer(
         });
         if (res.ok) {
             await AsyncStorage.setItem(CONTACTS_DIGEST_KEY, digest);
+            await AsyncStorage.setItem(CONTACTS_LAST_SYNC_AT_KEY, String(Date.now()));
         }
     } catch (err) {
         console.warn('[ContactsSync] Failed to sync phonebook hashes:', err);

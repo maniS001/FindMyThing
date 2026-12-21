@@ -80,6 +80,11 @@ export default function LiveMapCanvas({
         latitudeDelta: 0.02,
         longitudeDelta: 0.02,
     });
+    const [mapLayout, setMapLayout] = useState({ width: 360, height });
+    const [tooltipPoint, setTooltipPoint] = useState<{ x: number; y: number } | null>(null);
+    const activePinRef = useRef<MapPinItem | null>(null);
+    const pointReqIdRef = useRef(0);
+    const regionThrottleRef = useRef(0);
 
     // Prefer cycling pins within ~1 km of user when any exist; otherwise cycle all pins
     const cyclePins = useMemo(() => {
@@ -122,6 +127,38 @@ export default function LiveMapCanvas({
         if (!cycleStarted) return null;
         return cyclePins[cycleIndex % cyclePins.length] || null;
     }, [pins, cyclePins, manualPinId, cycleIndex, tooltipDismissed, cycleStarted]);
+    activePinRef.current = activeTooltipPin;
+
+    const updateTooltipScreenPoint = React.useCallback((pin: MapPinItem | null) => {
+        if (!pin || !mapRef.current || !mapReady) {
+            setTooltipPoint(null);
+            return;
+        }
+        const reqId = ++pointReqIdRef.current;
+        mapRef.current
+            .pointForCoordinate({ latitude: pin.latitude, longitude: pin.longitude })
+            .then((pt) => {
+                if (reqId !== pointReqIdRef.current) return;
+                if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+                    setTooltipPoint({ x: pt.x, y: pt.y });
+                }
+            })
+            .catch(() => {});
+    }, [mapReady]);
+
+    useEffect(() => {
+        if (!activeTooltipPin || !mapReady) {
+            setTooltipPoint(null);
+            return;
+        }
+        updateTooltipScreenPoint(activeTooltipPin);
+        const t1 = setTimeout(() => updateTooltipScreenPoint(activePinRef.current), 180);
+        const t2 = setTimeout(() => updateTooltipScreenPoint(activePinRef.current), 380);
+        return () => {
+            clearTimeout(t1);
+            clearTimeout(t2);
+        };
+    }, [activeTooltipPin?.id, mapReady, bottomInset, mapLayout.width, mapLayout.height, updateTooltipScreenPoint]);
 
     const centerOn1Km = (coords: { latitude: number; longitude: number }, animated = true) => {
         if (!mapRef.current) return;
@@ -145,10 +182,13 @@ export default function LiveMapCanvas({
         if (!mapRef.current) return;
         const latDelta = keepZoom ? Math.min(Math.max(region.latitudeDelta, 0.012), 0.022) : 0.02;
         const lngDelta = latDelta;
-        // Offset south to leave room for the tooltip card floating directly above bottomInset
-        const bottomBias = bottomInset > 0 ? (bottomInset / Math.max(1, height)) * latDelta * 0.5 : 0;
+        // Place the pin ~72% down in the visible slice above bottomInset so its anchored bubble fits cleanly above it
+        const visH = Math.max(150, mapLayout.height - bottomInset);
+        const desiredPinY = 56 + Math.min(visH - 36, Math.max(Math.min(138, visH - 20), visH * 0.72));
+        const shiftPxY = desiredPinY - mapLayout.height * 0.5;
+        const latPerPx = latDelta / Math.max(1, mapLayout.height);
         const next: Region = {
-            latitude: pin.latitude - bottomBias,
+            latitude: pin.latitude + shiftPxY * latPerPx,
             longitude: pin.longitude,
             latitudeDelta: latDelta,
             longitudeDelta: lngDelta,
@@ -211,7 +251,15 @@ export default function LiveMapCanvas({
     };
 
     return (
-        <View style={[styles.container, { height, borderRadius, backgroundColor: colors.surfaceContainer }]}>
+        <View
+            style={[styles.container, { height, borderRadius, backgroundColor: colors.surfaceContainer }]}
+            onLayout={(e) => {
+                const { width: w, height: h } = e.nativeEvent.layout;
+                if (w > 0 && h > 0 && (Math.abs(w - mapLayout.width) > 2 || Math.abs(h - mapLayout.height) > 2)) {
+                    setMapLayout({ width: w, height: h });
+                }
+            }}
+        >
             <MapView
                 ref={mapRef}
                 provider={PROVIDER_GOOGLE}
@@ -223,10 +271,20 @@ export default function LiveMapCanvas({
                     if (Date.now() < programmaticMoveUntilRef.current) return;
                     setUserInteracted(true);
                 }}
+                onRegionChange={() => {
+                    const now = Date.now();
+                    if (activePinRef.current && now - regionThrottleRef.current > 48) {
+                        regionThrottleRef.current = now;
+                        updateTooltipScreenPoint(activePinRef.current);
+                    }
+                }}
                 onRegionChangeComplete={(nextRegion, details) => {
                     setRegion(nextRegion);
                     if (details?.isGesture && Date.now() >= programmaticMoveUntilRef.current) {
                         setUserInteracted(true);
+                    }
+                    if (activePinRef.current) {
+                        updateTooltipScreenPoint(activePinRef.current);
                     }
                 }}
                 onPress={(e) => {
@@ -258,55 +316,30 @@ export default function LiveMapCanvas({
                     const isSelected = activeTooltipPin?.id === pin.id;
                     const bg = pin.kind === 'FOUND' ? colors.primary : pin.cashPrize ? colors.bounty : colors.error;
                     const rawName = (pin.title || (pin.kind === 'FOUND' ? 'Found' : 'Lost')).trim();
-                    const badgeLabel = rawName.length > 16 ? `${rawName.slice(0, 15)}…` : rawName;
+                    const badgeLabel = rawName.length > 14 ? `${rawName.slice(0, 13)}…` : rawName;
                     return (
                         <React.Fragment key={`${pin.kind}-${pin.id}`}>
-                            <Marker
+                            <PinBadgeMarker
                                 coordinate={{ latitude: pin.latitude, longitude: pin.longitude }}
-                                anchor={{ x: 0.5, y: 1 }}
-                                onPress={() => handlePinPress(pin)}
+                                label={badgeLabel}
+                                accent={bg}
+                                isSelected={isSelected}
                                 zIndex={isSelected ? 10 : 3}
-                            >
-                                <View style={[styles.dialoguePinWrap, isSelected && styles.dialoguePinWrapActive]}>
-                                    <View
-                                        style={[
-                                            styles.pinBubble,
-                                            isSelected
-                                                ? { backgroundColor: bg, borderColor: '#FFFFFF' }
-                                                : { backgroundColor: 'rgba(255,255,255,0.97)', borderColor: `${bg}55` },
-                                        ]}
-                                    >
-                                        <View style={[styles.pinStatusDot, { backgroundColor: isSelected ? '#FFFFFF' : bg }]} />
-                                        <Text
-                                            style={[styles.pinText, { color: isSelected ? '#FFFFFF' : '#0F172A' }]}
-                                            numberOfLines={1}
-                                        >
-                                            {badgeLabel}
-                                        </Text>
-                                    </View>
-                                    <View style={[styles.dialogueTail, { borderTopColor: isSelected ? bg : `${bg}66` }]} />
-                                    <View style={[styles.anchorDot, { backgroundColor: bg }]} />
-                                </View>
-                            </Marker>
+                                onPress={() => handlePinPress(pin)}
+                            />
 
                             {typeof pin.reporterLatitude === 'number' &&
                                 typeof pin.reporterLongitude === 'number' &&
                                 distApproxMeters(pin.latitude, pin.longitude, pin.reporterLatitude, pin.reporterLongitude) > 180 && (
-                                    <Marker
+                                    <PinBadgeMarker
                                         coordinate={{ latitude: pin.reporterLatitude, longitude: pin.reporterLongitude }}
-                                        anchor={{ x: 0.5, y: 1 }}
-                                        onPress={() => handlePinPress(pin)}
+                                        label="Reporter"
+                                        accent={colors.secondary}
+                                        isSelected={false}
+                                        small
                                         zIndex={2}
-                                    >
-                                        <View style={styles.dialoguePinWrap}>
-                                            <View style={[styles.pinBubble, styles.pinBubbleSmall, { backgroundColor: 'rgba(255,255,255,0.96)', borderColor: `${colors.secondary}66` }]}>
-                                                <View style={[styles.pinStatusDot, styles.pinStatusDotSmall, { backgroundColor: colors.secondary }]} />
-                                                <Text style={[styles.pinText, { fontSize: 8.5, color: '#0F172A' }]} numberOfLines={1}>Reporter</Text>
-                                            </View>
-                                            <View style={[styles.dialogueTail, { borderTopColor: `${colors.secondary}77` }]} />
-                                            <View style={[styles.anchorDot, { backgroundColor: colors.secondary }]} />
-                                        </View>
-                                    </Marker>
+                                        onPress={() => handlePinPress(pin)}
+                                    />
                                 )}
                         </React.Fragment>
                     );
@@ -351,78 +384,184 @@ export default function LiveMapCanvas({
                 </TouchableOpacity>
             </View>
 
-            {/* Sequential One-by-One / Clicked Tooltip Dialogue Card */}
-            {activeTooltipPin && (
-                <View style={[styles.tooltipCard, { bottom: Math.max(20, bottomInset + 14), backgroundColor: colors.surface, borderColor: colors.border }]}>
-                    <View style={styles.tooltipTop}>
-                        <View
-                            style={[
-                                styles.tooltipBadge,
-                                {
-                                    backgroundColor: activeTooltipPin.cashPrize
-                                        ? colors.bountyContainer
-                                        : activeTooltipPin.kind === 'FOUND'
-                                            ? colors.surfaceVariant
-                                            : colors.errorContainer,
-                                },
-                            ]}
-                        >
-                            <Text
-                                style={[
-                                    styles.tooltipBadgeText,
-                                    {
-                                        color: activeTooltipPin.cashPrize
-                                            ? colors.bountyText
-                                            : activeTooltipPin.kind === 'FOUND'
-                                                ? colors.primary
-                                                : colors.errorText,
-                                    },
-                                ]}
-                            >
-                                {activeTooltipPin.cashPrize
-                                    ? `${activeTooltipPin.cashPrize} Reward`
-                                    : activeTooltipPin.kind === 'FOUND'
-                                        ? 'Reported Found'
-                                        : 'Lost Complaint'}
-                            </Text>
-                        </View>
-                        <TouchableOpacity
-                            onPress={() => {
-                                setManualPinId(null);
-                                setTooltipDismissed(true);
-                            }}
-                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                        >
-                            <X size={15} color={colors.textSecondary} />
-                        </TouchableOpacity>
-                    </View>
+            {/* Anchored Speech-Bubble Tooltip Positioned Directly Above Active Pin Badge */}
+            {activeTooltipPin && tooltipPoint && (() => {
+                const cardW = Math.min(204, Math.max(176, mapLayout.width - 28));
+                const visBottomY = mapLayout.height - Math.max(18, bottomInset + 10);
+                // Only show when pin is reasonably within the visible map viewport
+                const pinVisible =
+                    tooltipPoint.x > -24 &&
+                    tooltipPoint.x < mapLayout.width + 24 &&
+                    tooltipPoint.y > 42 &&
+                    tooltipPoint.y < visBottomY + 24;
+                if (!pinVisible) return null;
 
-                    <View style={styles.tooltipRow}>
-                        <View style={{ flex: 1, minWidth: 0 }}>
+                const idealLeft = tooltipPoint.x - cardW / 2;
+                const clampedLeft = Math.max(10, Math.min(mapLayout.width - cardW - 10, idealLeft));
+                const tailOffset = Math.max(16, Math.min(cardW - 16, tooltipPoint.x - clampedLeft));
+                const bubbleBottom = Math.max(
+                    Math.max(20, bottomInset + 12),
+                    Math.min(mapLayout.height - 156, mapLayout.height - tooltipPoint.y + 34)
+                );
+
+                return (
+                    <View
+                        style={[
+                            styles.anchoredTooltipWrap,
+                            {
+                                left: clampedLeft,
+                                bottom: bubbleBottom,
+                                width: cardW,
+                            },
+                        ]}
+                    >
+                        <View style={[styles.tooltipCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                            <View style={styles.tooltipTop}>
+                                <View
+                                    style={[
+                                        styles.tooltipBadge,
+                                        {
+                                            backgroundColor: activeTooltipPin.cashPrize
+                                                ? colors.bountyContainer
+                                                : activeTooltipPin.kind === 'FOUND'
+                                                    ? colors.surfaceVariant
+                                                    : colors.errorContainer,
+                                        },
+                                    ]}
+                                >
+                                    <Text
+                                        style={[
+                                            styles.tooltipBadgeText,
+                                            {
+                                                color: activeTooltipPin.cashPrize
+                                                    ? colors.bountyText
+                                                    : activeTooltipPin.kind === 'FOUND'
+                                                        ? colors.primary
+                                                        : colors.errorText,
+                                            },
+                                        ]}
+                                        numberOfLines={1}
+                                    >
+                                        {activeTooltipPin.cashPrize
+                                            ? `${activeTooltipPin.cashPrize} Reward`
+                                            : activeTooltipPin.kind === 'FOUND'
+                                                ? 'Reported Found'
+                                                : 'Lost Complaint'}
+                                    </Text>
+                                </View>
+                                <TouchableOpacity
+                                    onPress={() => {
+                                        setManualPinId(null);
+                                        setTooltipDismissed(true);
+                                    }}
+                                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                >
+                                    <X size={14} color={colors.textSecondary} />
+                                </TouchableOpacity>
+                            </View>
+
                             <Text style={[styles.tooltipTitle, { color: colors.text }]} numberOfLines={1}>
                                 {activeTooltipPin.title}
                             </Text>
                             <Text style={[styles.tooltipDesc, { color: colors.textSecondary }]} numberOfLines={2}>
                                 {activeTooltipPin.subtitle || activeTooltipPin.location}
                             </Text>
+
+                            <TouchableOpacity
+                                style={[styles.viewMoreBtn, { backgroundColor: colors.primary }]}
+                                activeOpacity={0.85}
+                                onPress={() => {
+                                    onOpenPin?.(activeTooltipPin);
+                                    onSelectPin?.(activeTooltipPin);
+                                }}
+                            >
+                                <Text style={styles.viewMoreText}>View More</Text>
+                                <ArrowRight size={12} color="#FFFFFF" />
+                            </TouchableOpacity>
                         </View>
-                        <TouchableOpacity
-                            style={[styles.viewMoreBtn, { backgroundColor: colors.primary }]}
-                            activeOpacity={0.85}
-                            onPress={() => {
-                                onOpenPin?.(activeTooltipPin);
-                                onSelectPin?.(activeTooltipPin);
-                            }}
-                        >
-                            <Text style={styles.viewMoreText}>View More</Text>
-                            <ArrowRight size={13} color="#FFFFFF" />
-                        </TouchableOpacity>
+                        {/* Pointer Tail aligned directly to the active pin badge */}
+                        <View style={[styles.anchoredTailOuter, { left: tailOffset - 7, borderTopColor: colors.border }]} />
+                        <View style={[styles.anchoredTailInner, { left: tailOffset - 6, borderTopColor: colors.surface }]} />
                     </View>
-                </View>
-            )}
+                );
+            })()}
         </View>
     );
 }
+
+/**
+ * Custom Marker wrapper that snapshots cleanly on Android after layout settles
+ * (tracksViewChanges flips true -> false) so item name pills are NEVER half-cut
+ * and Google Maps does NOT leak native bitmaps every frame.
+ */
+const PinBadgeMarker = React.memo(function PinBadgeMarker({
+    coordinate,
+    label,
+    accent,
+    isSelected,
+    small = false,
+    zIndex = 3,
+    onPress,
+}: {
+    coordinate: { latitude: number; longitude: number };
+    label: string;
+    accent: string;
+    isSelected: boolean;
+    small?: boolean;
+    zIndex?: number;
+    onPress: () => void;
+}) {
+    const [tracking, setTracking] = useState(true);
+
+    useEffect(() => {
+        setTracking(true);
+        const timer = setTimeout(() => setTracking(false), 320);
+        return () => clearTimeout(timer);
+    }, [label, accent, isSelected, small]);
+
+    return (
+        <Marker
+            coordinate={coordinate}
+            anchor={{ x: 0.5, y: 1 }}
+            onPress={onPress}
+            zIndex={zIndex}
+            tracksViewChanges={tracking}
+        >
+            <View collapsable={false} style={styles.dialoguePinWrap}>
+                <View
+                    collapsable={false}
+                    style={[
+                        styles.pinBubble,
+                        small && styles.pinBubbleSmall,
+                        isSelected
+                            ? { backgroundColor: accent, borderColor: '#FFFFFF' }
+                            : { backgroundColor: '#FFFFFF', borderColor: `${accent}88` },
+                    ]}
+                >
+                    <View
+                        style={[
+                            styles.pinStatusDot,
+                            small && styles.pinStatusDotSmall,
+                            { backgroundColor: isSelected ? '#FFFFFF' : accent },
+                        ]}
+                    />
+                    <Text
+                        style={[
+                            styles.pinText,
+                            small && { fontSize: 8.5 },
+                            { color: isSelected ? '#FFFFFF' : '#0F172A' },
+                        ]}
+                        numberOfLines={1}
+                    >
+                        {label}
+                    </Text>
+                </View>
+                <View style={[styles.dialogueTail, { borderTopColor: isSelected ? accent : `${accent}88` }]} />
+                <View style={[styles.anchorDot, { backgroundColor: accent }]} />
+            </View>
+        </Marker>
+    );
+});
 
 const styles = StyleSheet.create({
     container: {
@@ -432,34 +571,25 @@ const styles = StyleSheet.create({
     },
     dialoguePinWrap: {
         alignItems: 'center',
-        shadowColor: '#0F172A',
-        shadowOffset: { width: 0, height: 3 },
-        shadowOpacity: 0.16,
-        shadowRadius: 6,
-        elevation: 5,
-    },
-    dialoguePinWrapActive: {
-        transform: [{ scale: 1.08 }],
-        shadowOpacity: 0.28,
-        shadowRadius: 9,
-        elevation: 8,
+        paddingHorizontal: 3,
+        paddingTop: 2,
     },
     pinBubble: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 4,
-        paddingLeft: 6,
-        paddingRight: 8,
-        paddingVertical: 3.5,
+        paddingLeft: 8,
+        paddingRight: 10,
+        paddingVertical: 4,
         borderRadius: 999,
         borderWidth: 1.5,
-        maxWidth: 112,
+        alignSelf: 'center',
     },
     pinBubbleSmall: {
         gap: 3,
-        paddingLeft: 5,
-        paddingRight: 6.5,
-        paddingVertical: 2,
+        paddingLeft: 6,
+        paddingRight: 8,
+        paddingVertical: 2.5,
     },
     pinStatusDot: {
         width: 6,
@@ -492,10 +622,9 @@ const styles = StyleSheet.create({
     },
     pinText: {
         color: '#0F172A',
-        fontSize: 9.5,
+        fontSize: 10,
         fontWeight: '700',
-        letterSpacing: -0.1,
-        flexShrink: 1,
+        includeFontPadding: false,
     },
     topRow: {
         position: 'absolute',
@@ -565,26 +694,49 @@ const styles = StyleSheet.create({
         shadowRadius: 8,
         elevation: 3,
     },
-    tooltipCard: {
+    anchoredTooltipWrap: {
         position: 'absolute',
-        bottom: 24,
-        left: 12,
-        right: 12,
+        zIndex: 20,
+    },
+    anchoredTailOuter: {
+        position: 'absolute',
+        bottom: -7,
+        width: 0,
+        height: 0,
+        borderLeftWidth: 7,
+        borderRightWidth: 7,
+        borderTopWidth: 7,
+        borderLeftColor: 'transparent',
+        borderRightColor: 'transparent',
+    },
+    anchoredTailInner: {
+        position: 'absolute',
+        bottom: -5.5,
+        width: 0,
+        height: 0,
+        borderLeftWidth: 6,
+        borderRightWidth: 6,
+        borderTopWidth: 6,
+        borderLeftColor: 'transparent',
+        borderRightColor: 'transparent',
+    },
+    tooltipCard: {
         borderRadius: 14,
         borderWidth: 1,
         padding: 9,
-        gap: 4,
+        gap: 3,
         overflow: 'hidden',
         shadowColor: '#0F172A',
         shadowOffset: { width: 0, height: 6 },
-        shadowOpacity: 0.14,
+        shadowOpacity: 0.16,
         shadowRadius: 14,
-        elevation: 6,
+        elevation: 8,
     },
     tooltipTop: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
+        gap: 6,
     },
     tooltipBadge: {
         borderRadius: 9999,
@@ -596,28 +748,24 @@ const styles = StyleSheet.create({
         fontSize: 9,
         fontWeight: '700',
     },
-    tooltipRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-    },
     tooltipTitle: {
         fontSize: 12,
         fontWeight: '700',
+        marginTop: 1,
     },
     tooltipDesc: {
-        fontSize: 10.5,
-        lineHeight: 14,
-        marginTop: 1,
+        fontSize: 10,
+        lineHeight: 13.5,
     },
     viewMoreBtn: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 3,
+        justifyContent: 'center',
+        gap: 4,
         borderRadius: 9999,
-        paddingHorizontal: 9,
+        paddingHorizontal: 10,
         paddingVertical: 5,
-        flexShrink: 0,
+        marginTop: 4,
     },
     viewMoreText: {
         color: '#FFFFFF',

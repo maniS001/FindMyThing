@@ -225,8 +225,11 @@ function RootLayoutContent() {
     }
     chatService.connect();
     syncPushTokenAndLocation(authToken);
-    syncDeviceContactsToServer(authToken, { requestPermission: true });
+    const initialContactsTimer = setTimeout(() => {
+      syncDeviceContactsToServer(authToken, { requestPermission: true });
+    }, 5000);
 
+    let resumeContactsTimer: ReturnType<typeof setTimeout> | null = null;
     let sub: any = null;
     if (Platform.OS !== 'web') {
       activeChatTracker.setAppForeground(AppState.currentState === 'active');
@@ -237,13 +240,19 @@ function RootLayoutContent() {
         if (isActive) {
           chatService.connect();
           syncPushTokenAndLocation(authToken);
-          syncDeviceContactsToServer(authToken, { requestPermission: false });
+          if (resumeContactsTimer) clearTimeout(resumeContactsTimer);
+          resumeContactsTimer = setTimeout(() => {
+            syncDeviceContactsToServer(authToken, { requestPermission: false });
+          }, 4000);
         } else {
+          if (resumeContactsTimer) clearTimeout(resumeContactsTimer);
           chatService.setActiveChat(null);
         }
       });
     }
     return () => {
+      clearTimeout(initialContactsTimer);
+      if (resumeContactsTimer) clearTimeout(resumeContactsTimer);
       if (Platform.OS !== 'web') {
         activeChatTracker.setAppForeground(false);
         callNotificationBridge.setAppInForeground(false);
@@ -396,7 +405,9 @@ function RootLayoutContent() {
 
   // Register push notifications, initialize Mobile Ads SDK, & notification listeners once on mount
   useEffect(() => {
-    initializeMobileAds();
+    const adsTimer = setTimeout(() => {
+      initializeMobileAds();
+    }, 2500);
     registerForPushNotificationsAsync().then(async (pushToken) => {
       if (pushToken) {
         setExpoPushToken(pushToken);
@@ -413,6 +424,7 @@ function RootLayoutContent() {
     });
 
     return () => {
+      clearTimeout(adsTimer);
       if (notificationListener.current) {
         Notifications.removeNotificationSubscription(notificationListener.current);
       }
@@ -531,9 +543,11 @@ export default function RootLayout() {
     PlusJakartaSans_700Bold,
   });
 
-  if (fontsLoaded || Platform.OS === 'web') {
-    applyGlobalTypography();
-  }
+  useEffect(() => {
+    if (fontsLoaded || Platform.OS === 'web') {
+      applyGlobalTypography();
+    }
+  }, [fontsLoaded]);
 
   return (
     <AuthProvider>
