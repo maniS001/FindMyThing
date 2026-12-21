@@ -2,7 +2,7 @@
   "expo": {
     "name": "FindMyThing",
     "slug": "findmate",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "findmything",
@@ -17,7 +17,7 @@
       }
     },
     "android": {
-      "versionCode": 2,
+      "versionCode": 3,
       "package": "com.manikandan.findmything",
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
